@@ -1,0 +1,26 @@
+# Environment files (keep .env.example, ignore local .env)
+.env
+.env.*
+!.env.example
+
+# Dependencies & build artifacts
+node_modules/
+vendor/
+dist/
+dist-ssr/
+/backend/public/build
+/backend/public/hot
+/backend/public/storage
+
+# Local SQLite database & logs
+*.sqlite
+*.sqlite3
+*.log
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.phpunit.cache
+.phpunit.result.cache

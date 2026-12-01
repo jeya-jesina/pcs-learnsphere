@@ -1,0 +1,103 @@
+import { createContext, useCallback, useEffect, useState } from 'react';
+import api from '../services/api';
+
+export const AuthContext = createContext(null);
+
+export function AuthProvider({ children }) {
+  const [user, setUser] = useState(() => {
+    try {
+      const raw = localStorage.getItem('pcs_user');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [loading, setLoading] = useState(Boolean(localStorage.getItem('pcs_token')));
+
+  const persistAuth = useCallback((token, userData) => {
+    if (token) {
+      localStorage.setItem('pcs_token', token);
+    }
+    if (userData) {
+      localStorage.setItem('pcs_user', JSON.stringify(userData));
+      setUser(userData);
+    }
+  }, []);
+
+  const refreshMe = useCallback(async () => {
+    const token = localStorage.getItem('pcs_token');
+    if (!token) {
+      setLoading(false);
+      return null;
+    }
+    try {
+      const { data } = await api.get('/auth/me');
+      localStorage.setItem('pcs_user', JSON.stringify(data.user));
+      setUser(data.user);
+      setUnreadNotifications(data.unread_notifications || 0);
+      return data;
+    } catch {
+      localStorage.removeItem('pcs_token');
+      localStorage.removeItem('pcs_user');
+      setUser(null);
+      return null;
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshMe();
+  }, [refreshMe]);
+
+  const login = async (credentials) => {
+    const { data } = await api.post('/auth/login', credentials);
+    persistAuth(data.token, data.user);
+    return data;
+  };
+
+  const registerVendor = async (payload) => {
+    const { data } = await api.post('/auth/register-vendor', payload);
+    persistAuth(data.token, data.user);
+    return data;
+  };
+
+  const registerStudent = async (payload) => {
+    const { data } = await api.post('/auth/register-student', payload);
+    persistAuth(data.token, data.user);
+    return data;
+  };
+
+  const logout = async () => {
+    try {
+      await api.post('/auth/logout');
+    } catch {
+      // Ignore network errors on logout
+    } finally {
+      localStorage.removeItem('pcs_token');
+      localStorage.removeItem('pcs_user');
+      setUser(null);
+      setUnreadNotifications(0);
+    }
+  };
+
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        setUser,
+        loading,
+        unreadNotifications,
+        setUnreadNotifications,
+        login,
+        registerVendor,
+        registerStudent,
+        logout,
+        refreshMe,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}

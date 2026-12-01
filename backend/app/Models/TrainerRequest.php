@@ -1,0 +1,59 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+
+class TrainerRequest extends Model
+{
+    protected $fillable = [
+        'company_id',
+        'requested_by',
+        'course_id',
+        'skill_area',
+        'student_count',
+        'preferred_start_date',
+        'preferred_end_date',
+        'notes',
+        'status',
+        'reviewed_by',
+        'review_notes',
+        'reviewed_at',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'preferred_start_date' => 'date',
+            'preferred_end_date' => 'date',
+            'reviewed_at' => 'datetime',
+        ];
+    }
+
+    public function company(): BelongsTo
+    {
+        return $this->belongsTo(Company::class);
+    }
+
+    public function requester(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'requested_by');
+    }
+
+    public function course(): BelongsTo
+    {
+        return $this->belongsTo(Course::class);
+    }
+
+    public function reviewer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'reviewed_by');
+    }
+
+    public function assignment(): HasOne
+    {
+        return $this->hasOne(TrainerAssignment::class);
+    }
+}

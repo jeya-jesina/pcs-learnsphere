@@ -1,0 +1,45 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class Lesson extends Model
+{
+    protected $fillable = [
+        'company_id',
+        'course_id',
+        'module_id',
+        'title',
+        'content',
+        'lesson_type',
+        'video_url',
+        'document_path',
+        'duration_minutes',
+        'sort_order',
+        'is_preview',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'is_preview' => 'boolean',
+        ];
+    }
+
+    public function company(): BelongsTo
+    {
+        return $this->belongsTo(Company::class);
+    }
+
+    public function course(): BelongsTo
+    {
+        return $this->belongsTo(Course::class);
+    }
+
+    public function module(): BelongsTo
+    {
+        return $this->belongsTo(CourseModule::class, 'module_id');
+    }
+}
