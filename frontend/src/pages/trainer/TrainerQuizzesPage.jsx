@@ -4,8 +4,11 @@ import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { EmptyState } from '../../components/ui/EmptyState';
+import { ErrorState } from '../../components/ui/ErrorState';
 import { Input, Select } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
+import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
 import { getApiErrorMessage } from '../../utils/formatters';
@@ -14,6 +17,7 @@ export function TrainerQuizzesPage() {
   const [quizzes, setQuizzes] = useState([]);
   const [courses, setCourses] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -30,21 +34,45 @@ export function TrainerQuizzesPage() {
   });
 
   const loadData = async () => {
+    setLoading(true);
+    setError(null);
     try {
       const [qRes, cRes] = await Promise.all([api.get('/quizzes'), api.get('/courses')]);
       setQuizzes(qRes.data.quizzes || []);
       const list = cRes.data.courses || [];
       setCourses(list);
-      if (!form.course_id && list.length) setForm((p) => ({ ...p, course_id: String(list[0].id) }));
+      setForm((p) => (!p.course_id && list.length ? { ...p, course_id: String(list[0].id) } : p));
     } catch (err) {
-      toast.error(getApiErrorMessage(err));
+      const msg = getApiErrorMessage(err);
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.all([api.get('/quizzes'), api.get('/courses')])
+      .then(([qRes, cRes]) => {
+        if (!active) return;
+        setQuizzes(qRes.data.quizzes || []);
+        const list = cRes.data.courses || [];
+        setCourses(list);
+        setForm((p) => (!p.course_id && list.length ? { ...p, course_id: String(list[0].id) } : p));
+      })
+      .catch((err) => {
+        if (!active) return;
+        const msg = getApiErrorMessage(err);
+        setError(msg);
+        toast.error(msg);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const createQuiz = async (e) => {
@@ -79,37 +107,47 @@ export function TrainerQuizzesPage() {
   };
 
   if (loading) return <PageLoader />;
+  if (error) return <ErrorState message={error} onRetry={loadData} />;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-extrabold text-[#11156B]">Quizzes & Assessments</h1>
-          <p className="text-sm text-[#5c638a]">Create timed knowledge checks for your enrolled learners.</p>
-        </div>
-        <Button onClick={() => setModalOpen(true)}>
-          <Plus className="h-4 w-4" />
-          Create Quiz
-        </Button>
-      </div>
+      <PageHeader
+        breadcrumbs={[{ label: 'Dashboard', to: '/trainer/dashboard' }, { label: 'Quizzes & Assessments' }]}
+        title="Quizzes & Assessments"
+        subtitle="Create timed knowledge checks for your enrolled learners."
+        actions={
+          <Button onClick={() => setModalOpen(true)}>
+            <Plus className="h-4 w-4" /> Create Quiz
+          </Button>
+        }
+      />
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {quizzes.map((q) => (
-          <Card key={q.id} className="p-5 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <Badge tone="blue">{q.course?.title}</Badge>
-              <Badge status="published">{q.questions?.length || 0} Questions</Badge>
-            </div>
-            <div className="flex items-center gap-2 pt-1">
-              <FileSpreadsheet className="h-5 w-5 text-[#2638A8]" />
-              <h3 className="font-display text-base font-extrabold text-[#11156B]">{q.title}</h3>
-            </div>
-            <p className="text-xs text-[#5c638a]">
-              Time Limit: {q.time_limit_minutes} mins · Passing Score: {q.passing_score}%
-            </p>
-          </Card>
-        ))}
-      </div>
+      {quizzes.length === 0 ? (
+        <EmptyState
+          icon={FileSpreadsheet}
+          title="No quizzes published yet"
+          description="Create your first multiple-choice quiz to test learner understanding."
+          action={<Button onClick={() => setModalOpen(true)}><Plus className="h-4 w-4" />Create Quiz</Button>}
+        />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {quizzes.map((q) => (
+            <Card key={q.id} hover className="p-5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <Badge tone="blue">{q.course?.title}</Badge>
+                <Badge status="published">{q.questions?.length || 0} Questions</Badge>
+              </div>
+              <div className="flex items-center gap-2 pt-1">
+                <FileSpreadsheet className="h-5 w-5 text-[#2638A8]" />
+                <h3 className="font-display text-base font-extrabold text-[#11156B]">{q.title}</h3>
+              </div>
+              <p className="text-xs text-slate-500">
+                Time Limit: {q.time_limit_minutes} mins · Passing Score: {q.passing_score}%
+              </p>
+            </Card>
+          ))}
+        </div>
+      )}
 
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Create Quiz Assessment">
         <form onSubmit={createQuiz} className="space-y-3.5">

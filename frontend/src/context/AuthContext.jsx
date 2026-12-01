@@ -1,7 +1,6 @@
-import { createContext, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { AuthContext } from './authContextInstance';
 import api from '../services/api';
-
-export const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
@@ -48,8 +47,30 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    refreshMe();
-  }, [refreshMe]);
+    const token = localStorage.getItem('pcs_token');
+    if (!token) return undefined;
+    let active = true;
+    api
+      .get('/auth/me')
+      .then(({ data }) => {
+        if (!active) return;
+        localStorage.setItem('pcs_user', JSON.stringify(data.user));
+        setUser(data.user);
+        setUnreadNotifications(data.unread_notifications || 0);
+      })
+      .catch(() => {
+        if (!active) return;
+        localStorage.removeItem('pcs_token');
+        localStorage.removeItem('pcs_user');
+        setUser(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const login = async (credentials) => {
     const { data } = await api.post('/auth/login', credentials);

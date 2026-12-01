@@ -109,7 +109,7 @@ export function AuthSplitLayout({ children, headline, subheadline }) {
 
         {/* Footer */}
         <div className="relative z-10 flex items-center justify-between text-xs text-[#E9EDFF]/80">
-          <span>© {new Date().getFullYear()} Pavitha Consultancy Services</span>
+          <span>© 2026 Pavitha Consultancy Services</span>
           <span>PCS LearnSphere Enterprise LMS</span>
         </div>
       </div>

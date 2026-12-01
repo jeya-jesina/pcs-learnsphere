@@ -1,8 +1,12 @@
-import { useEffect, useState } from 'react';
-import { CreditCard, TrendingUp } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { CreditCard, Search, TrendingUp } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Card } from '../../components/ui/Card';
+import { ErrorState } from '../../components/ui/ErrorState';
+import { Input, Select } from '../../components/ui/Input';
+import { PageHeader } from '../../components/ui/PageHeader';
+import { Pagination } from '../../components/ui/Pagination';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { StatCard } from '../../components/ui/StatCard';
 import api from '../../services/api';
@@ -11,26 +15,72 @@ import { formatCurrency, formatDate, getApiErrorMessage } from '../../utils/form
 export function PaymentsReportsPage() {
   const [payments, setPayments] = useState([]);
   const [reports, setReports] = useState(null);
+  const [search, setSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState('');
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
-  useEffect(() => {
+  const loadData = () => {
+    setLoading(true);
+    setError(null);
     Promise.all([api.get('/super-admin/payments'), api.get('/super-admin/reports')])
       .then(([pRes, rRes]) => {
         setPayments(pRes.data.payments || []);
         setReports(rRes.data);
       })
-      .catch((err) => toast.error(getApiErrorMessage(err)))
+      .catch((err) => {
+        const msg = getApiErrorMessage(err);
+        setError(msg);
+        toast.error(msg);
+      })
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([api.get('/super-admin/payments'), api.get('/super-admin/reports')])
+      .then(([pRes, rRes]) => {
+        if (!active) return;
+        setPayments(pRes.data.payments || []);
+        setReports(rRes.data);
+      })
+      .catch((err) => {
+        if (!active) return;
+        const msg = getApiErrorMessage(err);
+        setError(msg);
+        toast.error(msg);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  if (loading || !reports) return <PageLoader />;
+  const filteredPayments = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return payments.filter((p) => {
+      if (typeFilter && p.payment_type !== typeFilter) return false;
+      if (q && !`${p.transaction_reference} ${p.company?.company_name || ''} ${p.user?.email || ''}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [payments, search, typeFilter]);
+
+  const pageSize = 8;
+  const pagedPayments = filteredPayments.slice((page - 1) * pageSize, page * pageSize);
+
+  if (loading) return <PageLoader />;
+  if (error || !reports) return <ErrorState message={error} onRetry={loadData} />;
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-extrabold text-[#11156B]">Payments & Revenue Reports</h1>
-        <p className="text-sm text-[#5c638a]">Consolidated Razorpay transactions, vendor subscriptions, and course revenue.</p>
-      </div>
+      <PageHeader
+        breadcrumbs={[{ label: 'Dashboard', to: '/super-admin/dashboard' }, { label: 'Payments & Revenue' }]}
+        title="Payments & Revenue Reports"
+        subtitle="Consolidated Razorpay transactions, vendor subscriptions, and course sales."
+      />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard title="Total Platform Revenue" value={reports.total_platform_revenue} isCurrency icon={TrendingUp} />
@@ -39,10 +89,10 @@ export function PaymentsReportsPage() {
       </div>
 
       <Card className="p-6">
-        <h2 className="font-bold text-[#11156B] mb-4">Company Performance Breakdown</h2>
+        <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Company Performance Breakdown</h2>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="bg-[#F5F7FF] text-xs font-bold uppercase text-[#5c638a]">
+            <thead className="bg-[#F6F8FC] text-xs font-bold uppercase text-slate-500">
               <tr>
                 <th className="px-4 py-3">Company</th>
                 <th className="px-4 py-3">Trainers</th>
@@ -54,7 +104,7 @@ export function PaymentsReportsPage() {
             </thead>
             <tbody className="divide-y divide-[#EDF1FE]">
               {reports.company_breakdown.map((c) => (
-                <tr key={c.id}>
+                <tr key={c.id} className="hover:bg-[#F8FAFF]">
                   <td className="px-4 py-3 font-bold text-[#11156B]">{c.company_name}</td>
                   <td className="px-4 py-3">{c.trainers_count}</td>
                   <td className="px-4 py-3">{c.students_count}</td>
@@ -68,41 +118,61 @@ export function PaymentsReportsPage() {
         </div>
       </Card>
 
-      <Card className="p-6">
-        <h2 className="font-bold text-[#11156B] mb-4">Transaction Ledger</h2>
+      <Card className="overflow-hidden">
+        <div className="p-6 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <h2 className="font-display text-base font-bold text-[#11156B]">Transaction Ledger</h2>
+          <div className="flex flex-col sm:flex-row gap-2.5 sm:w-auto w-full">
+            <Input
+              icon={Search}
+              placeholder="Search reference or company..."
+              value={search}
+              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+            />
+            <Select value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }}>
+              <option value="">All Types</option>
+              <option value="vendor_subscription">Subscriptions</option>
+              <option value="course_enrollment">Course Sales</option>
+            </Select>
+          </div>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="bg-[#F5F7FF] text-xs font-bold uppercase text-[#5c638a]">
+            <thead className="bg-[#F6F8FC] text-xs font-bold uppercase text-slate-500">
               <tr>
-                <th className="px-4 py-3">Reference</th>
-                <th className="px-4 py-3">Company / Payer</th>
-                <th className="px-4 py-3">Item</th>
-                <th className="px-4 py-3">Amount</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Date</th>
+                <th className="px-5 py-3">Reference</th>
+                <th className="px-5 py-3">Company / Payer</th>
+                <th className="px-5 py-3">Item</th>
+                <th className="px-5 py-3">Amount</th>
+                <th className="px-5 py-3">Status</th>
+                <th className="px-5 py-3">Date</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EDF1FE]">
-              {payments.map((p) => (
-                <tr key={p.id}>
-                  <td className="px-4 py-3 font-mono text-xs text-[#11156B]">{p.transaction_reference}</td>
-                  <td className="px-4 py-3">
-                    <p className="font-semibold text-[#171A35]">{p.company?.company_name}</p>
-                    <p className="text-xs text-[#5c638a]">{p.user?.email}</p>
-                  </td>
-                  <td className="px-4 py-3 text-xs text-[#5c638a]">
-                    {p.payment_type === 'vendor_subscription'
-                      ? `Plan: ${p.subscription?.plan?.name || 'Subscription'}`
-                      : `Course: ${p.course?.title || 'Course'}`}
-                  </td>
-                  <td className="px-4 py-3 font-bold text-[#11156B]">{formatCurrency(p.amount)}</td>
-                  <td className="px-4 py-3"><Badge status={p.status}>{p.status}</Badge></td>
-                  <td className="px-4 py-3 text-xs text-[#5c638a]">{formatDate(p.paid_at || p.created_at)}</td>
-                </tr>
-              ))}
+              {pagedPayments.length === 0 ? (
+                <tr><td colSpan="6" className="px-5 py-8 text-center text-xs text-slate-500">No transactions match your search.</td></tr>
+              ) : (
+                pagedPayments.map((p) => (
+                  <tr key={p.id} className="hover:bg-[#F8FAFF]">
+                    <td className="px-5 py-3.5 font-mono text-xs text-[#11156B]">{p.transaction_reference}</td>
+                    <td className="px-5 py-3.5">
+                      <p className="font-semibold text-[#171A35]">{p.company?.company_name}</p>
+                      <p className="text-xs text-slate-500">{p.user?.email}</p>
+                    </td>
+                    <td className="px-5 py-3.5 text-xs text-slate-600">
+                      {p.payment_type === 'vendor_subscription'
+                        ? `Plan: ${p.subscription?.plan?.name || 'Subscription'}`
+                        : `Course: ${p.course?.title || 'Course'}`}
+                    </td>
+                    <td className="px-5 py-3.5 font-bold text-[#11156B]">{formatCurrency(p.amount)}</td>
+                    <td className="px-5 py-3.5"><Badge status={p.status}>{p.status}</Badge></td>
+                    <td className="px-5 py-3.5 text-xs text-slate-500">{formatDate(p.paid_at || p.created_at)}</td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
+        <Pagination currentPage={page} totalItems={filteredPayments.length} pageSize={pageSize} onPageChange={setPage} />
       </Card>
     </div>
   );

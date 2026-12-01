@@ -6,50 +6,78 @@ import toast from 'react-hot-toast';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
+import { ErrorState } from '../components/ui/ErrorState';
+import { PageHeader } from '../components/ui/PageHeader';
 import { PageLoader } from '../components/ui/Skeleton';
 import { StatCard } from '../components/ui/StatCard';
 import api from '../services/api';
-import { formatCurrency, formatDate, getApiErrorMessage } from '../utils/formatters';
+import { formatDate, getApiErrorMessage } from '../utils/formatters';
 
 export function VendorDashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
-  useEffect(() => {
+  const loadData = () => {
+    setLoading(true);
+    setError(null);
     api
       .get('/vendor/dashboard')
       .then((res) => setData(res.data))
-      .catch((err) => toast.error(getApiErrorMessage(err)))
+      .catch((err) => {
+        const msg = getApiErrorMessage(err);
+        setError(msg);
+        toast.error(msg);
+      })
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    let active = true;
+    api
+      .get('/vendor/dashboard')
+      .then((res) => {
+        if (active) setData(res.data);
+      })
+      .catch((err) => {
+        if (!active) return;
+        const msg = getApiErrorMessage(err);
+        setError(msg);
+        toast.error(msg);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  if (loading || !data) return <PageLoader />;
+  if (loading) return <PageLoader />;
+  if (error || !data) return <ErrorState message={error} onRetry={loadData} />;
 
   const { company, stats, active_subscription, trainer_requests, enrollment_chart, recent_students } = data;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-extrabold text-[#11156B]">
-            {company.company_name} — Company Overview
-          </h1>
-          <p className="text-sm text-[#5c638a]">
-            Tenant-isolated academy workspace for your company trainers, students, and courses.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Badge status={company.subscription_status}>
-            Plan: {active_subscription?.plan?.name || company.subscription_status}
-          </Badge>
-          <Link to="/vendor/trainer-requests">
-            <Button size="sm">
-              <Share2 className="h-4 w-4" />
-              Request PCS Trainer
-            </Button>
-          </Link>
-        </div>
-      </div>
+      <PageHeader
+        breadcrumbs={[{ label: 'Vendor Dashboard' }]}
+        title={`${company.company_name} — Academy Overview`}
+        subtitle="Tenant-isolated workspace for your company trainers, students, courses, and requests."
+        actions={
+          <>
+            <Badge status={company.subscription_status}>
+              Plan: {active_subscription?.plan?.name || company.subscription_status}
+            </Badge>
+            <Link to="/vendor/trainer-requests">
+              <Button size="sm">
+                <Share2 className="h-4 w-4" />
+                Request PCS Trainer
+              </Button>
+            </Link>
+          </>
+        }
+      />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <StatCard
@@ -82,7 +110,7 @@ export function VendorDashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card className="p-6 lg:col-span-2">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-bold text-[#11156B]">Student Enrollment Analytics</h2>
+            <h2 className="font-display text-base font-bold text-[#11156B]">Student Enrollment Analytics</h2>
             <Link to="/vendor/courses" className="text-xs font-semibold text-[#2638A8] hover:underline">
               Manage Courses →
             </Link>
@@ -91,8 +119,8 @@ export function VendorDashboard() {
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={enrollment_chart || []}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E9EDFF" />
-                <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#5c638a' }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#5c638a' }} />
+                <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748B' }} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#64748B' }} />
                 <Tooltip contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }} />
                 <Bar dataKey="enrollments" fill="#4F6BED" radius={[8, 8, 0, 0]} />
               </BarChart>
@@ -102,22 +130,22 @@ export function VendorDashboard() {
 
         <Card className="p-6">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-bold text-[#11156B]">PCS Trainer Requests</h2>
+            <h2 className="font-display text-base font-bold text-[#11156B]">PCS Trainer Requests</h2>
             <Link to="/vendor/trainer-requests" className="text-xs font-semibold text-[#2638A8] hover:underline">
               View All →
             </Link>
           </div>
           <div className="space-y-3">
             {trainer_requests.length === 0 ? (
-              <p className="text-xs text-[#5c638a]">No trainer sharing requests submitted yet.</p>
+              <p className="text-xs text-slate-500">No trainer sharing requests submitted yet.</p>
             ) : (
               trainer_requests.map((req) => (
-                <div key={req.id} className="rounded-xl border border-[#EDF1FE] bg-[#F5F7FF] p-3">
+                <div key={req.id} className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-xs font-bold text-[#11156B]">{req.skill_area}</p>
                     <Badge status={req.status}>{req.status}</Badge>
                   </div>
-                  <p className="mt-1 text-[11px] text-[#5c638a]">
+                  <p className="mt-1 text-[11px] text-slate-500">
                     {req.student_count} learners · {formatDate(req.preferred_start_date)}
                   </p>
                 </div>
@@ -129,22 +157,26 @@ export function VendorDashboard() {
 
       <Card className="p-6">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="font-bold text-[#11156B]">Recent Company Students</h2>
+          <h2 className="font-display text-base font-bold text-[#11156B]">Recent Company Students</h2>
           <Link to="/vendor/users" className="text-xs font-semibold text-[#2638A8] hover:underline">
             Manage Team →
           </Link>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {recent_students.map((st) => (
-            <div key={st.id} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] p-3.5">
-              <div>
-                <p className="text-sm font-bold text-[#11156B]">{st.name}</p>
-                <p className="text-xs text-[#5c638a]">{st.email}</p>
+        {recent_students.length === 0 ? (
+          <p className="text-xs text-slate-500">No students added yet. Invite team members under Trainers & Students.</p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {recent_students.map((st) => (
+              <div key={st.id} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] p-3.5">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-bold text-[#11156B]">{st.name}</p>
+                  <p className="truncate text-xs text-slate-500">{st.email}</p>
+                </div>
+                <Badge status={st.status}>{st.status}</Badge>
               </div>
-              <Badge status={st.status}>{st.status}</Badge>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </Card>
     </div>
   );

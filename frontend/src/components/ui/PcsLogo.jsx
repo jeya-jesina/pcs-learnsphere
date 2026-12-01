@@ -1,12 +1,12 @@
-import pcsLogoImg from '../../assets/pcs-logo.svg';
+import pcsLogoImg from '../../assets/pcs-logo.jpg';
 
-export function PcsLogo({ className = 'h-10 w-auto', inverted = false }) {
+export function PcsLogo({ className = 'h-10 w-auto' }) {
   return (
-    <div className="inline-flex items-center gap-2.5 select-none">
+    <div className="inline-flex items-center select-none">
       <img
         src={pcsLogoImg}
-        alt="Pavitha Consultancy Services — PCS LearnSphere"
-        className={`${className} ${inverted ? 'brightness-0 invert' : ''}`}
+        alt="PCS Software Solutions — PCS LearnSphere"
+        className={`${className} object-contain`}
       />
     </div>
   );

@@ -4,8 +4,11 @@ import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { EmptyState } from '../../components/ui/EmptyState';
+import { ErrorState } from '../../components/ui/ErrorState';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
+import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
 import { formatCurrency, getApiErrorMessage } from '../../utils/formatters';
@@ -13,6 +16,7 @@ import { formatCurrency, getApiErrorMessage } from '../../utils/formatters';
 export function PlansAdminPage() {
   const [plans, setPlans] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingPlan, setEditingPlan] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -32,18 +36,39 @@ export function PlansAdminPage() {
   });
 
   const loadPlans = async () => {
+    setLoading(true);
+    setError(null);
     try {
       const { data } = await api.get('/super-admin/plans');
       setPlans(data.plans || []);
     } catch (err) {
-      toast.error(getApiErrorMessage(err));
+      const msg = getApiErrorMessage(err);
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadPlans();
+    let active = true;
+    api
+      .get('/super-admin/plans')
+      .then(({ data }) => {
+        if (active) setPlans(data.plans || []);
+      })
+      .catch((err) => {
+        if (!active) return;
+        const msg = getApiErrorMessage(err);
+        setError(msg);
+        toast.error(msg);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const openModal = (plan = null) => {
@@ -114,63 +139,73 @@ export function PlansAdminPage() {
   };
 
   if (loading) return <PageLoader />;
+  if (error) return <ErrorState message={error} onRetry={loadPlans} />;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-extrabold text-[#11156B]">Configurable Subscription Plans</h1>
-          <p className="text-sm text-[#5c638a]">Configure vendor pricing tiers, duration, capacity limits, and features.</p>
-        </div>
-        <Button onClick={() => openModal()}>
-          <Plus className="h-4 w-4" />
-          New Subscription Plan
-        </Button>
-      </div>
+      <PageHeader
+        breadcrumbs={[{ label: 'Dashboard', to: '/super-admin/dashboard' }, { label: 'Subscription Plans' }]}
+        title="Configurable Subscription Plans"
+        subtitle="Configure vendor pricing tiers, duration, capacity limits, and features."
+        actions={
+          <Button onClick={() => openModal()}>
+            <Plus className="h-4 w-4" />
+            New Subscription Plan
+          </Button>
+        }
+      />
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-        {plans.map((plan) => (
-          <Card key={plan.id} hover className={`p-6 flex flex-col justify-between ${plan.is_popular ? 'border-[#4F6BED] ring-2 ring-[#4F6BED]/15' : ''}`}>
-            <div>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Shield className="h-5 w-5 text-[#2638A8]" />
-                  <h3 className="font-display text-lg font-extrabold text-[#11156B]">{plan.name}</h3>
+      {plans.length === 0 ? (
+        <EmptyState
+          icon={Shield}
+          title="No subscription plans configured"
+          description="Create your first subscription plan so approved vendor companies can activate their academies."
+          action={<Button onClick={() => openModal()}><Plus className="h-4 w-4" />Create First Plan</Button>}
+        />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          {plans.map((plan) => (
+            <Card key={plan.id} hover className={`p-6 flex flex-col justify-between ${plan.is_popular ? 'border-[#4F6BED] ring-2 ring-[#4F6BED]/15' : ''}`}>
+              <div>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Shield className="h-5 w-5 text-[#2638A8]" />
+                    <h3 className="font-display text-lg font-extrabold text-[#11156B]">{plan.name}</h3>
+                  </div>
+                  {plan.is_popular && <Badge tone="navy">Popular</Badge>}
                 </div>
-                {plan.is_popular && <Badge tone="navy">Popular</Badge>}
+                <p className="mt-2 text-xs text-slate-500">{plan.description}</p>
+                <div className="mt-4 flex items-baseline gap-1">
+                  <span className="font-display text-3xl font-extrabold text-[#11156B]">{formatCurrency(plan.price)}</span>
+                  <span className="text-xs font-medium text-slate-500">/ {plan.duration_days} days ({plan.billing_cycle})</span>
+                </div>
+                <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl bg-[#F6F8FC] p-3 text-center text-xs">
+                  <div><p className="font-bold text-[#11156B]">{plan.max_trainers}</p><p className="text-slate-500">Trainers</p></div>
+                  <div><p className="font-bold text-[#11156B]">{plan.max_students}</p><p className="text-slate-500">Students</p></div>
+                  <div><p className="font-bold text-[#11156B]">{plan.max_courses}</p><p className="text-slate-500">Courses</p></div>
+                </div>
+                <ul className="mt-4 space-y-2">
+                  {(plan.features || []).map((f, i) => (
+                    <li key={i} className="flex items-start gap-2 text-xs text-[#171A35]">
+                      <Check className="h-4 w-4 shrink-0 text-[#2638A8]" />
+                      <span>{f}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
-              <p className="mt-2 text-xs text-[#5c638a]">{plan.description}</p>
-              <div className="mt-4 flex items-baseline gap-1">
-                <span className="font-display text-3xl font-extrabold text-[#11156B]">{formatCurrency(plan.price)}</span>
-                <span className="text-xs font-medium text-[#5c638a]">/ {plan.duration_days} days ({plan.billing_cycle})</span>
-              </div>
-              <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl bg-[#F5F7FF] p-3 text-center text-xs">
-                <div><p className="font-bold text-[#11156B]">{plan.max_trainers}</p><p className="text-[#5c638a]">Trainers</p></div>
-                <div><p className="font-bold text-[#11156B]">{plan.max_students}</p><p className="text-[#5c638a]">Students</p></div>
-                <div><p className="font-bold text-[#11156B]">{plan.max_courses}</p><p className="text-[#5c638a]">Courses</p></div>
-              </div>
-              <ul className="mt-4 space-y-2">
-                {(plan.features || []).map((f, i) => (
-                  <li key={i} className="flex items-start gap-2 text-xs text-[#171A35]">
-                    <Check className="h-4 w-4 shrink-0 text-[#2638A8]" />
-                    <span>{f}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
 
-            <div className="mt-6 flex items-center justify-between border-t border-[#EDF1FE] pt-4">
-              <Badge status={plan.is_active ? 'active' : 'inactive'}>
-                {plan.is_active ? 'Active' : 'Archived'}
-              </Badge>
-              <Button size="sm" variant="secondary" onClick={() => openModal(plan)}>
-                <Edit3 className="h-3.5 w-3.5" />
-                Edit Plan
-              </Button>
-            </div>
-          </Card>
-        ))}
-      </div>
+              <div className="mt-6 flex items-center justify-between border-t border-[#EDF1FE] pt-4">
+                <Badge status={plan.is_active ? 'active' : 'inactive'}>
+                  {plan.is_active ? 'Active' : 'Archived'}
+                </Badge>
+                <Button size="sm" variant="secondary" onClick={() => openModal(plan)}>
+                  <Edit3 className="h-3.5 w-3.5" /> Edit Plan
+                </Button>
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
 
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editingPlan ? 'Edit Subscription Plan' : 'Create Subscription Plan'}>
         <form onSubmit={savePlan} className="space-y-3.5">

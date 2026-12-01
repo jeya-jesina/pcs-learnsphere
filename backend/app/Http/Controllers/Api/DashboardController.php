@@ -10,6 +10,7 @@ use App\Models\Certificate;
 use App\Models\Company;
 use App\Models\Course;
 use App\Models\Enrollment;
+use App\Models\LessonProgress;
 use App\Models\LiveClass;
 use App\Models\Payment;
 use App\Models\QuizAttempt;
@@ -278,6 +279,12 @@ class DashboardController extends Controller
 
         $avgProgress = (int) round($enrollments->avg('progress_percent') ?? 0);
 
+        $recentLessons = LessonProgress::with(['lesson:id,title,lesson_type,duration_minutes,module_id', 'lesson.module:id,title', 'lesson.course:id,title'])
+            ->where('user_id', $student->id)
+            ->latest('updated_at')
+            ->take(5)
+            ->get();
+
         return response()->json([
             'stats' => [
                 'enrolled_courses' => $enrollments->count(),
@@ -293,6 +300,7 @@ class DashboardController extends Controller
             'pending_assignments' => $pendingAssignments,
             'certificates' => $certificates,
             'recent_quiz_attempts' => $quizAttempts,
+            'recent_lessons' => $recentLessons,
         ]);
     }
 }

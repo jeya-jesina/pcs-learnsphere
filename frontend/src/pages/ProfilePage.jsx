@@ -5,6 +5,7 @@ import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Input, Textarea } from '../components/ui/Input';
+import { PageHeader } from '../components/ui/PageHeader';
 import { useAuth } from '../hooks/useAuth';
 import api from '../services/api';
 import { getApiErrorMessage } from '../utils/formatters';
@@ -57,21 +58,22 @@ export function ProfilePage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-extrabold text-[#11156B]">Account Profile</h1>
-        <p className="text-sm text-[#5c638a]">Manage your personal details and security credentials.</p>
-      </div>
+      <PageHeader
+        breadcrumbs={[{ label: 'Dashboard', to: '/' }, { label: 'Profile & Security' }]}
+        title="Account Profile"
+        subtitle="Manage your personal details and security credentials."
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card className="p-6 lg:col-span-2">
-          <div className="mb-5 flex items-center justify-between">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#E9EDFF] font-display text-lg font-extrabold text-[#11156B]">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EEF2FF] font-display text-lg font-extrabold text-[#11156B]">
                 {user?.name?.slice(0, 2).toUpperCase()}
               </div>
               <div>
                 <h2 className="font-bold text-[#11156B]">{user?.name}</h2>
-                <p className="text-xs text-[#5c638a]">{user?.email}</p>
+                <p className="text-xs text-slate-500">{user?.email}</p>
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -82,71 +84,27 @@ export function ProfilePage() {
 
           <form onSubmit={handleProfileSave} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Input
-                label="Full Name"
-                value={profile.name}
-                onChange={(e) => setProfile({ ...profile, name: e.target.value })}
-                required
-              />
-              <Input
-                label="Phone"
-                value={profile.phone}
-                onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
-              />
-              <Input
-                label="Job Title"
-                value={profile.job_title}
-                onChange={(e) => setProfile({ ...profile, job_title: e.target.value })}
-              />
-              <Input
-                label="Expertise / Skills"
-                value={profile.expertise}
-                onChange={(e) => setProfile({ ...profile, expertise: e.target.value })}
-              />
+              <Input label="Full Name" value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} required />
+              <Input label="Phone" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} />
+              <Input label="Job Title" value={profile.job_title} onChange={(e) => setProfile({ ...profile, job_title: e.target.value })} />
+              <Input label="Expertise / Skills" value={profile.expertise} onChange={(e) => setProfile({ ...profile, expertise: e.target.value })} />
             </div>
-            <Textarea
-              label="Bio"
-              rows={3}
-              value={profile.bio}
-              onChange={(e) => setProfile({ ...profile, bio: e.target.value })}
-            />
-            <Button type="submit" loading={savingProfile}>
-              <Save className="h-4 w-4" />
-              Save Profile Changes
-            </Button>
+            <Textarea label="Bio" rows={3} value={profile.bio} onChange={(e) => setProfile({ ...profile, bio: e.target.value })} />
+            <Button type="submit" loading={savingProfile}><Save className="h-4 w-4" />Save Profile Changes</Button>
           </form>
         </Card>
 
         <Card className="p-6">
           <div className="mb-4 flex items-center gap-2 text-[#11156B]">
             <Lock className="h-5 w-5 text-[#2638A8]" />
-            <h3 className="font-bold">Update Password</h3>
+            <h3 className="font-display text-base font-bold">Update Password</h3>
           </div>
           <form onSubmit={handlePasswordSave} className="space-y-3.5">
-            <Input
-              label="Current Password"
-              type="password"
-              value={passwords.current_password}
-              onChange={(e) => setPasswords({ ...passwords, current_password: e.target.value })}
-              required
-            />
-            <Input
-              label="New Password"
-              type="password"
-              value={passwords.password}
-              onChange={(e) => setPasswords({ ...passwords, password: e.target.value })}
-              required
-            />
-            <Input
-              label="Confirm Password"
-              type="password"
-              value={passwords.password_confirmation}
-              onChange={(e) => setPasswords({ ...passwords, password_confirmation: e.target.value })}
-              required
-            />
+            <Input label="Current Password" type="password" value={passwords.current_password} onChange={(e) => setPasswords({ ...passwords, current_password: e.target.value })} required />
+            <Input label="New Password" type="password" value={passwords.password} onChange={(e) => setPasswords({ ...passwords, password: e.target.value })} required />
+            <Input label="Confirm Password" type="password" value={passwords.password_confirmation} onChange={(e) => setPasswords({ ...passwords, password_confirmation: e.target.value })} required />
             <Button type="submit" variant="secondary" loading={savingPassword} className="w-full">
-              <UserCheck className="h-4 w-4" />
-              Change Password
+              <UserCheck className="h-4 w-4" /> Change Password
             </Button>
           </form>
         </Card>

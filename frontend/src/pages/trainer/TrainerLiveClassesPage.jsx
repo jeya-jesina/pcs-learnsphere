@@ -4,8 +4,11 @@ import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { EmptyState } from '../../components/ui/EmptyState';
+import { ErrorState } from '../../components/ui/ErrorState';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
+import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
@@ -14,6 +17,7 @@ export function TrainerLiveClassesPage() {
   const [classes, setClasses] = useState([]);
   const [courses, setCourses] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [attendanceModal, setAttendanceModal] = useState(null);
@@ -30,23 +34,45 @@ export function TrainerLiveClassesPage() {
   });
 
   const loadData = async () => {
+    setLoading(true);
+    setError(null);
     try {
       const [clsRes, crsRes] = await Promise.all([api.get('/live-classes'), api.get('/courses')]);
       setClasses(clsRes.data.live_classes || []);
       const list = crsRes.data.courses || [];
       setCourses(list);
-      if (!form.course_id && list.length) {
-        setForm((p) => ({ ...p, course_id: String(list[0].id) }));
-      }
+      setForm((p) => (!p.course_id && list.length ? { ...p, course_id: String(list[0].id) } : p));
     } catch (err) {
-      toast.error(getApiErrorMessage(err));
+      const msg = getApiErrorMessage(err);
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.all([api.get('/live-classes'), api.get('/courses')])
+      .then(([clsRes, crsRes]) => {
+        if (!active) return;
+        setClasses(clsRes.data.live_classes || []);
+        const list = crsRes.data.courses || [];
+        setCourses(list);
+        setForm((p) => (!p.course_id && list.length ? { ...p, course_id: String(list[0].id) } : p));
+      })
+      .catch((err) => {
+        if (!active) return;
+        const msg = getApiErrorMessage(err);
+        setError(msg);
+        toast.error(msg);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const createClass = async (e) => {
@@ -97,57 +123,67 @@ export function TrainerLiveClassesPage() {
   };
 
   if (loading) return <PageLoader />;
+  if (error) return <ErrorState message={error} onRetry={loadData} />;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-extrabold text-[#11156B]">Live Classes & Attendance</h1>
-          <p className="text-sm text-[#5c638a]">Schedule interactive virtual sessions and mark learner attendance.</p>
-        </div>
-        <Button onClick={() => setCreateOpen(true)}>
-          <CalendarPlus className="h-4 w-4" />
-          Schedule Live Class
-        </Button>
-      </div>
+      <PageHeader
+        breadcrumbs={[{ label: 'Dashboard', to: '/trainer/dashboard' }, { label: 'Live Classes & Attendance' }]}
+        title="Live Classes & Attendance"
+        subtitle="Schedule interactive virtual sessions and mark learner attendance."
+        actions={
+          <Button onClick={() => setCreateOpen(true)}>
+            <CalendarPlus className="h-4 w-4" />
+            Schedule Live Class
+          </Button>
+        }
+      />
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {classes.map((cls) => (
-          <Card key={cls.id} hover className="p-5 space-y-3">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <Badge tone="blue">{cls.company?.company_name}</Badge>
-                <h3 className="mt-2 font-display text-base font-extrabold text-[#11156B]">{cls.title}</h3>
-                <p className="text-xs text-[#5c638a]">{cls.course?.title}</p>
+      {classes.length === 0 ? (
+        <EmptyState
+          icon={Video}
+          title="No live classes scheduled"
+          description="Schedule your first live session for an assigned course."
+          action={<Button onClick={() => setCreateOpen(true)}><CalendarPlus className="h-4 w-4" />Schedule Live Class</Button>}
+        />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {classes.map((cls) => (
+            <Card key={cls.id} hover className="p-5 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <Badge tone="blue">{cls.company?.company_name}</Badge>
+                  <h3 className="mt-2 font-display text-base font-extrabold text-[#11156B]">{cls.title}</h3>
+                  <p className="text-xs text-slate-500">{cls.course?.title}</p>
+                </div>
+                <Badge status={cls.status}>{cls.status}</Badge>
               </div>
-              <Badge status={cls.status}>{cls.status}</Badge>
-            </div>
-            <p className="text-xs text-[#171A35]">{cls.description}</p>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF1FE] pt-3 text-xs text-[#5c638a]">
-              <span className="inline-flex items-center gap-1.5 font-medium text-[#11156B]">
-                <Video className="h-4 w-4 text-[#4F6BED]" />
-                {formatDate(cls.scheduled_at, true)} ({cls.duration_minutes}m)
-              </span>
-              <div className="flex items-center gap-2">
-                {cls.meeting_url && (
-                  <a
-                    href={cls.meeting_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#E9EDFF] px-2.5 py-1.5 font-semibold text-[#2638A8]"
-                  >
-                    Join <ExternalLink className="h-3 w-3" />
-                  </a>
-                )}
-                <Button size="sm" variant="secondary" onClick={() => openAttendance(cls)}>
-                  <CheckSquare className="h-3.5 w-3.5" />
-                  Attendance
-                </Button>
+              <p className="text-xs text-[#171A35]">{cls.description}</p>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF1FE] pt-3 text-xs text-slate-500">
+                <span className="inline-flex items-center gap-1.5 font-medium text-[#11156B]">
+                  <Video className="h-4 w-4 text-[#4F6BED]" />
+                  {formatDate(cls.scheduled_at, true)} ({cls.duration_minutes}m)
+                </span>
+                <div className="flex items-center gap-2">
+                  {cls.meeting_url && (
+                    <a
+                      href={cls.meeting_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#EEF2FF] px-2.5 py-1.5 font-semibold text-[#2638A8]"
+                    >
+                      Join <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                  <Button size="sm" variant="secondary" onClick={() => openAttendance(cls)}>
+                    <CheckSquare className="h-3.5 w-3.5" /> Attendance
+                  </Button>
+                </div>
               </div>
-            </div>
-          </Card>
-        ))}
-      </div>
+            </Card>
+          ))}
+        </div>
+      )}
 
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Schedule Live Class">
         <form onSubmit={createClass} className="space-y-3.5">
@@ -176,13 +212,13 @@ export function TrainerLiveClassesPage() {
       >
         <div className="space-y-3">
           {roster.length === 0 ? (
-            <p className="text-sm text-[#5c638a]">No enrolled students found for this course yet.</p>
+            <p className="text-sm text-slate-500">No enrolled students found for this course yet.</p>
           ) : (
             roster.map((student, idx) => (
               <div key={student.student_id} className="flex items-center justify-between gap-3 rounded-xl border border-[#EDF1FE] p-3">
                 <div>
                   <p className="text-sm font-bold text-[#11156B]">{student.name}</p>
-                  <p className="text-xs text-[#5c638a]">{student.email}</p>
+                  <p className="text-xs text-slate-500">{student.email}</p>
                 </div>
                 <Select
                   value={student.status}

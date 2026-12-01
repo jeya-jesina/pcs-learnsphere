@@ -9,6 +9,7 @@ import {
   Building2,
   CalendarClock,
   CheckCheck,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
@@ -22,7 +23,6 @@ import {
   Settings,
   Share2,
   Shield,
-  UserCheck,
   UserCircle2,
   Users,
   Video,
@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { PcsLogo } from '../components/ui/PcsLogo';
+import pcsIconImg from '../assets/pcs-icon.png';
 import { useAuth } from '../hooks/useAuth';
 import api from '../services/api';
 import { formatDate } from '../utils/formatters';
@@ -40,10 +41,10 @@ const NAV_BY_ROLE = {
     { label: 'Vendor Companies', to: '/super-admin/companies', icon: Building2 },
     { label: 'Trainer Sharing', to: '/super-admin/trainer-sharing', icon: Share2 },
     { label: 'Users & Faculty', to: '/super-admin/users', icon: Users },
-    { label: 'Courses & Categories', to: '/super-admin/courses', icon: BookOpen },
-    { label: 'Subscriptions & Plans', to: '/super-admin/plans', icon: Shield },
+    { label: 'Courses & Modules', to: '/super-admin/courses', icon: BookOpen },
+    { label: 'Subscription Plans', to: '/super-admin/plans', icon: Shield },
     { label: 'Payments & Revenue', to: '/super-admin/payments', icon: CreditCard },
-    { label: 'Reports & Settings', to: '/super-admin/settings', icon: Settings },
+    { label: 'Categories & Settings', to: '/super-admin/settings', icon: Settings },
   ],
   vendor: [
     { label: 'Dashboard', to: '/vendor/dashboard', icon: LayoutDashboard },
@@ -74,6 +75,110 @@ const NAV_BY_ROLE = {
   ],
 };
 
+function SidebarContent({ user, navItems, collapsed, isMobile, onToggleCollapse, onCloseMobile, onLogout }) {
+  return (
+    <div className="flex h-full flex-col justify-between bg-white border-r border-[#E2E7FB]">
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="sticky top-0 z-10 flex h-16 items-center justify-between border-b border-[#EDF1FE] bg-white px-4">
+          {!collapsed || isMobile ? (
+            <PcsLogo className="h-8 w-auto" />
+          ) : (
+            <img src={pcsIconImg} alt="PCS" className="mx-auto h-9 w-9 rounded-full object-contain" />
+          )}
+          {!isMobile ? (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              className="hidden lg:inline-flex rounded-lg p-1.5 text-slate-500 transition hover:bg-[#EEF2FF] hover:text-[#11156B] cursor-pointer"
+              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              className="rounded-lg p-1.5 text-slate-500 hover:bg-[#EEF2FF]"
+              aria-label="Close navigation drawer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          )}
+        </div>
+
+        {(!collapsed || isMobile) && user?.company && (
+          <div className="mx-3 mt-4 rounded-xl border border-[#E2E7FB] bg-[#F6F8FC] p-3">
+            <div className="flex items-center gap-2.5">
+              {user.company.company_logo_url ? (
+                <img
+                  src={user.company.company_logo_url}
+                  alt={user.company.company_name}
+                  className="h-9 w-9 rounded-lg object-cover border border-[#d8dff8] bg-white"
+                />
+              ) : (
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#2638A8] text-xs font-bold text-white">
+                  {user.company.company_name?.slice(0, 2).toUpperCase()}
+                </div>
+              )}
+              <div className="min-w-0">
+                <p className="truncate text-xs font-bold text-[#11156B]">{user.company.company_name}</p>
+                <p className="text-[11px] font-semibold text-[#4F6BED]">{user.role_display_name}</p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <nav aria-label="Main navigation" className="mt-4 space-y-1 px-3">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                title={collapsed && !isMobile ? item.label : undefined}
+                className={({ isActive }) =>
+                  `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${
+                    isActive
+                      ? 'bg-[#2638A8] text-white shadow-sm shadow-[#2638A8]/20'
+                      : 'text-slate-600 hover:bg-[#EEF2FF]/80 hover:text-[#11156B]'
+                  }`
+                }
+              >
+                <Icon className="h-4.5 w-4.5 shrink-0" />
+                {(!collapsed || isMobile) && <span className="truncate">{item.label}</span>}
+              </NavLink>
+            );
+          })}
+        </nav>
+      </div>
+
+      <div className="border-t border-[#EDF1FE] p-3 space-y-1">
+        <NavLink
+          to="/profile"
+          title={collapsed && !isMobile ? 'My Profile' : undefined}
+          className={({ isActive }) =>
+            `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${
+              isActive ? 'bg-[#EEF2FF] text-[#11156B]' : 'text-slate-600 hover:bg-[#F6F8FC] hover:text-[#11156B]'
+            }`
+          }
+        >
+          <UserCircle2 className="h-4.5 w-4.5 shrink-0" />
+          {(!collapsed || isMobile) && <span>My Profile</span>}
+        </NavLink>
+        <button
+          type="button"
+          onClick={onLogout}
+          title={collapsed && !isMobile ? 'Sign Out' : undefined}
+          className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-rose-600 transition hover:bg-rose-50 cursor-pointer"
+        >
+          <LogOut className="h-4.5 w-4.5 shrink-0" />
+          {(!collapsed || isMobile) && <span>Sign Out</span>}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function DashboardLayout() {
   const { user, logout, unreadNotifications, setUnreadNotifications } = useAuth();
   const navigate = useNavigate();
@@ -83,30 +188,27 @@ export function DashboardLayout() {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
 
   const navItems = NAV_BY_ROLE[user?.role] || [];
 
   useEffect(() => {
-    setMobileOpen(false);
-    setNotifOpen(false);
-  }, [location.pathname]);
-
-  const loadNotifications = async () => {
-    try {
-      const { data } = await api.get('/notifications');
-      setNotifications(data.notifications || []);
-      setUnreadNotifications(data.unread_count || 0);
-    } catch {
-      // Ignore silent poll errors
-    }
-  };
-
-  useEffect(() => {
+    let active = true;
     if (notifOpen) {
-      loadNotifications();
+      api
+        .get('/notifications')
+        .then(({ data }) => {
+          if (!active) return;
+          setNotifications(data.notifications || []);
+          setUnreadNotifications(data.unread_count || 0);
+        })
+        .catch(() => {});
     }
-  }, [notifOpen]);
+    return () => {
+      active = false;
+    };
+  }, [notifOpen, setUnreadNotifications]);
 
   const handleMarkAllRead = async () => {
     try {
@@ -124,125 +226,26 @@ export function DashboardLayout() {
     navigate('/login', { replace: true });
   };
 
-  const SidebarBody = ({ isMobile = false }) => (
-    <div className="flex h-full flex-col justify-between bg-white border-r border-[#E2E7FB]">
-      <div>
-        {/* Brand Header */}
-        <div className="flex h-16 items-center justify-between border-b border-[#EDF1FE] px-4">
-          {(!collapsed || isMobile) ? (
-            <PcsLogo className="h-8 w-auto" />
-          ) : (
-            <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-xl bg-[#11156B] text-white font-display font-extrabold text-sm">
-              P
-            </div>
-          )}
-          {!isMobile ? (
-            <button
-              type="button"
-              onClick={() => setCollapsed((p) => !p)}
-              className="hidden lg:inline-flex rounded-lg p-1.5 text-[#5c638a] hover:bg-[#E9EDFF] hover:text-[#11156B] cursor-pointer"
-              aria-label="Toggle sidebar"
-            >
-              {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setMobileOpen(false)}
-              className="rounded-lg p-1.5 text-[#5c638a] hover:bg-[#E9EDFF]"
-              aria-label="Close menu"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          )}
-        </div>
-
-        {/* Company Identity Pill */}
-        {(!collapsed || isMobile) && user?.company && (
-          <div className="mx-3 mt-4 rounded-xl border border-[#E2E7FB] bg-[#F5F7FF] p-3">
-            <div className="flex items-center gap-2.5">
-              {user.company.company_logo_url ? (
-                <img
-                  src={user.company.company_logo_url}
-                  alt={user.company.company_name}
-                  className="h-8 w-8 rounded-lg object-cover border border-[#d8dff8] bg-white"
-                />
-              ) : (
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2638A8] text-xs font-bold text-white">
-                  {user.company.company_name?.slice(0, 2).toUpperCase()}
-                </div>
-              )}
-              <div className="min-w-0">
-                <p className="truncate text-xs font-bold text-[#11156B]">{user.company.company_name}</p>
-                <p className="text-[11px] font-medium text-[#4F6BED]">{user.role_display_name}</p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Navigation Links */}
-        <nav className="mt-4 space-y-1 px-3">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                className={({ isActive }) =>
-                  `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${
-                    isActive
-                      ? 'bg-[#2638A8] text-white shadow-sm shadow-[#2638A8]/25'
-                      : 'text-[#424869] hover:bg-[#E9EDFF]/70 hover:text-[#11156B]'
-                  }`
-                }
-              >
-                <Icon className="h-4.5 w-4.5 shrink-0" />
-                {(!collapsed || isMobile) && <span className="truncate">{item.label}</span>}
-              </NavLink>
-            );
-          })}
-        </nav>
-      </div>
-
-      {/* Bottom Profile & Logout */}
-      <div className="border-t border-[#EDF1FE] p-3 space-y-1">
-        <NavLink
-          to="/profile"
-          className={({ isActive }) =>
-            `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${
-              isActive
-                ? 'bg-[#E9EDFF] text-[#11156B]'
-                : 'text-[#424869] hover:bg-[#F5F7FF] hover:text-[#11156B]'
-            }`
-          }
-        >
-          <UserCircle2 className="h-4.5 w-4.5 shrink-0" />
-          {(!collapsed || isMobile) && <span>My Profile</span>}
-        </NavLink>
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition-all cursor-pointer"
-        >
-          <LogOut className="h-4.5 w-4.5 shrink-0" />
-          {(!collapsed || isMobile) && <span>Sign Out</span>}
-        </button>
-      </div>
-    </div>
-  );
-
   return (
-    <div className="min-h-screen bg-[#F5F7FF] flex">
+    <div className="h-screen overflow-hidden bg-[#F6F8FC] flex">
       {/* Desktop Sidebar */}
-      <aside
-        className={`hidden lg:block shrink-0 transition-all duration-200 ${
-          collapsed ? 'w-20' : 'w-68'
-        }`}
+      <motion.aside
+        animate={{ width: collapsed ? 80 : 272 }}
+        transition={{ duration: reduced ? 0 : 0.2, ease: 'easeInOut' }}
+        className="hidden lg:block shrink-0 h-screen"
       >
-        <div className="sticky top-0 h-screen">
-          <SidebarBody />
+        <div className="h-full">
+          <SidebarContent
+            user={user}
+            navItems={navItems}
+            collapsed={collapsed}
+            isMobile={false}
+            onToggleCollapse={() => setCollapsed((p) => !p)}
+            onCloseMobile={() => setMobileOpen(false)}
+            onLogout={handleLogout}
+          />
         </div>
-      </aside>
+      </motion.aside>
 
       {/* Mobile Drawer */}
       <AnimatePresence>
@@ -253,56 +256,69 @@ export function DashboardLayout() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setMobileOpen(false)}
-              className="fixed inset-0 bg-[#11156B]/40 backdrop-blur-xs"
+              className="fixed inset-0 bg-[#11156B]/35 backdrop-blur-xs"
             />
             <motion.div
-              initial={{ x: -280 }}
+              initial={{ x: -288 }}
               animate={{ x: 0 }}
-              exit={{ x: -280 }}
-              transition={{ duration: 0.22 }}
+              exit={{ x: -288 }}
+              transition={{ duration: reduced ? 0 : 0.22 }}
               className="relative z-10 w-72 h-full"
+              onClick={(e) => {
+                if (e.target.closest('a')) setMobileOpen(false);
+              }}
             >
-              <SidebarBody isMobile />
+              <SidebarContent
+                user={user}
+                navItems={navItems}
+                collapsed={false}
+                isMobile
+                onToggleCollapse={() => {}}
+                onCloseMobile={() => setMobileOpen(false)}
+                onLogout={handleLogout}
+              />
             </motion.div>
           </div>
         )}
       </AnimatePresence>
 
-      {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Navbar */}
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-[#E2E7FB] bg-white/90 px-4 sm:px-6 backdrop-blur-md">
-          <div className="flex items-center gap-3">
+      {/* Main Content */}
+      <div className="flex-1 min-w-0 flex flex-col h-screen overflow-hidden">
+        <header className="shrink-0 z-30 flex h-16 items-center justify-between border-b border-[#E2E7FB] bg-white/95 px-4 sm:px-6 backdrop-blur-md">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden rounded-xl p-2 text-[#171A35] hover:bg-[#E9EDFF]"
+              className="lg:hidden rounded-xl p-2 text-[#171A35] hover:bg-[#EEF2FF]"
               aria-label="Open navigation"
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-[#4F6BED]">
+            <div className="min-w-0">
+              <p className="truncate text-[11px] font-bold uppercase tracking-wider text-[#4F6BED]">
                 {user?.company?.company_name || 'PCS LearnSphere'}
               </p>
-              <p className="text-sm font-bold text-[#11156B]">
-                {user?.role_display_name} Workspace
+              <p className="truncate text-sm font-bold text-[#11156B]">
+                {user?.role_display_name} Portal
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             {/* Notifications Bell */}
             <div className="relative">
               <button
                 type="button"
-                onClick={() => setNotifOpen((p) => !p)}
-                className="relative rounded-xl border border-[#E2E7FB] bg-white p-2.5 text-[#171A35] hover:bg-[#F5F7FF] cursor-pointer"
-                aria-label="Notifications"
+                onClick={() => {
+                  setProfileOpen(false);
+                  setNotifOpen((p) => !p);
+                }}
+                className="relative rounded-xl border border-[#E2E7FB] bg-white p-2.5 text-[#171A35] transition hover:bg-[#F6F8FC] cursor-pointer"
+                aria-label="Toggle notifications"
               >
                 <Bell className="h-4.5 w-4.5" />
                 {unreadNotifications > 0 && (
-                  <span className="absolute -top-1 -right-1 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-[#4F6BED] px-1 text-[10px] font-bold text-white">
+                  <span className="absolute -top-1 -right-1 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-[#2638A8] px-1 text-[10px] font-bold text-white">
                     {unreadNotifications}
                   </span>
                 )}
@@ -311,10 +327,11 @@ export function DashboardLayout() {
               <AnimatePresence>
                 {notifOpen && (
                   <motion.div
-                    initial={{ opacity: 0, y: 8 }}
+                    initial={reduced ? false : { opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: 8 }}
-                    className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-[#E2E7FB] bg-white p-4 shadow-2xl z-40"
+                    exit={reduced ? undefined : { opacity: 0, y: 6 }}
+                    transition={{ duration: 0.15 }}
+                    className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-[#E2E7FB] bg-white p-4 shadow-xl z-40"
                   >
                     <div className="flex items-center justify-between border-b border-[#EDF1FE] pb-2.5">
                       <h4 className="text-sm font-bold text-[#11156B]">Notifications</h4>
@@ -329,11 +346,12 @@ export function DashboardLayout() {
                     </div>
                     <div className="mt-2 max-h-72 overflow-y-auto divide-y divide-[#F1F4FD]">
                       {notifications.length === 0 ? (
-                        <p className="py-6 text-center text-xs text-[#5c638a]">No notifications yet.</p>
+                        <p className="py-6 text-center text-xs text-slate-500">All caught up! No notifications.</p>
                       ) : (
                         notifications.map((n) => (
-                          <div
+                          <button
                             key={n.id}
+                            type="button"
                             onClick={async () => {
                               if (!n.is_read) {
                                 await api.patch(`/notifications/${n.id}/read`).catch(() => {});
@@ -342,17 +360,17 @@ export function DashboardLayout() {
                               setNotifOpen(false);
                               if (n.action_url) navigate(n.action_url);
                             }}
-                            className={`py-2.5 px-2 rounded-lg cursor-pointer transition hover:bg-[#F5F7FF] ${
-                              !n.is_read ? 'bg-[#F5F7FF]/70' : ''
+                            className={`w-full text-left py-2.5 px-2.5 rounded-lg cursor-pointer transition hover:bg-[#F6F8FC] ${
+                              !n.is_read ? 'bg-[#F5F7FF]' : ''
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
                               <p className="text-xs font-bold text-[#11156B]">{n.title}</p>
-                              {!n.is_read && <span className="h-2 w-2 rounded-full bg-[#4F6BED]" />}
+                              {!n.is_read && <span className="h-2 w-2 rounded-full bg-[#2638A8]" />}
                             </div>
-                            <p className="mt-0.5 text-xs text-[#5c638a]">{n.message}</p>
-                            <p className="mt-1 text-[10px] text-[#8991b6]">{formatDate(n.created_at, true)}</p>
-                          </div>
+                            <p className="mt-0.5 text-xs text-slate-600">{n.message}</p>
+                            <p className="mt-1 text-[10px] text-slate-400">{formatDate(n.created_at, true)}</p>
+                          </button>
                         ))
                       )}
                     </div>
@@ -361,33 +379,80 @@ export function DashboardLayout() {
               </AnimatePresence>
             </div>
 
-            {/* User Pill */}
-            <button
-              type="button"
-              onClick={() => navigate('/profile')}
-              className="flex items-center gap-2.5 rounded-xl border border-[#E2E7FB] bg-white px-3 py-1.5 hover:bg-[#F5F7FF] cursor-pointer"
-            >
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#E9EDFF] text-xs font-bold text-[#11156B]">
-                {user?.name?.slice(0, 2).toUpperCase()}
-              </div>
-              <div className="hidden sm:block text-left">
-                <p className="text-xs font-bold text-[#171A35] leading-none">{user?.name}</p>
-                <p className="mt-0.5 text-[11px] text-[#5c638a] leading-none">{user?.email}</p>
-              </div>
-            </button>
+            {/* Profile Dropdown */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setNotifOpen(false);
+                  setProfileOpen((p) => !p);
+                }}
+                className="flex items-center gap-2.5 rounded-xl border border-[#E2E7FB] bg-white px-2.5 py-1.5 transition hover:bg-[#F6F8FC] cursor-pointer"
+                aria-label="Account menu"
+              >
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#EEF2FF] text-xs font-bold text-[#11156B]">
+                  {user?.name?.slice(0, 2).toUpperCase()}
+                </div>
+                <div className="hidden sm:block text-left">
+                  <p className="text-xs font-bold text-[#171A35] leading-none">{user?.name}</p>
+                  <p className="mt-0.5 text-[11px] text-slate-500 leading-none">{user?.email}</p>
+                </div>
+                <ChevronDown className="hidden sm:block h-3.5 w-3.5 text-slate-400" />
+              </button>
+
+              <AnimatePresence>
+                {profileOpen && (
+                  <motion.div
+                    initial={reduced ? false : { opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={reduced ? undefined : { opacity: 0, y: 6 }}
+                    transition={{ duration: 0.15 }}
+                    className="absolute right-0 mt-2 w-56 rounded-2xl border border-[#E2E7FB] bg-white p-2 shadow-xl z-40"
+                  >
+                    <div className="border-b border-[#EDF1FE] px-3 py-2">
+                      <p className="text-xs font-bold text-[#11156B] truncate">{user?.name}</p>
+                      <p className="text-[11px] text-slate-500 truncate">{user?.role_display_name}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        navigate('/profile');
+                      }}
+                      className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-[#F6F8FC] cursor-pointer"
+                    >
+                      <UserCircle2 className="h-4 w-4 text-[#2638A8]" />
+                      Profile & Security
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        handleLogout();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                    >
+                      <LogOut className="h-4 w-4" />
+                      Sign Out
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           </div>
         </header>
 
-        {/* Page Outlet */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
-          <motion.div
-            key={location.pathname}
-            initial={reduced ? false : { opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22 }}
-          >
-            <Outlet />
-          </motion.div>
+        <main className="flex-1 overflow-y-auto overflow-x-hidden">
+          <div className="p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+            <motion.div
+              key={location.pathname}
+              initial={reduced ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2 }}
+            >
+              <Outlet />
+            </motion.div>
+          </div>
         </main>
       </div>
     </div>
