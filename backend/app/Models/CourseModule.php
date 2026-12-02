@@ -14,6 +14,7 @@ class CourseModule extends Model
         'title',
         'description',
         'sort_order',
+        'unlock_rule',
     ];
 
     public function company(): BelongsTo

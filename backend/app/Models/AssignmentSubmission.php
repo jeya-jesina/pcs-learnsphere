@@ -9,6 +9,7 @@ class AssignmentSubmission extends Model
 {
     protected $fillable = [
         'company_id',
+        'student_company_id',
         'assignment_id',
         'student_id',
         'submission_text',

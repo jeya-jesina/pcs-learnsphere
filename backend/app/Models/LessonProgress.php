@@ -14,7 +14,11 @@ class LessonProgress extends Model
         'user_id',
         'course_id',
         'lesson_id',
+        'status',
         'is_completed',
+        'started_at',
+        'completed_topics',
+        'time_spent_minutes',
         'completed_at',
     ];
 
@@ -22,6 +26,8 @@ class LessonProgress extends Model
     {
         return [
             'is_completed' => 'boolean',
+            'started_at' => 'datetime',
+            'completed_topics' => 'array',
             'completed_at' => 'datetime',
         ];
     }

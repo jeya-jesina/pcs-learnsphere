@@ -120,7 +120,7 @@ export function SuperAdminDashboard() {
         <StatCard
           title="Total Students"
           value={stats.total_students}
-          subtitle={`${stats.total_courses} total courses`}
+          subtitle={`${stats.active_courses || stats.total_courses} active courses · ${stats.active_batches || 0} batches`}
           icon={GraduationCap}
           delay={0.1}
         />
@@ -128,7 +128,7 @@ export function SuperAdminDashboard() {
           title="Platform Revenue"
           value={stats.total_revenue}
           isCurrency
-          subtitle={`${stats.pending_trainer_requests} pending trainer requests`}
+          subtitle={`${stats.pending_enrollment_requests || 0} enrollment reqs · ${stats.certificates_issued || 0} certs`}
           icon={CreditCard}
           delay={0.15}
         />

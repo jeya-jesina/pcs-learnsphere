@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,11 +8,12 @@ import {
   ClipboardCheck,
   Clock,
   CreditCard,
-  Download,
+  ExternalLink,
   FileText,
   Layers,
+  ListChecks,
   Lock,
-  PlayCircle,
+  MessageSquare,
   Plus,
   ShieldCheck,
   Sparkles,
@@ -52,21 +53,24 @@ export function CourseDetailPlayerPage() {
   const [moduleModal, setModuleModal] = useState(false);
   const [lessonModalModule, setLessonModalModule] = useState(null);
   const [checkoutOrder, setCheckoutOrder] = useState(null);
+  const [monitorData, setMonitorData] = useState(null);
   const [processing, setProcessing] = useState(false);
 
-  const [moduleForm, setModuleForm] = useState({ title: '', description: '' });
+  const [moduleForm, setModuleForm] = useState({ title: '', description: '', unlock_rule: 'always' });
   const [lessonForm, setLessonForm] = useState({
     title: '',
-    lesson_type: 'video',
+    lesson_type: 'notes',
     content: '',
-    video_url: '',
+    notes_content: '',
+    topics_text: '',
+    external_links_text: '',
     duration_minutes: '20',
     is_preview: false,
-    video_file: null,
+    is_mandatory: true,
     document_file: null,
   });
 
-  const loadCourse = async () => {
+  const loadCourse = useCallback(async () => {
     setError(null);
     try {
       const { data } = await api.get(`/courses/${courseId}`);
@@ -91,35 +95,11 @@ export function CourseDetailPlayerPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [courseId]);
 
   useEffect(() => {
-    let active = true;
-    api
-      .get(`/courses/${courseId}`)
-      .then(({ data }) => {
-        if (!active) return;
-        setCourse(data.course);
-        setHasFullAccess(data.has_full_access);
-        setEnrollment(data.enrollment);
-        const allLessons = (data.course?.modules || []).flatMap((m) => m.lessons || []);
-        if (allLessons.length > 0) {
-          setActiveLesson(allLessons.find((l) => !l.is_completed && !l.locked) || allLessons[0]);
-        }
-      })
-      .catch((err) => {
-        if (!active) return;
-        const msg = getApiErrorMessage(err);
-        setError(msg);
-        toast.error(msg);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [courseId]);
+    loadCourse();
+  }, [loadCourse]);
 
   const flatLessons = useMemo(
     () => (course?.modules || []).flatMap((m) => (m.lessons || []).map((l) => ({ ...l, moduleTitle: m.title }))),
@@ -144,7 +124,7 @@ export function CourseDetailPlayerPage() {
       await api.post(`/courses/${courseId}/modules`, moduleForm);
       toast.success('Module added.');
       setModuleModal(false);
-      setModuleForm({ title: '', description: '' });
+      setModuleForm({ title: '', description: '', unlock_rule: 'always' });
       loadCourse();
     } catch (err) {
       toast.error(getApiErrorMessage(err));
@@ -162,23 +142,38 @@ export function CourseDetailPlayerPage() {
       fd.append('title', lessonForm.title);
       fd.append('lesson_type', lessonForm.lesson_type);
       fd.append('content', lessonForm.content);
+      fd.append('notes_content', lessonForm.notes_content || lessonForm.content);
       fd.append('duration_minutes', lessonForm.duration_minutes);
       fd.append('is_preview', lessonForm.is_preview ? '1' : '0');
-      if (lessonForm.video_url) fd.append('video_url', lessonForm.video_url);
-      if (lessonForm.video_file) fd.append('video_file', lessonForm.video_file);
+      fd.append('is_mandatory', lessonForm.is_mandatory ? '1' : '0');
+
+      const topics = lessonForm.topics_text
+        .split('\n')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      topics.forEach((t, idx) => fd.append(`topics[${idx}]`, t));
+
+      const links = lessonForm.external_links_text
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+      links.forEach((l, idx) => fd.append(`external_links[${idx}]`, l));
+
       if (lessonForm.document_file) fd.append('document_file', lessonForm.document_file);
 
       await api.post(`/modules/${lessonModalModule.id}/lessons`, fd);
-      toast.success('Lesson uploaded successfully.');
+      toast.success('Structured lesson saved.');
       setLessonModalModule(null);
       setLessonForm({
         title: '',
-        lesson_type: 'video',
+        lesson_type: 'notes',
         content: '',
-        video_url: '',
+        notes_content: '',
+        topics_text: '',
+        external_links_text: '',
         duration_minutes: '20',
         is_preview: false,
-        video_file: null,
+        is_mandatory: true,
         document_file: null,
       });
       loadCourse();
@@ -189,12 +184,21 @@ export function CourseDetailPlayerPage() {
     }
   };
 
+  const handleToggleTopic = async (lessonId, topic) => {
+    try {
+      await api.post(`/lessons/${lessonId}/topics`, { topic });
+      await loadCourse();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    }
+  };
+
   const handleCompleteLesson = async (lessonId) => {
     try {
       const { data } = await api.post(`/lessons/${lessonId}/complete`);
       toast.success(
         data.certificate
-          ? `Course 100% completed! Certificate ${data.certificate.certificate_number} issued!`
+          ? `Course completed! Certificate ${data.certificate.certificate_number} issued!`
           : `Progress updated: ${data.progress_percent}%`
       );
       await loadCourse();
@@ -203,17 +207,22 @@ export function CourseDetailPlayerPage() {
     }
   };
 
-  const initiateEnroll = async () => {
+  const requestOrPayEnrollment = async () => {
     setProcessing(true);
     try {
-      if (Number(course.price) <= 0) {
-        await api.post(`/courses/${course.id}/enroll`);
-        toast.success('Enrolled successfully!');
-        await loadCourse();
-        switchMode('player');
-      } else {
+      if (enrollment?.status === 'awaiting_payment') {
         const { data } = await api.post('/payments/course-order', { course_id: course.id });
         setCheckoutOrder(data.order);
+      } else {
+        const { data } = await api.post('/enrollments/request', {
+          course_id: course.id,
+          offering_id: course.offering?.id || null,
+        });
+        toast.success(data.message);
+        await loadCourse();
+        if (['active', 'enrolled'].includes(data.enrollment?.status)) {
+          switchMode('player');
+        }
       }
     } catch (err) {
       toast.error(getApiErrorMessage(err));
@@ -238,6 +247,25 @@ export function CourseDetailPlayerPage() {
     }
   };
 
+  const openProtectedDocument = async (lessonId) => {
+    try {
+      const res = await api.get(`/lessons/${lessonId}/resource`, { responseType: 'blob' });
+      const url = URL.createObjectURL(res.data);
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to open protected document.'));
+    }
+  };
+
+  const loadMonitor = async () => {
+    try {
+      const { data } = await api.get(`/super-admin/courses/${courseId}/monitor`);
+      setMonitorData(data);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    }
+  };
+
   if (loading) return <PageLoader />;
   if (error || !course) return <ErrorState message={error} onRetry={loadCourse} />;
 
@@ -250,16 +278,21 @@ export function CourseDetailPlayerPage() {
       ? '/trainer/courses'
       : '/student/courses';
 
+  const discussionsRoute =
+    user?.role === 'super_admin'
+      ? '/super-admin/discussions'
+      : user?.role === 'vendor'
+      ? '/vendor/discussions'
+      : user?.role === 'trainer'
+      ? '/trainer/discussions'
+      : '/student/discussions';
+
+  const effectivePrice = Number(course.effective_price ?? course.price ?? 0);
+
   return (
     <div className="space-y-6">
-      <Breadcrumbs
-        items={[
-          { label: 'Courses', to: listRoute },
-          { label: course.title },
-        ]}
-      />
+      <Breadcrumbs items={[{ label: 'Courses', to: listRoute }, { label: course.title }]} />
 
-      {/* Top Bar with Mode Switcher */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
           <Button variant="outline" size="sm" onClick={() => navigate(-1)} className="mt-1 shrink-0">
@@ -282,9 +315,23 @@ export function CourseDetailPlayerPage() {
             onChange={switchMode}
             tabs={[
               { value: 'overview', label: 'Course Overview', icon: BookOpen },
-              { value: 'player', label: 'Learning Player', icon: PlayCircle },
+              { value: 'player', label: 'Study Workspace', icon: FileText },
             ]}
           />
+          {hasFullAccess && (
+            <Link to={discussionsRoute}>
+              <Button variant="outline" size="sm">
+                <MessageSquare className="h-4 w-4" />
+                Cohort Chat
+              </Button>
+            </Link>
+          )}
+          {user?.role === 'super_admin' && (
+            <Button variant="outline" size="sm" onClick={loadMonitor}>
+              <Layers className="h-4 w-4" />
+              Course Monitor
+            </Button>
+          )}
           {canManage && (
             <Button onClick={() => setModuleModal(true)}>
               <Plus className="h-4 w-4" />
@@ -292,30 +339,41 @@ export function CourseDetailPlayerPage() {
             </Button>
           )}
           {user?.role === 'student' && !hasFullAccess && (
-            <Button onClick={initiateEnroll} loading={processing}>
+            <Button
+              onClick={requestOrPayEnrollment}
+              loading={processing}
+              disabled={enrollment && ['pending', 'under_review', 'trainer_required', 'trainer_confirmed'].includes(enrollment.status)}
+            >
               <CreditCard className="h-4 w-4" />
-              {Number(course.price) > 0 ? `Enroll ${formatCurrency(course.price)}` : 'Enroll Free'}
+              {enrollment?.status === 'awaiting_payment'
+                ? `Pay ${formatCurrency(effectivePrice)}`
+                : enrollment
+                ? `Status: ${enrollment.status.replace('_', ' ')}`
+                : 'Request Enrollment'}
             </Button>
           )}
         </div>
       </div>
 
-      {/* Student Enrollment Progress Bar */}
       {enrollment && (
         <Card className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex-1">
             <ProgressBar value={enrollment.progress_percent} label="Course Completion Progress" />
+            {enrollment.batch && (
+              <p className="mt-1.5 text-xs text-slate-500">
+                Cohort Batch: <strong className="text-[#11156B]">{enrollment.batch.name}</strong> ({enrollment.batch.batch_code})
+              </p>
+            )}
           </div>
-          <Badge status={enrollment.status}>{enrollment.status}</Badge>
+          <Badge status={enrollment.status}>{enrollment.status?.replace('_', ' ')}</Badge>
         </Card>
       )}
 
       {viewMode === 'overview' ? (
-        /* COURSE DETAILS & OVERVIEW VIEW */
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-8 space-y-6">
             <Card className="overflow-hidden">
-              <div className="relative h-52 bg-gradient-to-br from-[#11156B] via-[#1D2D8A] to-[#2638A8] p-6 flex flex-col justify-end text-white">
+              <div className="relative h-48 bg-gradient-to-br from-[#11156B] via-[#1D2D8A] to-[#2638A8] p-6 flex flex-col justify-end text-white">
                 {course.thumbnail_url && (
                   <img
                     src={course.thumbnail_url}
@@ -337,12 +395,21 @@ export function CourseDetailPlayerPage() {
                   <p className="mt-2 text-sm text-slate-600 leading-relaxed">{course.description}</p>
                 </div>
 
+                {course.prerequisites && (
+                  <div className="rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] p-4">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-[#2638A8]">Prerequisites</h4>
+                    <p className="mt-1 text-xs text-slate-600">{course.prerequisites}</p>
+                  </div>
+                )}
+
                 <div>
-                  <h3 className="font-display text-base font-bold text-[#11156B]">What You Will Learn</h3>
+                  <h3 className="font-display text-base font-bold text-[#11156B]">Learning Objectives</h3>
                   <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {(course.modules?.length > 0
+                    {(course.learning_objectives?.length > 0
+                      ? course.learning_objectives
+                      : course.modules?.length > 0
                       ? course.modules.map((m) => m.description || m.title)
-                      : ['Core architecture principles', 'Hands-on implementation exercises', 'Assessments & practical assignments', 'Verified completion credential']
+                      : ['Core architecture principles', 'Daily guided tasks & exercises', 'Quizzes & graded assignments', 'Verifiable completion certificate']
                     ).map((obj, idx) => (
                       <div key={idx} className="flex items-start gap-2 rounded-xl bg-[#F6F8FC] p-3 text-xs text-slate-700">
                         <CheckCircle2 className="h-4 w-4 shrink-0 text-[#2638A8] mt-0.5" />
@@ -354,7 +421,6 @@ export function CourseDetailPlayerPage() {
               </div>
             </Card>
 
-            {/* Full Curriculum Preview */}
             <Card className="p-6 space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-lg font-bold text-[#11156B]">Course Curriculum</h3>
@@ -396,7 +462,7 @@ export function CourseDetailPlayerPage() {
                               ) : lesson.is_completed ? (
                                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
                               ) : (
-                                <PlayCircle className="h-3.5 w-3.5 text-[#2638A8]" />
+                                <FileText className="h-3.5 w-3.5 text-[#2638A8]" />
                               )}
                               {lesson.title}
                               {lesson.is_preview && !hasFullAccess && <Badge tone="blue">Preview</Badge>}
@@ -412,13 +478,12 @@ export function CourseDetailPlayerPage() {
             </Card>
           </div>
 
-          {/* Right Sidebar: Enrollment CTA & Instructor Card */}
           <div className="lg:col-span-4 space-y-6">
             <Card className="p-6 space-y-4">
               <div className="flex items-baseline justify-between">
                 <span className="text-xs font-semibold uppercase text-slate-500">Course Fee</span>
                 <span className="font-display text-2xl font-extrabold text-[#11156B]">
-                  {Number(course.price) > 0 ? formatCurrency(course.price) : 'Free'}
+                  {effectivePrice > 0 ? formatCurrency(effectivePrice) : 'Free'}
                 </span>
               </div>
               <div className="space-y-2.5 rounded-xl bg-[#F6F8FC] p-4 text-xs text-slate-600">
@@ -431,62 +496,71 @@ export function CourseDetailPlayerPage() {
                   <span className="font-bold capitalize text-[#11156B]">{course.skill_level}</span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5"><Video className="h-3.5 w-3.5 text-[#4F6BED]" /> Lessons</span>
-                  <span className="font-bold text-[#11156B]">{flatLessons.length}</span>
+                  <span className="inline-flex items-center gap-1.5"><Video className="h-3.5 w-3.5 text-[#4F6BED]" /> Live Sessions</span>
+                  <span className="font-bold text-[#11156B]">Zoom / Google Meet</span>
                 </div>
               </div>
               {hasFullAccess ? (
                 <Button className="w-full" size="lg" onClick={() => switchMode('player')}>
-                  <PlayCircle className="h-5 w-5" />
-                  {user?.role === 'student' ? 'Continue Learning' : 'Open Course Player'}
+                  <BookOpen className="h-5 w-5" />
+                  {user?.role === 'student' ? 'Continue Learning' : 'Open Study Workspace'}
                 </Button>
               ) : (
-                <Button className="w-full" size="lg" onClick={initiateEnroll} loading={processing}>
+                <Button
+                  className="w-full"
+                  size="lg"
+                  onClick={requestOrPayEnrollment}
+                  loading={processing}
+                  disabled={enrollment && ['pending', 'under_review', 'trainer_required', 'trainer_confirmed'].includes(enrollment.status)}
+                >
                   <CreditCard className="h-5 w-5" />
-                  {Number(course.price) > 0 ? `Enroll for ${formatCurrency(course.price)}` : 'Enroll Free Now'}
+                  {enrollment?.status === 'awaiting_payment'
+                    ? `Pay ${formatCurrency(effectivePrice)} to Unlock`
+                    : enrollment
+                    ? `Enrollment: ${enrollment.status.replace('_', ' ')}`
+                    : 'Request Course Enrollment'}
                 </Button>
               )}
             </Card>
 
             <Card className="p-6 space-y-3">
-              <h3 className="font-display text-sm font-bold uppercase tracking-wider text-slate-500">Course Instructor</h3>
-              <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#2638A8]">
-                  <User className="h-5 w-5" />
+              <h3 className="font-display text-sm font-bold uppercase tracking-wider text-slate-500">
+                Course Faculty ({course.trainers?.length || 1})
+              </h3>
+              {(course.trainers?.length > 0 ? course.trainers : [course.instructor].filter(Boolean)).map((tr) => (
+                <div key={tr.id} className="flex items-center gap-3 rounded-xl bg-[#F8FAFF] p-2.5 border border-[#EDF1FE]">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#2638A8]">
+                    <User className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="font-bold text-sm text-[#11156B] truncate">{tr.name}</p>
+                    <p className="text-[11px] text-slate-500 truncate">{tr.expertise || tr.email}</p>
+                  </div>
                 </div>
-                <div>
-                  <p className="font-bold text-[#11156B]">{course.instructor?.name}</p>
-                  <p className="text-xs text-slate-500">{course.instructor?.email}</p>
-                </div>
-              </div>
-              {course.instructor?.expertise && (
-                <p className="rounded-xl bg-[#F6F8FC] p-3 text-xs text-slate-600">
-                  <span className="font-semibold text-[#11156B]">Expertise:</span> {course.instructor.expertise}
-                </p>
-              )}
+              ))}
             </Card>
           </div>
         </div>
       ) : (
-        /* DISTRACTION-FREE LEARNING PLAYER VIEW */
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Player Main Area */}
           <div className="lg:col-span-8 space-y-5">
             <Card className="p-5 sm:p-6 space-y-5">
               {!activeLesson ? (
                 <div className="py-12 text-center text-sm text-slate-500">
-                  Select a lesson from the curriculum sidebar to start learning.
+                  Select a lesson from the curriculum sidebar to start studying.
                 </div>
               ) : activeLesson.locked ? (
                 <div className="py-12 text-center space-y-3">
                   <Lock className="mx-auto h-10 w-10 text-[#4F6BED]" />
                   <h3 className="font-display text-lg font-bold text-[#11156B]">Lesson Locked</h3>
                   <p className="text-sm text-slate-500">
-                    Enroll in this course to unlock all videos, downloadable guides, quizzes, and certificates.
+                    Enrollment approval (and sequential module completion if enabled) is required to unlock this lesson.
                   </p>
-                  <Button onClick={initiateEnroll} loading={processing}>
-                    {Number(course.price) > 0 ? `Unlock for ${formatCurrency(course.price)}` : 'Enroll Free'}
-                  </Button>
+                  {user?.role === 'student' && !hasFullAccess && (
+                    <Button onClick={requestOrPayEnrollment} loading={processing}>
+                      {enrollment?.status === 'awaiting_payment' ? `Pay ${formatCurrency(effectivePrice)}` : 'Request Enrollment'}
+                    </Button>
+                  )}
                 </div>
               ) : (
                 <>
@@ -512,109 +586,140 @@ export function CourseDetailPlayerPage() {
                     )}
                   </div>
 
-                  {activeLesson.video_url && (
-                    <div className="overflow-hidden rounded-2xl bg-[#0F172A] shadow-inner">
-                      <video
-                        key={activeLesson.video_url}
-                        src={activeLesson.video_url}
-                        controls
-                        className="w-full max-h-[420px] object-contain"
-                      />
+                  {/* Lesson Topics Checklist */}
+                  {activeLesson.topics?.length > 0 && (
+                    <div className="rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] p-4 space-y-2">
+                      <p className="text-xs font-bold uppercase tracking-wider text-[#2638A8] flex items-center gap-1.5">
+                        <ListChecks className="h-4 w-4" />
+                        Lesson Topics
+                      </p>
+                      <div className="space-y-1.5">
+                        {activeLesson.topics.map((topic, idx) => {
+                          const checked = (activeLesson.completed_topics || []).includes(topic);
+                          return (
+                            <label key={idx} className="flex items-center gap-2 text-xs text-[#171A35] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={user?.role !== 'student' || !hasFullAccess}
+                                onChange={() => handleToggleTopic(activeLesson.id, topic)}
+                              />
+                              <span className={checked ? 'line-through text-slate-400' : 'font-medium'}>{topic}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
 
-                  {/* Player Sub-Tabs: Notes, Resources, Activities */}
                   <Tabs
                     activeTab={playerTab}
                     onChange={setPlayerTab}
                     tabs={[
-                      { value: 'notes', label: 'Lesson Notes', icon: FileText },
-                      { value: 'resources', label: 'Materials & Downloads', icon: Download },
-                      { value: 'activities', label: 'Course Quizzes & Tasks', icon: ClipboardCheck },
+                      { value: 'notes', label: 'Protected Notes', icon: FileText },
+                      { value: 'resources', label: 'Materials & Links', icon: ExternalLink },
+                      { value: 'activities', label: 'Tasks, Quizzes & Live', icon: ClipboardCheck },
                     ]}
                   />
 
                   {playerTab === 'notes' && (
-                    <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-5 text-sm leading-relaxed text-slate-700">
-                      {activeLesson.content || course.description}
+                    <div
+                      onContextMenu={(e) => e.preventDefault()}
+                      className="select-none rounded-2xl border border-[#D8E1FB] bg-gradient-to-b from-[#F8FAFF] to-white p-5 space-y-3"
+                    >
+                      <div className="flex items-center justify-between border-b border-[#EDF1FE] pb-2 text-[11px] font-semibold text-[#4F6BED]">
+                        <span>In-App Protected Reader · {user?.email}</span>
+                        <span>View Only</span>
+                      </div>
+                      <div className="text-sm leading-relaxed text-slate-700 whitespace-pre-wrap">
+                        {activeLesson.notes_content || activeLesson.content || course.description}
+                      </div>
                     </div>
                   )}
 
                   {playerTab === 'resources' && (
                     <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-5 space-y-3">
-                      {activeLesson.document_url ? (
-                        <a
-                          href={activeLesson.document_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-2 rounded-xl border border-[#CBD5F5] bg-white px-4 py-3 text-xs font-bold text-[#2638A8] transition hover:bg-[#EEF2FF]"
-                        >
-                          <Download className="h-4 w-4" />
-                          Download Attached Material ({activeLesson.title})
-                        </a>
+                      {activeLesson.has_document ? (
+                        <Button size="sm" variant="outline" onClick={() => openProtectedDocument(activeLesson.id)}>
+                          <FileText className="h-4 w-4" />
+                          Open Protected Material in Viewer
+                        </Button>
                       ) : (
-                        <p className="text-xs text-slate-500">No downloadable files attached to this specific lesson.</p>
+                        <p className="text-xs text-slate-500">No document attached to this lesson.</p>
+                      )}
+                      {activeLesson.external_links?.length > 0 && (
+                        <div className="space-y-1.5 pt-2">
+                          <p className="text-xs font-bold text-[#11156B]">Reference Links</p>
+                          {activeLesson.external_links.map((link, idx) => (
+                            <a
+                              key={idx}
+                              href={link}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="flex items-center gap-1.5 text-xs font-semibold text-[#2638A8] hover:underline"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                              {link}
+                            </a>
+                          ))}
+                        </div>
                       )}
                     </div>
                   )}
 
                   {playerTab === 'activities' && (
                     <div className="space-y-3">
-                      {(!course.quizzes?.length && !course.assignments?.length && !course.live_classes?.length) ? (
-                        <p className="text-xs text-slate-500 py-2">No quizzes, assignments, or live classes linked yet.</p>
-                      ) : (
-                        <>
-                          {(course.assignments || []).map((a) => (
-                            <div key={a.id} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3.5 text-xs">
-                              <div>
-                                <p className="font-bold text-[#11156B]">Assignment: {a.title}</p>
-                                <p className="text-slate-500">Due: {formatDate(a.due_date)}</p>
-                              </div>
-                              {user?.role === 'student' && (
-                                <Button size="sm" variant="outline" onClick={() => navigate('/student/assessments')}>
-                                  Open
-                                </Button>
-                              )}
-                            </div>
-                          ))}
-                          {(course.quizzes || []).map((q) => (
-                            <div key={q.id} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3.5 text-xs">
-                              <div>
-                                <p className="font-bold text-[#11156B]">Quiz: {q.title}</p>
-                                <p className="text-slate-500">{q.time_limit_minutes} mins · Pass {q.passing_score}%</p>
-                              </div>
-                              {user?.role === 'student' && (
-                                <Button size="sm" variant="outline" onClick={() => navigate('/student/assessments')}>
-                                  Take Quiz
-                                </Button>
-                              )}
-                            </div>
-                          ))}
-                        </>
-                      )}
+                      {(course.daily_tasks || []).map((t) => (
+                        <div key={`task-${t.id}`} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3.5 text-xs">
+                          <div>
+                            <p className="font-bold text-[#11156B]">Daily Task: {t.title}</p>
+                            <p className="text-slate-500">Due: {formatDate(t.due_date)}</p>
+                          </div>
+                          {user?.role === 'student' && (
+                            <Button size="sm" variant="outline" onClick={() => navigate('/student/assessments')}>
+                              Submit Task
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                      {(course.assignments || []).map((a) => (
+                        <div key={`assign-${a.id}`} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3.5 text-xs">
+                          <div>
+                            <p className="font-bold text-[#11156B]">Assignment: {a.title}</p>
+                            <p className="text-slate-500">Due: {formatDate(a.due_date)}</p>
+                          </div>
+                          {user?.role === 'student' && (
+                            <Button size="sm" variant="outline" onClick={() => navigate('/student/assessments')}>
+                              Open
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                      {(course.quizzes || []).map((q) => (
+                        <div key={`quiz-${q.id}`} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3.5 text-xs">
+                          <div>
+                            <p className="font-bold text-[#11156B]">Quiz: {q.title}</p>
+                            <p className="text-slate-500">{q.time_limit_minutes} mins · Pass {q.passing_score}%</p>
+                          </div>
+                          {user?.role === 'student' && (
+                            <Button size="sm" variant="outline" onClick={() => navigate('/student/assessments')}>
+                              Take Quiz
+                            </Button>
+                          )}
+                        </div>
+                      ))}
                     </div>
                   )}
 
-                  {/* Previous / Next Lesson Controls */}
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EDF1FE] pt-4">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={!prevLesson}
-                      onClick={() => prevLesson && setActiveLesson(prevLesson)}
-                    >
+                    <Button variant="outline" size="sm" disabled={!prevLesson} onClick={() => prevLesson && setActiveLesson(prevLesson)}>
                       <ArrowLeft className="h-4 w-4" />
                       Previous Lesson
                     </Button>
                     <span className="text-xs font-semibold text-slate-500">
                       Lesson {currentIndex + 1} of {flatLessons.length}
                     </span>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={!nextLesson}
-                      onClick={() => nextLesson && setActiveLesson(nextLesson)}
-                    >
+                    <Button variant="secondary" size="sm" disabled={!nextLesson} onClick={() => nextLesson && setActiveLesson(nextLesson)}>
                       Next Lesson
                       <ArrowRight className="h-4 w-4" />
                     </Button>
@@ -624,7 +729,6 @@ export function CourseDetailPlayerPage() {
             </Card>
           </div>
 
-          {/* Curriculum Navigation Sidebar */}
           <Card className="p-5 lg:col-span-4 space-y-4 h-fit lg:sticky lg:top-4">
             <div className="flex items-center justify-between border-b border-[#EDF1FE] pb-3">
               <h2 className="font-display text-base font-bold text-[#11156B]">Course Curriculum</h2>
@@ -668,7 +772,7 @@ export function CourseDetailPlayerPage() {
                               ) : lesson.is_completed ? (
                                 <CheckCircle2 className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-emerald-300' : 'text-emerald-600'}`} />
                               ) : (
-                                <PlayCircle className="h-3.5 w-3.5 shrink-0" />
+                                <FileText className="h-3.5 w-3.5 shrink-0" />
                               )}
                               <span className="truncate font-medium">{lesson.title}</span>
                             </div>
@@ -690,6 +794,10 @@ export function CourseDetailPlayerPage() {
         <form onSubmit={handleAddModule} className="space-y-3.5">
           <Input label="Module Title" value={moduleForm.title} onChange={(e) => setModuleForm({ ...moduleForm, title: e.target.value })} required />
           <Textarea label="Module Overview" rows={2} value={moduleForm.description} onChange={(e) => setModuleForm({ ...moduleForm, description: e.target.value })} />
+          <Select label="Unlock Rule" value={moduleForm.unlock_rule} onChange={(e) => setModuleForm({ ...moduleForm, unlock_rule: e.target.value })}>
+            <option value="always">Always Unlocked</option>
+            <option value="previous_module">Require Previous Module Completion</option>
+          </Select>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setModuleModal(false)}>Cancel</Button>
             <Button type="submit" loading={processing}>Save Module</Button>
@@ -697,51 +805,55 @@ export function CourseDetailPlayerPage() {
         </form>
       </Modal>
 
-      {/* Add Lesson Modal */}
+      {/* Add Structured Lesson Modal (No Video Upload) */}
       <Modal
         open={Boolean(lessonModalModule)}
         onClose={() => setLessonModalModule(null)}
-        title="Add Lesson"
+        title="Add Structured Lesson"
         subtitle={lessonModalModule?.title}
+        maxWidth="max-w-xl"
       >
         <form onSubmit={handleAddLesson} className="space-y-3.5">
           <Input label="Lesson Title" value={lessonForm.title} onChange={(e) => setLessonForm({ ...lessonForm, title: e.target.value })} required />
           <div className="grid grid-cols-2 gap-3">
             <Select label="Lesson Type" value={lessonForm.lesson_type} onChange={(e) => setLessonForm({ ...lessonForm, lesson_type: e.target.value })}>
-              <option value="video">Video</option>
-              <option value="document">Document / PDF</option>
-              <option value="text">Reading / Guide</option>
+              <option value="notes">Structured Notes</option>
+              <option value="document">Protected Document (PDF/PPT/DOC)</option>
+              <option value="text">Reading Guide</option>
+              <option value="link">External Learning Links</option>
+              <option value="task">Practice Exercise</option>
             </Select>
             <Input label="Duration (minutes)" type="number" value={lessonForm.duration_minutes} onChange={(e) => setLessonForm({ ...lessonForm, duration_minutes: e.target.value })} />
           </div>
-          <Input label="External Video URL (Optional)" placeholder="https://..." value={lessonForm.video_url} onChange={(e) => setLessonForm({ ...lessonForm, video_url: e.target.value })} />
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-[#171A35] mb-1">Upload Video (mp4/webm)</label>
-              <input type="file" accept="video/mp4,video/webm,video/quicktime" onChange={(e) => setLessonForm({ ...lessonForm, video_file: e.target.files?.[0] || null })} className="text-xs" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-[#171A35] mb-1">Upload Document (PDF/PPT/DOC)</label>
-              <input type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.txt" onChange={(e) => setLessonForm({ ...lessonForm, document_file: e.target.files?.[0] || null })} className="text-xs" />
-            </div>
+          <Textarea label="Lesson Summary / Notes Content (In-App Viewer)" rows={4} value={lessonForm.notes_content} onChange={(e) => setLessonForm({ ...lessonForm, notes_content: e.target.value, content: e.target.value })} required />
+          <Textarea label="Sub-Topics (One per line)" rows={2} placeholder="Topic 1&#10;Topic 2" value={lessonForm.topics_text} onChange={(e) => setLessonForm({ ...lessonForm, topics_text: e.target.value })} />
+          <Textarea label="External Resource Links (One URL per line, optional)" rows={2} placeholder="https://docs.python.org/..." value={lessonForm.external_links_text} onChange={(e) => setLessonForm({ ...lessonForm, external_links_text: e.target.value })} />
+          <div>
+            <label className="block text-xs font-medium text-[#171A35] mb-1">Attach Protected Document (PDF/PPT/DOC/Image)</label>
+            <input type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.png,.jpg,.jpeg" onChange={(e) => setLessonForm({ ...lessonForm, document_file: e.target.files?.[0] || null })} className="text-xs" />
           </div>
-          <Textarea label="Lesson Notes / Content" rows={3} value={lessonForm.content} onChange={(e) => setLessonForm({ ...lessonForm, content: e.target.value })} />
-          <label className="flex items-center gap-2 text-xs cursor-pointer">
-            <input type="checkbox" checked={lessonForm.is_preview} onChange={(e) => setLessonForm({ ...lessonForm, is_preview: e.target.checked })} />
-            <span>Allow free preview before enrollment</span>
-          </label>
+          <div className="flex flex-wrap gap-4 text-xs">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" checked={lessonForm.is_preview} onChange={(e) => setLessonForm({ ...lessonForm, is_preview: e.target.checked })} />
+              <span>Free preview</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" checked={lessonForm.is_mandatory} onChange={(e) => setLessonForm({ ...lessonForm, is_mandatory: e.target.checked })} />
+              <span>Mandatory for certificate</span>
+            </label>
+          </div>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setLessonModalModule(null)}>Cancel</Button>
-            <Button type="submit" loading={processing}>Upload Lesson</Button>
+            <Button type="submit" loading={processing}>Save Lesson</Button>
           </div>
         </form>
       </Modal>
 
-      {/* Course Razorpay Test Checkout */}
+      {/* Course Payment Checkout */}
       <Modal
         open={Boolean(checkoutOrder)}
         onClose={() => setCheckoutOrder(null)}
-        title="Razorpay Test Checkout"
+        title="Course Fee Checkout"
         subtitle="Complete enrollment payment to unlock full access"
       >
         {checkoutOrder && (
@@ -753,11 +865,55 @@ export function CourseDetailPlayerPage() {
             </div>
             <div className="flex items-center gap-2 text-xs text-slate-600">
               <ShieldCheck className="h-4 w-4 text-emerald-600" />
-              <span>Test-mode gateway. Transaction ref: {checkoutOrder.transaction_reference}</span>
+              <span>Mode: {checkoutOrder.mode}. Ref: {checkoutOrder.transaction_reference}</span>
             </div>
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setCheckoutOrder(null)}>Cancel</Button>
-              <Button onClick={completeCoursePayment} loading={processing}>Pay & Enroll Now</Button>
+              <Button onClick={completeCoursePayment} loading={processing}>Confirm Payment</Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Super Admin Course Monitor Modal */}
+      <Modal
+        open={Boolean(monitorData)}
+        onClose={() => setMonitorData(null)}
+        title="Super Admin Course Monitor"
+        subtitle={monitorData?.course?.title}
+        maxWidth="max-w-3xl"
+      >
+        {monitorData && (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="rounded-xl bg-[#F6F8FC] p-3">
+                <p className="text-slate-500">Enrolled</p>
+                <p className="font-display text-lg font-extrabold text-[#11156B]">{monitorData.summary.total_enrolled}</p>
+              </div>
+              <div className="rounded-xl bg-[#F6F8FC] p-3">
+                <p className="text-slate-500">Avg Progress</p>
+                <p className="font-display text-lg font-extrabold text-[#2638A8]">{monitorData.summary.avg_progress}%</p>
+              </div>
+              <div className="rounded-xl bg-[#F6F8FC] p-3">
+                <p className="text-slate-500">Completed</p>
+                <p className="font-display text-lg font-extrabold text-emerald-700">{monitorData.summary.completed_count}</p>
+              </div>
+              <div className="rounded-xl bg-[#F6F8FC] p-3">
+                <p className="text-slate-500">Certificates</p>
+                <p className="font-display text-lg font-extrabold text-[#11156B]">{monitorData.summary.certificates_count}</p>
+              </div>
+            </div>
+
+            <div>
+              <h4 className="font-bold text-[#11156B] mb-2">Company-Wise Student Breakdown</h4>
+              <div className="divide-y divide-[#EDF1FE] rounded-xl border border-[#E2E7FB]">
+                {(monitorData.company_breakdown || []).map((cb) => (
+                  <div key={cb.company_id} className="flex items-center justify-between px-3 py-2">
+                    <span className="font-semibold text-[#11156B]">{cb.company_name}</span>
+                    <span>{cb.total_students} learners · {cb.avg_progress}% avg · {cb.completed_students} completed</span>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         )}

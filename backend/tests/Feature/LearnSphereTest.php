@@ -209,4 +209,192 @@ class LearnSphereTest extends TestCase
         $this->assertEquals($originalRoleId, $student->role_id);
         $this->assertEquals($originalCompanyId, $student->company_id);
     }
+
+    public function test_super_admin_provision_vendor_and_student_enrollment_approval_with_mixed_batch(): void
+    {
+        $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
+        $plan = SubscriptionPlan::firstOrFail();
+
+        Sanctum::actingAs($superAdmin);
+        $compRes = $this->postJson('/api/super-admin/companies', [
+            'company_name' => 'Vetri Technology',
+            'company_email' => 'admin@vetritech.com',
+            'contact_person' => 'Vetri Selvan',
+            'phone' => '+91 98400 99999',
+            'address' => 'Guindy, Chennai',
+            'subscription_plan_id' => $plan->id,
+        ])->assertCreated();
+
+        $vetriId = $compRes->json('company.id');
+        $this->assertNotNull($compRes->json('company.vendor_code'));
+        $this->assertNotNull($compRes->json('vendor_admin.user_code'));
+
+        // Create a trainer in Vetri Technology
+        $vetriAdmin = User::where('email', 'admin@vetritech.com')->firstOrFail();
+        Sanctum::actingAs($vetriAdmin);
+        $trRes = $this->postJson('/api/vendor/users', [
+            'role' => 'trainer',
+            'name' => 'Karthik Python Mentor',
+            'email' => 'karthik.py@vetritech.com',
+            'expertise' => 'Python, Django, FastAPI',
+        ])->assertCreated();
+
+        $vetriTrainerId = $trRes->json('user.id');
+
+        // PCS Super Admin searches marketplace and requests Vetri Tech trainer
+        Sanctum::actingAs($superAdmin);
+        $mktRes = $this->getJson('/api/trainer-marketplace?skill=Python')->assertOk();
+        $this->assertNotEmpty($mktRes->json('trainers'));
+
+        $reqRes = $this->postJson('/api/trainer-requests', [
+            'provider_company_id' => $vetriId,
+            'requested_trainer_id' => $vetriTrainerId,
+            'skill_area' => 'Enterprise Python',
+            'student_count' => 15,
+            'preferred_start_date' => now()->toDateString(),
+            'preferred_end_date' => now()->addDays(20)->toDateString(),
+        ])->assertCreated();
+
+        $reqId = $reqRes->json('request.id');
+
+        // Vetri Admin approves and allocates their trainer to PCS
+        Sanctum::actingAs($vetriAdmin);
+        $this->patchJson("/api/trainer-requests/{$reqId}/review", [
+            'status' => 'approved',
+        ])->assertOk()->assertJsonPath('request.status', 'assigned');
+
+        // Student-driven enrollment request + admin approval into mixed-company batch
+        $abcStudent = User::where('email', 'abcstudent@gmail.com')->firstOrFail();
+        $course = Course::where('slug', 'enterprise-laravel-react-architecture')->firstOrFail();
+        $batch = \App\Models\Batch::where('batch_code', 'BCH-PCS-2026-01')->firstOrFail();
+
+        Sanctum::actingAs($abcStudent);
+        $enReq = $this->postJson('/api/enrollments/request', [
+            'course_id' => $course->id,
+        ])->assertCreated()->assertJsonPath('enrollment.status', 'pending');
+
+        $enrollmentId = $enReq->json('enrollment.id');
+
+        Sanctum::actingAs($superAdmin);
+        $this->patchJson("/api/enrollments/{$enrollmentId}/review", [
+            'status' => 'active',
+            'batch_id' => $batch->id,
+        ])->assertOk()
+            ->assertJsonPath('enrollment.status', 'active')
+            ->assertJsonPath('enrollment.batch_id', $batch->id);
+    }
+
+    public function test_live_class_zoom_meet_validation_daily_tasks_and_group_chat_isolation(): void
+    {
+        $arunTrainer = User::where('email', 'arunpcs@gmail.com')->firstOrFail();
+        $pcsStudent = User::where('email', 'pcsstudent@gmail.com')->firstOrFail();
+        $xyzStudent = User::where('email', 'xyzstudent@gmail.com')->firstOrFail();
+        $course = Course::where('slug', 'enterprise-laravel-react-architecture')->firstOrFail();
+        $batch = \App\Models\Batch::where('batch_code', 'BCH-PCS-2026-01')->firstOrFail();
+
+        Sanctum::actingAs($arunTrainer);
+
+        // Non-Zoom/Meet URL must be rejected
+        $this->postJson('/api/live-classes', [
+            'course_id' => $course->id,
+            'batch_id' => $batch->id,
+            'title' => 'Invalid Session',
+            'platform' => 'zoom',
+            'meeting_url' => 'https://example.com/fake',
+            'scheduled_at' => now()->addDay()->toIso8601String(),
+        ])->assertStatus(422);
+
+        // Valid Zoom URL succeeds
+        $liveRes = $this->postJson('/api/live-classes', [
+            'course_id' => $course->id,
+            'batch_id' => $batch->id,
+            'title' => 'Architecture Deep Dive',
+            'platform' => 'zoom',
+            'meeting_url' => 'https://zoom.us/j/987654321',
+            'scheduled_at' => now()->addDay()->toIso8601String(),
+        ])->assertCreated();
+
+        // Enroll pcsStudent in batch, leave xyzStudent unenrolled
+        Enrollment::updateOrCreate(
+            ['user_id' => $pcsStudent->id, 'course_id' => $course->id],
+            ['company_id' => $pcsStudent->company_id, 'batch_id' => $batch->id, 'status' => 'active', 'enrolled_at' => now()]
+        );
+
+        // Daily task submission & grading
+        $task = \App\Models\DailyTask::where('course_id', $course->id)->firstOrFail();
+        Sanctum::actingAs($pcsStudent);
+        $subRes = $this->postJson("/api/daily-tasks/{$task->id}/submit", [
+            'submission_text' => 'Implemented tenant guard with company_id checks.',
+        ])->assertCreated();
+
+        Sanctum::actingAs($arunTrainer);
+        $this->postJson('/api/daily-task-submissions/' . $subRes->json('submission.id') . '/grade', [
+            'marks' => 95,
+            'feedback' => 'Great architecture notes!',
+        ])->assertOk();
+
+        // Batch group discussion access control
+        $discussion = \App\Models\CourseDiscussion::where('batch_id', $batch->id)->firstOrFail();
+        Sanctum::actingAs($pcsStudent);
+        $this->postJson("/api/discussions/{$discussion->id}/messages", [
+            'body' => 'Hello cohort!',
+            'message_type' => 'message',
+        ])->assertCreated();
+
+        // Unenrolled student cannot access batch group discussion
+        Sanctum::actingAs($xyzStudent);
+        $this->getJson("/api/discussions/{$discussion->id}/messages")->assertForbidden();
+    }
+
+    public function test_vendor_quota_enforcement_public_course_restriction_and_certificate_verify(): void
+    {
+        $abcVendor = User::where('email', 'vendor@abc.gmail.com')->firstOrFail();
+        $cat = CourseCategory::firstOrFail();
+
+        // Vendor cannot publish a public global catalog course directly
+        Sanctum::actingAs($abcVendor);
+        $crsRes = $this->postJson('/api/courses', [
+            'title' => 'Vendor Private Course',
+            'description' => 'Private training',
+            'category_id' => $cat->id,
+            'duration' => '10 Hours',
+            'price' => 0,
+            'skill_level' => 'beginner',
+            'is_public' => true,
+        ])->assertCreated();
+
+        $this->assertFalse($crsRes->json('course.is_public'));
+
+        // Protected storage prefixes are blocked from unauthenticated /api/storage
+        $this->get('/api/storage/lesson_documents/secret.pdf')->assertNotFound();
+
+        // Certificate verification & revocation
+        $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
+        $student = User::where('email', 'pcsstudent@gmail.com')->firstOrFail();
+        $course = Course::where('slug', 'enterprise-laravel-react-architecture')->firstOrFail();
+
+        $cert = \App\Models\Certificate::create([
+            'company_id' => $student->company_id,
+            'user_id' => $student->id,
+            'course_id' => $course->id,
+            'certificate_number' => 'PCS-CERT-2026-TEST9999',
+            'verification_hash' => hash('sha256', 'PCS-CERT-2026-TEST9999'),
+            'status' => 'valid',
+            'issued_at' => now(),
+        ]);
+
+        $this->getJson('/api/public/certificates/verify/PCS-CERT-2026-TEST9999')
+            ->assertOk()
+            ->assertJsonPath('valid', true);
+
+        Sanctum::actingAs($superAdmin);
+        $this->patchJson("/api/certificates/{$cert->id}/revoke", [
+            'status' => 'revoked',
+            'reason' => 'Audit test revocation',
+        ])->assertOk();
+
+        $this->getJson('/api/public/certificates/verify/PCS-CERT-2026-TEST9999')
+            ->assertOk()
+            ->assertJsonPath('valid', false);
+    }
 }

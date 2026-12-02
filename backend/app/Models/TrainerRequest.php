@@ -10,8 +10,11 @@ class TrainerRequest extends Model
 {
     protected $fillable = [
         'company_id',
+        'provider_company_id',
         'requested_by',
         'course_id',
+        'batch_id',
+        'requested_trainer_id',
         'skill_area',
         'student_count',
         'preferred_start_date',
@@ -35,6 +38,21 @@ class TrainerRequest extends Model
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);
+    }
+
+    public function providerCompany(): BelongsTo
+    {
+        return $this->belongsTo(Company::class, 'provider_company_id');
+    }
+
+    public function requestedTrainer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'requested_trainer_id');
+    }
+
+    public function batch(): BelongsTo
+    {
+        return $this->belongsTo(Batch::class);
     }
 
     public function requester(): BelongsTo

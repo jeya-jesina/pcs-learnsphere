@@ -13,18 +13,24 @@ class Lesson extends Model
         'module_id',
         'title',
         'content',
+        'topics',
+        'notes_content',
+        'external_links',
         'lesson_type',
-        'video_url',
         'document_path',
         'duration_minutes',
         'sort_order',
         'is_preview',
+        'is_mandatory',
     ];
 
     protected function casts(): array
     {
         return [
             'is_preview' => 'boolean',
+            'is_mandatory' => 'boolean',
+            'topics' => 'array',
+            'external_links' => 'array',
         ];
     }
 

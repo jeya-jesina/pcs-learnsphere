@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Award, Printer } from 'lucide-react';
+import { Award, Download, ExternalLink, Printer } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
@@ -17,7 +18,7 @@ export function StudentCertificatesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const loadCertificates = () => {
+  const loadCertificates = useCallback(() => {
     setLoading(true);
     setError(null);
     api
@@ -29,28 +30,27 @@ export function StudentCertificatesPage() {
         toast.error(msg);
       })
       .finally(() => setLoading(false));
-  };
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    api
-      .get('/certificates')
-      .then((res) => {
-        if (active) setCertificates(res.data.certificates || []);
-      })
-      .catch((err) => {
-        if (!active) return;
-        const msg = getApiErrorMessage(err);
-        setError(msg);
-        toast.error(msg);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+    loadCertificates();
+  }, [loadCertificates]);
+
+  const downloadPdf = async (cert) => {
+    try {
+      const res = await api.get(`/certificates/${cert.id}/pdf`, { responseType: 'blob' });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${cert.certificate_number}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to download PDF.'));
+    }
+  };
 
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadCertificates} />;
@@ -60,14 +60,14 @@ export function StudentCertificatesPage() {
       <PageHeader
         breadcrumbs={[{ label: 'Student Dashboard', to: '/student/dashboard' }, { label: 'Certificates' }]}
         title="Verified Certificates"
-        subtitle="Credentials automatically issued upon 100% course completion."
+        subtitle="Credentials automatically issued when course completion rules are satisfied."
       />
 
       {certificates.length === 0 ? (
         <EmptyState
           icon={Award}
           title="No certificates earned yet"
-          description="Complete all lessons in an enrolled course to earn your official PCS LearnSphere certificate."
+          description="Complete all required lessons and assessments in an enrolled course to earn your official PCS LearnSphere certificate."
           action={
             <Link to="/student/courses">
               <Button size="sm">Go to My Courses</Button>
@@ -80,23 +80,39 @@ export function StudentCertificatesPage() {
             <Card key={cert.id} className="p-6 border-2 border-[#2638A8]/20 bg-gradient-to-br from-white via-[#F8FAFF] to-[#EEF2FF]">
               <div className="flex items-center justify-between">
                 <PcsLogo className="h-8 w-auto" />
-                <Award className="h-8 w-8 text-[#2638A8]" />
+                <Badge tone={cert.status === 'revoked' ? 'danger' : 'success'}>
+                  {cert.status === 'revoked' ? 'Revoked' : 'Verified'}
+                </Badge>
               </div>
               <div className="my-5 space-y-1.5">
                 <p className="text-[11px] font-bold uppercase tracking-widest text-[#4F6BED]">Certificate of Completion</p>
                 <h2 className="font-display text-xl font-extrabold text-[#11156B]">{cert.user?.name}</h2>
                 <p className="text-xs text-slate-500">has successfully completed</p>
                 <p className="text-base font-bold text-[#2638A8]">{cert.course?.title}</p>
+                {cert.course?.instructor?.name && (
+                  <p className="text-xs text-slate-500">Instructor: {cert.course.instructor.name}</p>
+                )}
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#d8dff8] pt-4 text-xs">
                 <div>
                   <p className="font-mono font-bold text-[#11156B]">{cert.certificate_number}</p>
                   <p className="text-slate-500">Issued {formatDate(cert.issued_at)} · {cert.company?.company_name}</p>
                 </div>
-                <Button size="sm" variant="outline" onClick={() => window.print()}>
-                  <Printer className="h-3.5 w-3.5" />
-                  Print
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" onClick={() => downloadPdf(cert)}>
+                    <Download className="h-3.5 w-3.5" />
+                    PDF
+                  </Button>
+                  <Link to={`/verify/${cert.certificate_number}`}>
+                    <Button size="sm" variant="outline">
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Verify
+                    </Button>
+                  </Link>
+                  <Button size="sm" variant="ghost" onClick={() => window.print()}>
+                    <Printer className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
               </div>
             </Card>
           ))}

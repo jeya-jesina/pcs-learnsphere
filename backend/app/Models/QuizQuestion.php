@@ -10,9 +10,12 @@ class QuizQuestion extends Model
     protected $fillable = [
         'company_id',
         'quiz_id',
+        'question_type',
         'question_text',
+        'code_snippet',
         'options',
         'correct_option',
+        'explanation',
         'points',
         'sort_order',
     ];

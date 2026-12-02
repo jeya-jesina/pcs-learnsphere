@@ -1,0 +1,66 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
+
+class DiscussionMessage extends Model
+{
+    use SoftDeletes;
+
+    protected $fillable = [
+        'discussion_id',
+        'user_id',
+        'parent_id',
+        'lesson_id',
+        'assignment_id',
+        'message_type',
+        'body',
+        'resource_url',
+        'reactions',
+        'is_pinned',
+        'edited_at',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'reactions' => 'array',
+            'is_pinned' => 'boolean',
+            'edited_at' => 'datetime',
+        ];
+    }
+
+    public function discussion(): BelongsTo
+    {
+        return $this->belongsTo(CourseDiscussion::class, 'discussion_id');
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    public function parent(): BelongsTo
+    {
+        return $this->belongsTo(DiscussionMessage::class, 'parent_id');
+    }
+
+    public function replies(): HasMany
+    {
+        return $this->hasMany(DiscussionMessage::class, 'parent_id');
+    }
+
+    public function lesson(): BelongsTo
+    {
+        return $this->belongsTo(Lesson::class);
+    }
+
+    public function assignment(): BelongsTo
+    {
+        return $this->belongsTo(Assignment::class);
+    }
+}

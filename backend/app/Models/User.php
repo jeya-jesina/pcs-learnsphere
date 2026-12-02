@@ -16,6 +16,7 @@ class User extends Authenticatable
     use HasApiTokens, HasFactory, Notifiable;
 
     protected $fillable = [
+        'user_code',
         'company_id',
         'role_id',
         'name',
@@ -25,8 +26,12 @@ class User extends Authenticatable
         'job_title',
         'bio',
         'expertise',
+        'email_verified_at',
         'password',
         'status',
+        'must_change_password',
+        'last_login_at',
+        'notification_preferences',
     ];
 
     protected $hidden = [
@@ -39,6 +44,9 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'must_change_password' => 'boolean',
+            'last_login_at' => 'datetime',
+            'notification_preferences' => 'array',
         ];
     }
 

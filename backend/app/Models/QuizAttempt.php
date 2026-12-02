@@ -9,6 +9,7 @@ class QuizAttempt extends Model
 {
     protected $fillable = [
         'company_id',
+        'student_company_id',
         'quiz_id',
         'student_id',
         'answers',
@@ -16,6 +17,12 @@ class QuizAttempt extends Model
         'total_points',
         'percentage',
         'passed',
+        'started_at',
+        'attempt_number',
+        'needs_manual_grading',
+        'trainer_feedback',
+        'graded_by',
+        'graded_at',
         'completed_at',
     ];
 
@@ -25,6 +32,9 @@ class QuizAttempt extends Model
             'answers' => 'array',
             'percentage' => 'decimal:2',
             'passed' => 'boolean',
+            'needs_manual_grading' => 'boolean',
+            'started_at' => 'datetime',
+            'graded_at' => 'datetime',
             'completed_at' => 'datetime',
         ];
     }

@@ -13,17 +13,20 @@ class Attendance extends Model
         'company_id',
         'live_class_id',
         'course_id',
+        'batch_id',
         'student_id',
         'marked_by',
         'status',
         'remarks',
         'attendance_date',
+        'join_clicked_at',
     ];
 
     protected function casts(): array
     {
         return [
             'attendance_date' => 'date',
+            'join_clicked_at' => 'datetime',
         ];
     }
 

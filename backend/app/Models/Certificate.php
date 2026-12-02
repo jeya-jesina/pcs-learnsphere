@@ -12,7 +12,14 @@ class Certificate extends Model
         'user_id',
         'course_id',
         'enrollment_id',
+        'batch_id',
         'certificate_number',
+        'verification_hash',
+        'status',
+        'revoked_at',
+        'revocation_reason',
+        'pdf_path',
+        'completion_date',
         'issued_at',
     ];
 
@@ -20,7 +27,14 @@ class Certificate extends Model
     {
         return [
             'issued_at' => 'datetime',
+            'completion_date' => 'datetime',
+            'revoked_at' => 'datetime',
         ];
+    }
+
+    public function batch(): BelongsTo
+    {
+        return $this->belongsTo(Batch::class);
     }
 
     public function company(): BelongsTo

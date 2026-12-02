@@ -12,11 +12,14 @@ class TrainerAssignment extends Model
         'trainer_company_id',
         'trainer_id',
         'course_id',
+        'batch_id',
         'trainer_request_id',
         'assigned_by',
         'start_date',
         'end_date',
+        'expires_at',
         'schedule_notes',
+        'agreement_notes',
         'status',
     ];
 
@@ -25,7 +28,13 @@ class TrainerAssignment extends Model
         return [
             'start_date' => 'date',
             'end_date' => 'date',
+            'expires_at' => 'date',
         ];
+    }
+
+    public function batch(): BelongsTo
+    {
+        return $this->belongsTo(Batch::class);
     }
 
     public function company(): BelongsTo

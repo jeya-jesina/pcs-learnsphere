@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
-import { CreditCard, Search, TrendingUp } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { CreditCard, Download, Search, TrendingUp } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
+import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { ErrorState } from '../../components/ui/ErrorState';
 import { Input, Select } from '../../components/ui/Input';
@@ -21,7 +22,7 @@ export function PaymentsReportsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const loadData = () => {
+  const loadData = useCallback(() => {
     setLoading(true);
     setError(null);
     Promise.all([api.get('/super-admin/payments'), api.get('/super-admin/reports')])
@@ -35,29 +36,27 @@ export function PaymentsReportsPage() {
         toast.error(msg);
       })
       .finally(() => setLoading(false));
-  };
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    Promise.all([api.get('/super-admin/payments'), api.get('/super-admin/reports')])
-      .then(([pRes, rRes]) => {
-        if (!active) return;
-        setPayments(pRes.data.payments || []);
-        setReports(rRes.data);
-      })
-      .catch((err) => {
-        if (!active) return;
-        const msg = getApiErrorMessage(err);
-        setError(msg);
-        toast.error(msg);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+    loadData();
+  }, [loadData]);
+
+  const exportCsv = async () => {
+    try {
+      const res = await api.get('/super-admin/reports/export', { responseType: 'blob' });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'pcs-learnsphere-platform-report.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to export report.'));
+    }
+  };
 
   const filteredPayments = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -79,7 +78,13 @@ export function PaymentsReportsPage() {
       <PageHeader
         breadcrumbs={[{ label: 'Dashboard', to: '/super-admin/dashboard' }, { label: 'Payments & Revenue' }]}
         title="Payments & Revenue Reports"
-        subtitle="Consolidated Razorpay transactions, vendor subscriptions, and course sales."
+        subtitle="Consolidated transactions, vendor subscriptions, course sales, and exportable analytics."
+        actions={
+          <Button variant="outline" onClick={exportCsv}>
+            <Download className="h-4 w-4" />
+            Export CSV Report
+          </Button>
+        }
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -122,12 +127,7 @@ export function PaymentsReportsPage() {
         <div className="p-6 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <h2 className="font-display text-base font-bold text-[#11156B]">Transaction Ledger</h2>
           <div className="flex flex-col sm:flex-row gap-2.5 sm:w-auto w-full">
-            <Input
-              icon={Search}
-              placeholder="Search reference or company..."
-              value={search}
-              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-            />
+            <Input icon={Search} placeholder="Search reference or company..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
             <Select value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }}>
               <option value="">All Types</option>
               <option value="vendor_subscription">Subscriptions</option>

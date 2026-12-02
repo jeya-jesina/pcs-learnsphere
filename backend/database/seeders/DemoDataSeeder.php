@@ -343,5 +343,78 @@ class DemoDataSeeder extends Seeder
         );
 
         PlatformSetting::updateOrCreate(['key' => 'platform_name'], ['value' => 'PCS LearnSphere', 'group' => 'branding']);
+
+        // Backfill vendor_code and user_code safely without altering existing user passwords
+        Company::whereNull('vendor_code')->get()->each(function (Company $company) {
+            $company->update([
+                'vendor_code' => $company->company_type === 'owner'
+                    ? 'PCS-OWNER'
+                    : \App\Services\CodeGeneratorService::vendorCode(),
+            ]);
+        });
+
+        User::with('company')->whereNull('user_code')->get()->each(function (User $u) {
+            $prefix = $u->company?->company_type === 'owner' ? 'PCS' : ($u->company?->vendor_code ?? 'VND');
+            $u->update(['user_code' => \App\Services\CodeGeneratorService::userCode($prefix)]);
+        });
+
+        // Seed multi-trainer pivot, company course offering, mixed-company batch, discussion & daily task
+        $pcsFullStackCourse->trainers()->syncWithoutDetaching([
+            $arunTrainer->id => ['role_type' => 'lead', 'assigned_by' => $superAdmin->id],
+            $divyaTrainer->id => ['role_type' => 'co_trainer', 'assigned_by' => $superAdmin->id],
+        ]);
+
+        \App\Models\CompanyCourseOffering::updateOrCreate(
+            ['company_id' => $abc->id, 'course_id' => $pcsFullStackCourse->id],
+            [
+                'custom_fee' => 4999.00,
+                'schedule_summary' => 'Tue / Thu · 7:00 PM IST',
+                'requires_approval' => true,
+                'is_enabled' => true,
+                'max_seats' => 40,
+            ]
+        );
+
+        $mixedBatch = \App\Models\Batch::updateOrCreate(
+            ['batch_code' => 'BCH-PCS-2026-01'],
+            [
+                'course_id' => $pcsFullStackCourse->id,
+                'owner_company_id' => $pcs->id,
+                'name' => 'Full-Stack Enterprise Cohort (Mixed Companies)',
+                'batch_type' => 'cross_company',
+                'schedule_summary' => 'Mon / Wed / Fri · 6:30 PM IST',
+                'start_date' => now()->subDays(5)->toDateString(),
+                'end_date' => now()->addDays(45)->toDateString(),
+                'max_capacity' => 60,
+                'status' => 'active',
+            ]
+        );
+        $mixedBatch->participatingCompanies()->syncWithoutDetaching([$pcs->id, $abc->id, $xyz->id]);
+        $mixedBatch->trainers()->syncWithoutDetaching([
+            $arunTrainer->id => ['is_primary' => true, 'assigned_by' => $superAdmin->id],
+            $divyaTrainer->id => ['is_primary' => false, 'assigned_by' => $superAdmin->id],
+        ]);
+
+        \App\Models\CourseDiscussion::firstOrCreate(
+            ['course_id' => $pcsFullStackCourse->id, 'batch_id' => $mixedBatch->id],
+            ['company_id' => $pcs->id, 'title' => "{$pcsFullStackCourse->title} · {$mixedBatch->name}"]
+        );
+
+        \App\Models\DailyTask::updateOrCreate(
+            ['course_id' => $pcsFullStackCourse->id, 'title' => 'Day 1 Task: Multi-Tenant Middleware Checklist'],
+            [
+                'company_id' => $pcs->id,
+                'batch_id' => $mixedBatch->id,
+                'trainer_id' => $arunTrainer->id,
+                'description' => 'Design a tenant-isolated middleware guard and explain how company_id scoping prevents cross-tenant leakage.',
+                'instructions' => 'Submit a structured summary or code snippet.',
+                'submission_type' => 'text',
+                'start_date' => now()->toDateString(),
+                'due_date' => now()->addDays(5),
+                'max_marks' => 100,
+                'allow_resubmit' => true,
+                'status' => 'published',
+            ]
+        );
     }
 }

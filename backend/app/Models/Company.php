@@ -11,6 +11,7 @@ class Company extends Model
     use HasFactory;
 
     protected $fillable = [
+        'vendor_code',
         'company_name',
         'company_email',
         'company_logo',
@@ -21,6 +22,8 @@ class Company extends Model
         'contact_person',
         'phone',
         'address',
+        'registration_number',
+        'gst_number',
         'brand_color',
     ];
 
@@ -64,6 +67,16 @@ class Company extends Model
     public function trainerAssignments(): HasMany
     {
         return $this->hasMany(TrainerAssignment::class, 'company_id');
+    }
+
+    public function courseOfferings(): HasMany
+    {
+        return $this->hasMany(CompanyCourseOffering::class);
+    }
+
+    public function batches(): HasMany
+    {
+        return $this->hasMany(Batch::class, 'owner_company_id');
     }
 
     public function isOwner(): bool

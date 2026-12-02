@@ -1,12 +1,10 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
-import { Eye, EyeOff, Lock, Mail, Sparkles } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Lock, Mail } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { AuthSplitLayout } from '../../components/auth/AuthSplitLayout';
-import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
-import { PcsLogo } from '../../components/ui/PcsLogo';
 import { useAuth } from '../../hooks/useAuth';
 import { getApiErrorMessage } from '../../utils/formatters';
 
@@ -50,31 +48,28 @@ export function LoginPage() {
   return (
     <AuthSplitLayout>
       <motion.div
-        initial={reduced ? false : { opacity: 0, y: 14 }}
+        initial={reduced ? false : { opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35 }}
-        className="rounded-3xl border border-[#E2E7FB] bg-white p-7 sm:p-8 shadow-[0_12px_40px_-10px_rgba(17,21,107,0.12)]"
+        transition={{ duration: 0.3, ease: 'easeOut' }}
+        className="rounded-2xl border border-[#E2E8F0] bg-white p-7 sm:p-9 shadow-[0_10px_30px_-12px_rgba(11,31,77,0.12)]"
       >
-        <div className="mb-6 flex items-center justify-between">
-          <div>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E9EDFF] px-3 py-1 text-xs font-semibold text-[#2638A8]">
-              <Sparkles className="h-3.5 w-3.5" />
-              Unified Portal Access
-            </span>
-            <h2 className="mt-3 font-display text-2xl font-extrabold text-[#11156B]">
-              Sign in to PCS LearnSphere
-            </h2>
-            <p className="mt-1 text-sm text-[#5c638a]">
-              One secure login for Super Admin, Vendors, Trainers & Students
-            </p>
-          </div>
-          <div className="hidden sm:block lg:hidden">
-            <PcsLogo className="h-8 w-auto" />
-          </div>
+        <div className="mb-6">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[#1E3A8A]">
+            Welcome Back
+          </p>
+          <h2 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-[#0F172A]">
+            Sign in to PCS LearnSphere
+          </h2>
+          <p className="mt-1.5 text-sm text-slate-500">
+            Enter your credentials to access your learning dashboard.
+          </p>
         </div>
 
         {errors.form && (
-          <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700">
+          <div
+            role="alert"
+            className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700"
+          >
             {errors.form}
           </div>
         )}
@@ -104,7 +99,7 @@ export function LoginPage() {
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
-                className="text-[#5c638a] hover:text-[#11156B] cursor-pointer"
+                className="rounded-md p-1 text-slate-400 transition hover:text-[#0B1F4D] cursor-pointer"
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
               >
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -112,44 +107,49 @@ export function LoginPage() {
             }
           />
 
-          <div className="flex items-center justify-between pt-1 text-sm">
-            <label className="inline-flex items-center gap-2 text-[#171A35] cursor-pointer">
+          <div className="flex items-center justify-between pt-0.5 text-sm">
+            <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={remember}
                 onChange={(e) => setRemember(e.target.checked)}
-                className="h-4 w-4 rounded border-[#cbd5f8] text-[#2638A8] focus:ring-[#4F6BED]"
+                className="h-4 w-4 rounded border-[#CBD5E1] text-[#0B1F4D] focus:ring-[#1E3A8A]"
               />
-              <span>Remember me</span>
+              <span className="text-xs sm:text-sm font-medium">Remember me</span>
             </label>
             <Link
               to="/forgot-password"
-              className="font-semibold text-[#2638A8] hover:text-[#11156B] pcs-link-underline"
+              className="text-xs sm:text-sm font-semibold text-[#1E3A8A] transition hover:text-[#0B1F4D] hover:underline"
             >
               Forgot password?
             </Link>
           </div>
 
-          <Button type="submit" loading={submitting} className="w-full py-3 text-sm">
-            Sign In to Dashboard
-          </Button>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="mt-2 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#0B1F4D] px-5 text-sm font-semibold text-white shadow-sm transition-all duration-200 hover:bg-[#1E3A8A] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A] focus:ring-offset-2 disabled:opacity-60 disabled:cursor-not-allowed active:scale-[0.99] cursor-pointer"
+          >
+            {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+            {submitting ? 'Signing in...' : 'Sign In'}
+          </button>
         </form>
 
-        {/* Registration Links */}
-        <div className="mt-6 border-t border-[#EDF1FE] pt-5">
-          <p className="text-center text-xs font-semibold uppercase tracking-wider text-[#5c638a]">
+        {/* Registration Section */}
+        <div className="mt-7 border-t border-[#E2E8F0] pt-6">
+          <p className="text-center text-xs font-medium text-slate-500">
             New to PCS LearnSphere?
           </p>
-          <div className="mt-3 grid grid-cols-2 gap-3">
+          <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Link
               to="/register/vendor"
-              className="flex items-center justify-center rounded-xl border border-[#d8dff8] bg-[#F5F7FF] px-3 py-2.5 text-xs font-semibold text-[#11156B] transition hover:border-[#4F6BED] hover:bg-[#E9EDFF]"
+              className="inline-flex h-10 items-center justify-center rounded-xl border border-[#E2E8F0] bg-white px-4 text-xs font-semibold text-[#0B1F4D] transition hover:border-[#1E3A8A] hover:bg-[#F5F7FC]"
             >
               Register as Vendor
             </Link>
             <Link
               to="/register/student"
-              className="flex items-center justify-center rounded-xl border border-[#d8dff8] bg-white px-3 py-2.5 text-xs font-semibold text-[#2638A8] transition hover:border-[#4F6BED] hover:bg-[#F5F7FF]"
+              className="inline-flex h-10 items-center justify-center rounded-xl border border-[#E2E8F0] bg-white px-4 text-xs font-semibold text-[#0B1F4D] transition hover:border-[#1E3A8A] hover:bg-[#F5F7FC]"
             >
               Register as Student
             </Link>

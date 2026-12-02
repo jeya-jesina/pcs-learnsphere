@@ -23,7 +23,7 @@ export function getHomePathForUser(user) {
   if (!user) return '/login';
   if (user.role === 'super_admin') return '/super-admin/dashboard';
   if (user.role === 'vendor') {
-    if (user.company?.status === 'pending' || user.company?.status === 'rejected') {
+    if (['pending', 'rejected', 'suspended'].includes(user.company?.status)) {
       return '/vendor/pending-approval';
     }
     if (user.company?.subscription_status !== 'active') {

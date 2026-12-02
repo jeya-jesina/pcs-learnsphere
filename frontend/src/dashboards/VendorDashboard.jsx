@@ -89,13 +89,13 @@ export function VendorDashboard() {
         <StatCard
           title="Company Students"
           value={stats.total_students}
-          subtitle={`${stats.total_enrollments} active enrollments`}
+          subtitle={`${stats.total_enrollments} enrollments · ${stats.pending_enrollment_requests || 0} pending`}
           icon={GraduationCap}
         />
         <StatCard
-          title="Active Courses"
+          title="Active Courses & Batches"
           value={stats.active_courses}
-          subtitle={`${stats.total_courses} total courses`}
+          subtitle={`${stats.active_batches || 0} batches · ${stats.average_completion || 0}% avg progress`}
           icon={BookOpen}
         />
         <StatCard

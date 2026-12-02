@@ -1,0 +1,377 @@
+import { useCallback, useEffect, useState } from 'react';
+import { MessageSquare, Pin, Reply, Search, Send, Smile, Trash2 } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { Badge } from '../../components/ui/Badge';
+import { Button } from '../../components/ui/Button';
+import { Card } from '../../components/ui/Card';
+import { EmptyState } from '../../components/ui/EmptyState';
+import { ErrorState } from '../../components/ui/ErrorState';
+import { Input, Select } from '../../components/ui/Input';
+import { PageHeader } from '../../components/ui/PageHeader';
+import { PageLoader } from '../../components/ui/Skeleton';
+import { useAuth } from '../../hooks/useAuth';
+import api from '../../services/api';
+import { formatDate, getApiErrorMessage } from '../../utils/formatters';
+
+const QUICK_EMOJIS = ['👍', '👏', '💡', '🔥'];
+
+export function CourseDiscussionsPage() {
+  const { user } = useAuth();
+  const [rooms, setRooms] = useState([]);
+  const [activeRoom, setActiveRoom] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [search, setSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState('');
+  const [replyTo, setReplyTo] = useState(null);
+  const [body, setBody] = useState('');
+  const [messageType, setMessageType] = useState('message');
+  const [resourceUrl, setResourceUrl] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState(null);
+
+  const loadRooms = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const { data } = await api.get('/discussions');
+      const list = data.discussions || [];
+      setRooms(list);
+      setActiveRoom((prev) => prev || list[0] || null);
+    } catch (err) {
+      const msg = getApiErrorMessage(err);
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadMessages = useCallback(async (roomId) => {
+    if (!roomId) return;
+    try {
+      const { data } = await api.get(`/discussions/${roomId}/messages`, {
+        params: {
+          ...(search ? { search } : {}),
+          ...(typeFilter ? { message_type: typeFilter } : {}),
+        },
+      });
+      setMessages(data.messages || []);
+    } catch {
+      // silent polling fallback
+    }
+  }, [search, typeFilter]);
+
+  useEffect(() => {
+    loadRooms();
+  }, [loadRooms]);
+
+  useEffect(() => {
+    if (!activeRoom?.id) return undefined;
+    loadMessages(activeRoom.id);
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadMessages(activeRoom.id);
+      }
+    }, 4500);
+    return () => clearInterval(interval);
+  }, [activeRoom?.id, loadMessages]);
+
+  const handleSend = async (e) => {
+    e.preventDefault();
+    if (!activeRoom || !body.trim()) return;
+    setSending(true);
+    try {
+      await api.post(`/discussions/${activeRoom.id}/messages`, {
+        body,
+        message_type: messageType,
+        parent_id: replyTo?.id || null,
+        resource_url: resourceUrl || null,
+      });
+      setBody('');
+      setResourceUrl('');
+      setReplyTo(null);
+      await loadMessages(activeRoom.id);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const react = async (messageId, emoji) => {
+    try {
+      await api.post(`/discussion-messages/${messageId}/react`, { emoji });
+      loadMessages(activeRoom.id);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    }
+  };
+
+  const togglePin = async (messageId) => {
+    try {
+      await api.patch(`/discussion-messages/${messageId}/pin`);
+      loadMessages(activeRoom.id);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    }
+  };
+
+  const removeMessage = async (messageId) => {
+    try {
+      await api.delete(`/discussion-messages/${messageId}`);
+      loadMessages(activeRoom.id);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    }
+  };
+
+  if (loading) return <PageLoader />;
+  if (error) return <ErrorState message={error} onRetry={loadRooms} />;
+
+  const pinnedMessages = messages.filter((m) => m.is_pinned);
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        breadcrumbs={[{ label: 'Dashboard', to: '/' }, { label: 'Course & Batch Discussions' }]}
+        title="Course & Batch Group Discussions"
+        subtitle="Real-time authorized cohort discussions, trainer announcements, and doubt resolution."
+      />
+
+      {rooms.length === 0 ? (
+        <EmptyState
+          icon={MessageSquare}
+          title="No active cohort discussion rooms"
+          description="Enroll in a course or batch to join your cohort group discussion."
+        />
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Rooms Sidebar */}
+          <Card className="p-4 lg:col-span-4 space-y-2 h-fit">
+            <h2 className="font-display text-sm font-bold text-[#11156B] px-1">Authorized Cohort Rooms</h2>
+            <div className="space-y-1.5 max-h-[65vh] overflow-y-auto">
+              {rooms.map((room) => {
+                const isSelected = activeRoom?.id === room.id;
+                return (
+                  <button
+                    key={room.id}
+                    type="button"
+                    onClick={() => setActiveRoom(room)}
+                    className={`w-full rounded-xl p-3 text-left text-xs transition cursor-pointer border ${
+                      isSelected
+                        ? 'bg-[#2638A8] text-white border-[#2638A8]'
+                        : 'bg-[#F8FAFF] text-[#171A35] border-[#EDF1FE] hover:bg-[#EEF2FF]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold truncate">{room.title}</span>
+                      {room.unread_count > 0 && !isSelected && (
+                        <Badge tone="danger">{room.unread_count}</Badge>
+                      )}
+                    </div>
+                    <p className={`mt-1 text-[11px] truncate ${isSelected ? 'text-white/80' : 'text-slate-500'}`}>
+                      {room.batch?.batch_code || 'Course Cohort'} · {room.messages_count || 0} messages
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </Card>
+
+          {/* Active Discussion Stream */}
+          <Card className="lg:col-span-8 flex flex-col overflow-hidden">
+            <div className="border-b border-[#EDF1FE] p-4 flex flex-wrap items-center justify-between gap-3 bg-[#F8FAFF]">
+              <div>
+                <h2 className="font-display text-base font-extrabold text-[#11156B]">{activeRoom?.title}</h2>
+                <p className="text-[11px] text-slate-500">Batch-scoped collaborative discussion (live sync active)</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Input
+                  placeholder="Search messages..."
+                  icon={Search}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="py-1.5 text-xs"
+                />
+                <Select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="py-1.5 text-xs w-36">
+                  <option value="">All Types</option>
+                  <option value="announcement">Announcements</option>
+                  <option value="doubt">Doubts</option>
+                  <option value="resource">Resources</option>
+                </Select>
+              </div>
+            </div>
+
+            {pinnedMessages.length > 0 && (
+              <div className="border-b border-amber-200 bg-amber-50/70 px-4 py-2.5 space-y-1">
+                {pinnedMessages.map((pm) => (
+                  <p key={pm.id} className="text-xs text-amber-900 flex items-center gap-1.5">
+                    <Pin className="h-3.5 w-3.5 shrink-0" />
+                    <strong>Pinned ({pm.user?.name}):</strong> {pm.body}
+                  </p>
+                ))}
+              </div>
+            )}
+
+            <div className="flex-1 space-y-3 p-4 max-h-[52vh] overflow-y-auto bg-white">
+              {messages.length === 0 ? (
+                <p className="py-10 text-center text-xs text-slate-500">
+                  No messages yet. Start the cohort discussion or post a doubt!
+                </p>
+              ) : (
+                messages.map((msg) => {
+                  const isOwn = Number(msg.user_id) === Number(user?.id);
+                  const canModerate = user?.role !== 'student';
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`rounded-2xl border p-3.5 text-xs space-y-2 ${
+                        msg.message_type === 'announcement'
+                          ? 'border-[#2638A8]/30 bg-[#EEF2FF]/70'
+                          : isOwn
+                          ? 'border-[#D8E1FB] bg-[#F8FAFF]'
+                          : 'border-[#EDF1FE] bg-white'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-[#11156B]">{msg.user?.name}</span>
+                          <Badge tone={msg.user?.role?.name === 'trainer' ? 'purple' : 'blue'}>
+                            {msg.user?.role?.display_name}
+                          </Badge>
+                          <span className="text-[11px] text-slate-400">{msg.user?.company?.company_name}</span>
+                          {msg.message_type !== 'message' && (
+                            <Badge tone={msg.message_type === 'announcement' ? 'warning' : 'success'}>
+                              {msg.message_type}
+                            </Badge>
+                          )}
+                        </div>
+                        <span className="text-[11px] text-slate-400">
+                          {formatDate(msg.created_at, true)} {msg.edited_at ? '(edited)' : ''}
+                        </span>
+                      </div>
+
+                      {msg.parent && (
+                        <div className="rounded-lg border-l-2 border-[#4F6BED] bg-[#F6F8FC] px-2.5 py-1.5 text-[11px] text-slate-600">
+                          Replying to <strong>{msg.parent.user?.name}:</strong> {msg.parent.body?.slice(0, 90)}
+                        </div>
+                      )}
+
+                      <p className="text-sm text-[#171A35] whitespace-pre-wrap">{msg.body}</p>
+
+                      {msg.resource_url && (
+                        <a
+                          href={msg.resource_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-block text-xs font-semibold text-[#2638A8] underline"
+                        >
+                          {msg.resource_url}
+                        </a>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <div className="flex items-center gap-1.5">
+                          {QUICK_EMOJIS.map((em) => {
+                            const count = msg.reactions?.[em]?.length || 0;
+                            const reacted = msg.reactions?.[em]?.includes(user?.id);
+                            return (
+                              <button
+                                key={em}
+                                type="button"
+                                onClick={() => react(msg.id, em)}
+                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] border cursor-pointer ${
+                                  reacted
+                                    ? 'border-[#2638A8] bg-[#EEF2FF] text-[#11156B] font-semibold'
+                                    : 'border-[#E2E7FB] bg-white text-slate-600 hover:bg-[#F6F8FC]'
+                                }`}
+                              >
+                                <Smile className="h-3 w-3 hidden" />
+                                <span>{em}</span>
+                                {count > 0 && <span>{count}</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setReplyTo(msg)}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2638A8] hover:underline cursor-pointer"
+                          >
+                            <Reply className="h-3 w-3" /> Reply
+                          </button>
+                          {canModerate && (
+                            <button
+                              type="button"
+                              onClick={() => togglePin(msg.id)}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 hover:underline cursor-pointer"
+                            >
+                              <Pin className="h-3 w-3" /> {msg.is_pinned ? 'Unpin' : 'Pin'}
+                            </button>
+                          )}
+                          {(isOwn || canModerate) && (
+                            <button
+                              type="button"
+                              onClick={() => removeMessage(msg.id)}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                            >
+                              <Trash2 className="h-3 w-3" /> Delete
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <form onSubmit={handleSend} className="border-t border-[#EDF1FE] bg-[#F8FAFF] p-4 space-y-2.5">
+              {replyTo && (
+                <div className="flex items-center justify-between rounded-lg bg-[#EEF2FF] px-3 py-1.5 text-xs">
+                  <span>Replying to <strong>{replyTo.user?.name}</strong></span>
+                  <button type="button" onClick={() => setReplyTo(null)} className="font-bold text-rose-600 cursor-pointer">
+                    Cancel
+                  </button>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <Select value={messageType} onChange={(e) => setMessageType(e.target.value)} className="text-xs">
+                  <option value="message">Cohort Message</option>
+                  <option value="doubt">Ask a Doubt</option>
+                  <option value="resource">Share Resource Link</option>
+                  {user?.role !== 'student' && <option value="announcement">Official Announcement</option>}
+                </Select>
+                {messageType === 'resource' && (
+                  <Input
+                    type="url"
+                    placeholder="https://..."
+                    value={resourceUrl}
+                    onChange={(e) => setResourceUrl(e.target.value)}
+                  />
+                )}
+              </div>
+
+              <div className="flex gap-2">
+                <Input
+                  placeholder="Write a message to your batch cohort..."
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                  className="flex-1"
+                  required
+                />
+                <Button type="submit" loading={sending}>
+                  <Send className="h-4 w-4" />
+                  Send
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+      )}
+    </div>
+  );
+}
