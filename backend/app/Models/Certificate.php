@@ -20,7 +20,14 @@ class Certificate extends Model
         'revocation_reason',
         'pdf_path',
         'completion_date',
+        'start_date',
+        'end_date',
+        'duration_label',
         'issued_at',
+        'released_to_student',
+        'released_at',
+        'shared_by_vendor_id',
+        'shared_by_vendor_at',
     ];
 
     protected function casts(): array
@@ -28,8 +35,18 @@ class Certificate extends Model
         return [
             'issued_at' => 'datetime',
             'completion_date' => 'datetime',
+            'start_date' => 'date',
+            'end_date' => 'date',
             'revoked_at' => 'datetime',
+            'released_to_student' => 'boolean',
+            'released_at' => 'datetime',
+            'shared_by_vendor_at' => 'datetime',
         ];
+    }
+
+    public function sharedByVendor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'shared_by_vendor_id');
     }
 
     public function batch(): BelongsTo

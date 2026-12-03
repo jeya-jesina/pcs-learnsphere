@@ -17,9 +17,12 @@ class SubscriptionPlan extends Model
         'max_trainers',
         'max_students',
         'max_courses',
+        'max_batches',
+        'max_admins',
         'features',
         'is_popular',
         'is_active',
+        'enforce_expiry_lock',
     ];
 
     protected function casts(): array
@@ -29,6 +32,7 @@ class SubscriptionPlan extends Model
             'features' => 'array',
             'is_popular' => 'boolean',
             'is_active' => 'boolean',
+            'enforce_expiry_lock' => 'boolean',
         ];
     }
 

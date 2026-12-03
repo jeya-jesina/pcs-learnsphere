@@ -17,7 +17,6 @@ use App\Models\VendorSubscription;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 
 class TenantAccessService
 {
@@ -42,11 +41,12 @@ class TenantAccessService
             'is_read' => false,
         ]);
 
+        $emailResult = null;
         if ($sendEmail) {
             $user = User::find($userId);
             $emailEnabled = $user?->notification_preferences['email'] ?? true;
             if ($user && $emailEnabled) {
-                self::sendMailSafe(
+                $emailResult = self::sendMailSafe(
                     $user->email,
                     new PlatformNotificationMail(
                         mailSubject: "PCS LearnSphere: {$title}",
@@ -55,7 +55,12 @@ class TenantAccessService
                         lines: [$message],
                         actionLabel: $actionUrl ? 'Open PCS LearnSphere' : null,
                         actionUrl: $actionUrl ? rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/') . $actionUrl : null
-                    )
+                    ),
+                    $type ?: 'notification',
+                    [
+                        'company_id' => $companyId ?? $user->company_id,
+                        'recipient_user_id' => $user->id,
+                    ]
                 );
             }
         }
@@ -63,13 +68,13 @@ class TenantAccessService
         return $notification;
     }
 
-    public static function sendMailSafe(string $toEmail, PlatformNotificationMail $mailable): void
-    {
-        try {
-            Mail::to($toEmail)->queue($mailable);
-        } catch (\Throwable $e) {
-            Log::warning('Mail dispatch skipped or failed: ' . $e->getMessage(), ['to' => $toEmail]);
-        }
+    public static function sendMailSafe(
+        string $toEmail,
+        PlatformNotificationMail $mailable,
+        string $eventType = 'general',
+        array $context = []
+    ): array {
+        return EmailDeliveryService::send($toEmail, $mailable, $eventType, $context);
     }
 
     public static function notifySuperAdmins(
@@ -127,7 +132,12 @@ class TenantAccessService
             ->whereNotNull('batch_id')
             ->pluck('batch_id');
 
-        return $pivotBatches->merge($sharedBatches)->unique()->values();
+        $replacementBatches = DB::table('trainer_replacements')
+            ->where('replacement_trainer_id', $trainer->id)
+            ->where('status', 'active')
+            ->pluck('batch_id');
+
+        return $pivotBatches->merge($sharedBatches)->merge($replacementBatches)->unique()->values();
     }
 
     /**
@@ -149,12 +159,20 @@ class TenantAccessService
         }
 
         if ($user->isVendor()) {
-            return (int) $course->company_id === (int) $user->company_id
-                || ($course->status === 'published' && $course->is_public)
-                || CompanyCourseOffering::where('company_id', $user->company_id)
-                    ->where('course_id', $course->id)
-                    ->where('is_enabled', true)
-                    ->exists();
+            if ((int) $course->company_id === (int) $user->company_id) {
+                return true;
+            }
+            if ($course->status !== 'published') {
+                return false;
+            }
+            if ($course->is_public) {
+                return true;
+            }
+
+            return CompanyCourseOffering::where('course_id', $course->id)
+                ->where('company_id', $user->company_id)
+                ->where('is_enabled', true)
+                ->exists();
         }
 
         if ($user->isTrainer()) {
@@ -167,19 +185,12 @@ class TenantAccessService
                 return false;
             }
 
-            $offeredToCompany = CompanyCourseOffering::where('company_id', $user->company_id)
-                ->where('course_id', $course->id)
-                ->where('is_enabled', true)
-                ->exists();
-
             $enrolled = Enrollment::where('user_id', $user->id)
                 ->where('course_id', $course->id)
+                ->whereIn('status', self::ACTIVE_ENROLLMENT_STATUSES)
                 ->exists();
 
-            return $course->is_public
-                || (int) $course->company_id === (int) $user->company_id
-                || $offeredToCompany
-                || $enrolled;
+            return $enrolled || (int) $user->course_id === (int) $course->id;
         }
 
         return false;
@@ -187,12 +198,21 @@ class TenantAccessService
 
     public static function canManageCourse(User $user, Course $course): bool
     {
+        return $user->isSuperAdmin();
+    }
+
+    /**
+     * Checks whether a user can conduct learning activities (live classes, tasks, assignments, quizzes, attendance)
+     * for a Course or specific Batch without granting Course CRUD permissions.
+     */
+    public static function canTeachOrManageActivity(User $user, Course $course, ?Batch $batch = null): bool
+    {
         if ($user->isSuperAdmin()) {
             return true;
         }
 
-        if ($user->isVendor()) {
-            return (int) $course->company_id === (int) $user->company_id;
+        if ($batch) {
+            return self::canManageBatch($user, $batch);
         }
 
         if ($user->isTrainer()) {
@@ -211,7 +231,8 @@ class TenantAccessService
 
         if ($user->isVendor()) {
             return (int) $batch->owner_company_id === (int) $user->company_id
-                || $batch->participatingCompanies()->where('companies.id', $user->company_id)->exists();
+                || $batch->participatingCompanies()->where('companies.id', $user->company_id)->exists()
+                || Enrollment::where('batch_id', $batch->id)->where('company_id', $user->company_id)->exists();
         }
 
         if ($user->isTrainer()) {
@@ -229,52 +250,62 @@ class TenantAccessService
         return false;
     }
 
+    public static function canManageBatch(User $user, Batch $batch): bool
+    {
+        if ($user->isSuperAdmin()) {
+            return true;
+        }
+
+        if ($user->isTrainer()) {
+            return self::trainerBatchIds($user)->contains($batch->id);
+        }
+
+        return false;
+    }
+
+    public static function isVendorCompany(?Company $company, ?int $companyId = null): bool
+    {
+        if ($company) {
+            return $company->company_type === 'vendor';
+        }
+        if ($companyId) {
+            return Company::where('id', $companyId)->where('company_type', 'vendor')->exists();
+        }
+        return false;
+    }
+
     /**
-     * Checks subscription plan quota for vendors before creating trainers, students, or courses.
+     * Enforce backend student privacy rules:
+     * - Trainers see ONLY Student ID (user_code) and Name (no email, phone, or private info).
+     * - Super Admin sees Vendor Students' ID, Name, College, Course, Degree, Purpose,
+     *   but MUST NOT see Vendor Students' Email or Mobile Number.
+     */
+    public static function sanitizeStudentForViewer(User $student, User $viewer): array
+    {
+        $student->loadMissing(['company:id,vendor_code,company_name,company_type', 'course:id,title,course_code', 'role:id,name,display_name', 'institution:id,institution_code,name,institution_type']);
+
+        if ($viewer->isTrainer()) {
+            return [
+                'id' => $student->id,
+                'user_code' => $student->user_code,
+                'name' => $student->name,
+            ];
+        }
+
+        $data = $student->toArray();
+
+        if ($viewer->isSuperAdmin() && $student->role?->name === Role::STUDENT && self::isVendorCompany($student->company, $student->company_id)) {
+            unset($data['email'], $data['phone']);
+        }
+
+        return $data;
+    }
+
+    /**
+     * Subscriptions and plan quota limits are removed.
      */
     public static function checkVendorQuota(Company $company, string $resource): ?string
     {
-        if ($company->isOwner()) {
-            return null;
-        }
-
-        $activeSub = VendorSubscription::with('plan')
-            ->where('company_id', $company->id)
-            ->where('status', 'active')
-            ->latest()
-            ->first();
-
-        if (! $activeSub || ! $activeSub->plan) {
-            return null;
-        }
-
-        $plan = $activeSub->plan;
-
-        if ($resource === 'trainer') {
-            $count = User::where('company_id', $company->id)
-                ->whereHas('role', fn ($q) => $q->where('name', Role::TRAINER))
-                ->count();
-            if ($count >= (int) $plan->max_trainers) {
-                return "Trainer quota reached ({$count}/{$plan->max_trainers}) on your {$plan->name} plan. Upgrade to add more trainers.";
-            }
-        }
-
-        if ($resource === 'student') {
-            $count = User::where('company_id', $company->id)
-                ->whereHas('role', fn ($q) => $q->where('name', Role::STUDENT))
-                ->count();
-            if ($count >= (int) $plan->max_students) {
-                return "Student quota reached ({$count}/{$plan->max_students}) on your {$plan->name} plan. Upgrade to add more students.";
-            }
-        }
-
-        if ($resource === 'course') {
-            $count = Course::where('company_id', $company->id)->count();
-            if ($count >= (int) $plan->max_courses) {
-                return "Course quota reached ({$count}/{$plan->max_courses}) on your {$plan->name} plan. Upgrade to create more courses.";
-            }
-        }
-
         return null;
     }
 }

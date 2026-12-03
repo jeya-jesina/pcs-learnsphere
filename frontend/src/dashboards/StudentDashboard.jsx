@@ -27,7 +27,7 @@ import { PageLoader } from '../components/ui/Skeleton';
 import { StatCard } from '../components/ui/StatCard';
 import { useAuth } from '../hooks/useAuth';
 import api from '../services/api';
-import { formatCurrency, formatDate, getApiErrorMessage } from '../utils/formatters';
+import { formatDate, getApiErrorMessage } from '../utils/formatters';
 
 export function StudentDashboard() {
   const { user } = useAuth();
@@ -135,10 +135,10 @@ export function StudentDashboard() {
                   </Button>
                 </Link>
               ) : (
-                <Link to="/student/catalog">
+                <Link to="/student/batches">
                   <Button className="bg-white text-[#11156B] hover:bg-[#E9EDFF]">
                     <Compass className="h-4 w-4" />
-                    Browse Course Catalog
+                    View Assigned Batches
                   </Button>
                 </Link>
               )}
@@ -188,20 +188,19 @@ export function StudentDashboard() {
       {/* KPI Metrics */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <StatCard
-          title="Enrolled Courses"
-          value={stats.enrolled_courses}
-          subtitle={`${stats.completed_courses} completed`}
+          title="My Batches & Courses"
+          value={stats.my_batches || stats.enrolled_courses}
+          subtitle={`${stats.enrolled_courses} course(s) · ${stats.completed_courses} completed`}
           icon={BookOpen}
         />
         <StatCard
-          title="Completion Progress"
-          value={stats.average_progress}
-          suffix="%"
-          subtitle="Across active enrollments"
+          title="Progress & Attendance"
+          value={`${stats.average_progress}%`}
+          subtitle={`Attendance: ${stats.attendance_rate ?? 0}% · ${stats.notes_count || 0} notes`}
           icon={TrendingUp}
         />
         <StatCard
-          title="Upcoming Deadlines"
+          title="Tasks & Live Classes"
           value={stats.pending_assignments}
           subtitle={`${stats.upcoming_classes} live class(es) ahead`}
           icon={ClipboardList}
@@ -209,7 +208,7 @@ export function StudentDashboard() {
         <StatCard
           title="Earned Certificates"
           value={stats.certificates_count}
-          subtitle="Verified credentials"
+          subtitle="Verified QR credentials"
           icon={Award}
         />
       </div>
@@ -261,11 +260,11 @@ export function StudentDashboard() {
             </div>
             {enrollments.length === 0 ? (
               <EmptyState
-                title="No courses enrolled yet"
-                description="Explore the PCS LearnSphere catalog to enroll in corporate or self-paced training."
+                title="No batch courses assigned yet"
+                description="Once Super Admin allocates you to a Batch, your scheduled sessions, lessons, and tasks will appear here."
                 action={
-                  <Link to="/student/catalog">
-                    <Button size="sm">Explore Catalog</Button>
+                  <Link to="/student/batches">
+                    <Button size="sm">View My Batches</Button>
                   </Link>
                 }
               />
@@ -366,8 +365,8 @@ export function StudentDashboard() {
                   <h2 className="font-display text-lg font-bold text-[#11156B]">Recommended Courses</h2>
                   <p className="text-xs text-slate-500">Expand your skills with available courses</p>
                 </div>
-                <Link to="/student/catalog" className="text-xs font-semibold text-[#2638A8] hover:underline">
-                  Full Catalog →
+                <Link to="/student/courses" className="text-xs font-semibold text-[#2638A8] hover:underline">
+                  My Courses →
                 </Link>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -383,7 +382,7 @@ export function StudentDashboard() {
                       <p className="mt-1 text-[11px] text-slate-500">{c.instructor?.name} · {c.duration}</p>
                     </div>
                     <p className="mt-3 text-xs font-extrabold text-[#2638A8]">
-                      {Number(c.price) > 0 ? formatCurrency(c.price) : 'Free / Cohort'}
+                      Batch Allocation Course
                     </p>
                   </Link>
                 ))}

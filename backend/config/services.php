@@ -35,4 +35,8 @@ return [
         ],
     ],
 
+    'google_meet' => [
+        'enabled' => (bool) env('GOOGLE_MEET_ENABLED', false),
+    ],
+
 ];

@@ -12,7 +12,9 @@ use App\Models\Enrollment;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class DiscussionController extends Controller
 {
@@ -30,7 +32,7 @@ class DiscussionController extends Controller
 
             $rooms = CourseDiscussion::with(['course:id,title', 'batch:id,name,batch_code'])
                 ->withCount('messages')
-                ->where(fn ($q) => $q->whereIn('batch_id', $batchIds)->orWhereIn('course_id', $courseIds))
+                ->where(fn ($q) => $q->whereIn('batch_id', $batchIds)->orWhere(fn ($s) => $s->whereNull('batch_id')->whereIn('course_id', $courseIds)))
                 ->latest()
                 ->get();
         } elseif ($user->isTrainer()) {
@@ -39,34 +41,30 @@ class DiscussionController extends Controller
 
             $rooms = CourseDiscussion::with(['course:id,title', 'batch:id,name,batch_code'])
                 ->withCount('messages')
-                ->where(fn ($q) => $q->whereIn('batch_id', $batchIds)->orWhereIn('course_id', $courseIds))
+                ->where(fn ($q) => $q->whereIn('batch_id', $batchIds)->orWhere(fn ($s) => $s->whereNull('batch_id')->whereIn('course_id', $courseIds)))
                 ->latest()
                 ->get();
         } else {
-            // Students ONLY access rooms for their enrolled active batches/courses
+            // Strict batch chat isolation: Students only see discussions for batches they belong to
             $enrollments = Enrollment::where('user_id', $user->id)
                 ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
                 ->get(['course_id', 'batch_id']);
 
             $batchIds = $enrollments->pluck('batch_id')->filter()->unique();
-            $courseIds = $enrollments->whereNull('batch_id')->pluck('course_id')->filter()->unique();
-
-            // Auto-ensure a course-level room exists if student is enrolled without a batch
-            foreach ($courseIds as $cid) {
-                $course = Course::find($cid);
-                if ($course) {
-                    CourseDiscussion::firstOrCreate(
-                        ['course_id' => $course->id, 'batch_id' => null],
-                        ['company_id' => $course->company_id, 'title' => "{$course->title} · General Cohort"]
-                    );
-                }
-            }
+            $courseIdsWithoutBatch = $enrollments->whereNull('batch_id')->pluck('course_id')->filter()->unique();
 
             $rooms = CourseDiscussion::with(['course:id,title', 'batch:id,name,batch_code'])
                 ->withCount('messages')
-                ->where(function ($q) use ($batchIds, $enrollments) {
-                    $q->whereIn('batch_id', $batchIds)
-                        ->orWhere(fn ($sub) => $sub->whereNull('batch_id')->whereIn('course_id', $enrollments->pluck('course_id')));
+                ->where(function ($q) use ($batchIds, $courseIdsWithoutBatch) {
+                    if ($batchIds->isNotEmpty()) {
+                        $q->whereIn('batch_id', $batchIds);
+                    }
+                    if ($courseIdsWithoutBatch->isNotEmpty()) {
+                        $q->orWhere(fn ($sub) => $sub->whereNull('batch_id')->whereIn('course_id', $courseIdsWithoutBatch));
+                    }
+                    if ($batchIds->isEmpty() && $courseIdsWithoutBatch->isEmpty()) {
+                        $q->whereRaw('1 = 0');
+                    }
                 })
                 ->latest()
                 ->get();
@@ -109,9 +107,16 @@ class DiscussionController extends Controller
             ->when($type, fn ($q) => $q->where('message_type', $type))
             ->when($search, fn ($q) => $q->where('body', 'like', "%{$search}%"))
             ->orderBy('created_at')
-            ->get();
+            ->get()
+            ->map(function (DiscussionMessage $msg) {
+                return [
+                    ...$msg->toArray(),
+                    'has_attachment' => (bool) $msg->attachment_path,
+                    'attachment_url' => $msg->attachment_path ? url('/api/discussion-messages/' . $msg->id . '/attachment') : null,
+                ];
+            });
 
-        $lastMsgId = $messages->last()?->id;
+        $lastMsgId = $messages->last()['id'] ?? null;
         if ($lastMsgId) {
             DiscussionRead::updateOrCreate(
                 ['discussion_id' => $discussion->id, 'user_id' => $user->id],
@@ -137,17 +142,26 @@ class DiscussionController extends Controller
         }
 
         $data = $request->validate([
-            'body' => ['required', 'string', 'max:4000'],
+            'body' => ['required_without:attachment', 'nullable', 'string', 'max:4000'],
             'message_type' => ['sometimes', Rule::in(['message', 'announcement', 'doubt', 'resource'])],
             'parent_id' => ['nullable', 'integer', 'exists:discussion_messages,id'],
             'lesson_id' => ['nullable', 'integer', 'exists:lessons,id'],
             'assignment_id' => ['nullable', 'integer', 'exists:assignments,id'],
             'resource_url' => ['nullable', 'url', 'max:500'],
+            'attachment' => ['nullable', 'file', 'mimes:pdf,doc,docx,ppt,pptx,txt,png,jpg,jpeg,zip,py,js,php', 'max:15360'],
         ]);
 
         $type = $data['message_type'] ?? 'message';
         if ($type === 'announcement' && $user->isStudent()) {
             $type = 'message';
+        }
+
+        $attachmentPath = null;
+        $attachmentName = null;
+        if ($request->hasFile('attachment')) {
+            $file = $request->file('attachment');
+            $attachmentPath = $file->store('discussion_attachments', 'local');
+            $attachmentName = $file->getClientOriginalName();
         }
 
         $message = DiscussionMessage::create([
@@ -157,8 +171,10 @@ class DiscussionController extends Controller
             'lesson_id' => $data['lesson_id'] ?? null,
             'assignment_id' => $data['assignment_id'] ?? null,
             'message_type' => $type,
-            'body' => $data['body'],
+            'body' => trim((string) ($data['body'] ?? ($attachmentName ? "Shared resource: {$attachmentName}" : ''))),
             'resource_url' => $data['resource_url'] ?? null,
+            'attachment_path' => $attachmentPath,
+            'attachment_name' => $attachmentName,
             'reactions' => [],
         ]);
 
@@ -167,9 +183,31 @@ class DiscussionController extends Controller
             ['last_read_message_id' => $message->id, 'last_read_at' => now()]
         );
 
+        $message->load(['user:id,user_code,name,role_id,company_id', 'user.role:id,name,display_name', 'user.company:id,company_name', 'parent.user:id,name', 'lesson:id,title']);
+
         return response()->json([
-            'message' => $message->load(['user:id,user_code,name,role_id,company_id', 'user.role:id,name,display_name', 'user.company:id,company_name', 'parent.user:id,name', 'lesson:id,title']),
+            'message' => [
+                ...$message->toArray(),
+                'has_attachment' => (bool) $message->attachment_path,
+                'attachment_url' => $message->attachment_path ? url('/api/discussion-messages/' . $message->id . '/attachment') : null,
+            ],
         ], 201);
+    }
+
+    public function attachmentView(Request $request, DiscussionMessage $message): BinaryFileResponse|JsonResponse
+    {
+        $user = $request->user()->load('role');
+        if (! $this->canAccessDiscussion($user, $message->discussion)) {
+            return response()->json(['message' => 'Forbidden.'], 403);
+        }
+        if (! $message->attachment_path || ! Storage::disk('local')->exists($message->attachment_path)) {
+            return response()->json(['message' => 'File not found.'], 404);
+        }
+
+        return response()->file(Storage::disk('local')->path($message->attachment_path), [
+            'Content-Disposition' => 'inline; filename="' . ($message->attachment_name ?: basename($message->attachment_path)) . '"',
+            'Cache-Control' => 'private, no-store, max-age=0',
+        ]);
     }
 
     public function editMessage(Request $request, DiscussionMessage $message): JsonResponse
@@ -252,6 +290,7 @@ class DiscussionController extends Controller
         if ($user->isStudent()) {
             return Enrollment::where('user_id', $user->id)
                 ->where('course_id', $discussion->course_id)
+                ->whereNull('batch_id')
                 ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
                 ->exists();
         }

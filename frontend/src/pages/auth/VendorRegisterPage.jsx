@@ -1,43 +1,61 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Building2, Lock, Mail, Phone, User } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowLeft, Building2, CheckCircle2, FileCheck2, Globe, Mail, MapPin, Phone, ShieldCheck, User } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { AuthSplitLayout } from '../../components/auth/AuthSplitLayout';
 import { Button } from '../../components/ui/Button';
-import { Input, Textarea } from '../../components/ui/Input';
+import { Input, Select, Textarea } from '../../components/ui/Input';
 import { useAuth } from '../../hooks/useAuth';
 import { getApiErrorMessage } from '../../utils/formatters';
 
 export function VendorRegisterPage() {
   const { registerVendor } = useAuth();
-  const navigate = useNavigate();
 
   const [form, setForm] = useState({
     company_name: '',
-    company_email: '',
+    organization_type: 'College',
     contact_person: '',
+    designation: 'Professor',
+    company_email: '',
     phone: '',
     address: '',
-    password: '',
-    password_confirmation: '',
+    state: '',
+    district: '',
+    website: '',
+    registration_number: '',
+    additional_info: '',
   });
+  const [proofFile, setProofFile] = useState(null);
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
+  const [submittedApp, setSubmittedApp] = useState(null);
 
-  const updateField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
+  const updateField = (key, value) => {
+    setForm((prev) => ({ ...prev, [key]: value }));
+    if (errors[key]) {
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     const nextErrors = {};
-    if (!form.company_name.trim()) nextErrors.company_name = 'Company name is required.';
-    if (!form.company_email.trim()) nextErrors.company_email = 'Company email is required.';
-    if (!form.contact_person.trim()) nextErrors.contact_person = 'Contact person is required.';
-    if (!form.phone.trim()) nextErrors.phone = 'Phone number is required.';
-    if (!form.address.trim()) nextErrors.address = 'Company address is required.';
-    if (form.password.length < 8) nextErrors.password = 'Password must be at least 8 characters.';
-    if (form.password !== form.password_confirmation) {
-      nextErrors.password_confirmation = 'Passwords do not match.';
+    if (!form.company_name.trim()) nextErrors.company_name = 'Institution / Company name is required.';
+    if (!form.contact_person.trim()) nextErrors.contact_person = 'Contact person name is required.';
+    if (!form.company_email.trim()) nextErrors.company_email = 'Official email is required.';
+    const digits = form.phone.replace(/\D/g, '');
+    if (!form.phone.trim() || digits.length < 10 || digits.length > 15) {
+      nextErrors.phone = 'Valid 10 to 15 digit contact number is required.';
     }
+    if (!form.address.trim()) nextErrors.address = 'Address is required.';
+    if (!form.state.trim()) nextErrors.state = 'State is required.';
+    if (!form.district.trim()) nextErrors.district = 'District is required.';
+    if (!form.registration_number.trim()) nextErrors.registration_number = 'Registration / Proof ID number is required.';
+    if (!proofFile) nextErrors.proof_document = 'Supporting organization proof document is required.';
 
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
@@ -47,22 +65,67 @@ export function VendorRegisterPage() {
     setErrors({});
     setSubmitting(true);
     try {
-      const res = await registerVendor(form);
+      const fd = new FormData();
+      Object.entries(form).forEach(([k, v]) => {
+        if (v !== '' && v !== null) fd.append(k, v.trim());
+      });
+      fd.append('proof_document', proofFile);
+
+      const res = await registerVendor(fd);
       toast.success(res.message);
-      navigate('/vendor/pending-approval', { replace: true });
+      setSubmittedApp(res.application);
     } catch (err) {
+      const apiErrors = err?.response?.data?.errors;
+      if (apiErrors && typeof apiErrors === 'object') {
+        const mapped = {};
+        Object.entries(apiErrors).forEach(([k, v]) => {
+          if (Array.isArray(v) && v[0]) mapped[k] = v[0];
+        });
+        setErrors((prev) => ({ ...prev, ...mapped }));
+      }
       const msg = getApiErrorMessage(err, 'Vendor registration failed.');
-      setErrors({ form: msg });
+      setErrors((prev) => ({ ...prev, form: msg }));
       toast.error(msg);
     } finally {
       setSubmitting(false);
     }
   };
 
+  if (submittedApp) {
+    return (
+      <AuthSplitLayout
+        headline="Vendor Application Received"
+        subheadline="Your institution or company registration is queued for verification by Pavitha Consultancy Services (PCS)."
+      >
+        <div className="rounded-3xl border border-[#E2E7FB] bg-white p-8 shadow-[0_12px_40px_-10px_rgba(17,21,107,0.12)] space-y-4">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
+            <CheckCircle2 className="h-6 w-6" />
+          </div>
+          <h2 className="font-display text-2xl font-extrabold text-[#11156B]">
+            Pending Verification
+          </h2>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            Thank you for submitting the registration application for{' '}
+            <strong className="text-[#11156B]">{submittedApp.company_name}</strong> ({submittedApp.organization_type}).
+          </p>
+          <div className="rounded-2xl border border-[#E2E7FB] bg-[#F6F8FC] p-4 text-xs text-slate-700 space-y-1.5">
+            <p><strong>Status:</strong> Pending Super Admin Verification</p>
+            <p><strong>Next Step:</strong> PCS Super Admin will review your organization details and proof document. Once approved, your unique <strong>Vendor ID</strong> and secure password setup instructions will be emailed to your official email address.</p>
+          </div>
+          <Link to="/login">
+            <Button variant="outline" className="w-full">
+              <ArrowLeft className="h-4 w-4" /> Return to Portal Sign In
+            </Button>
+          </Link>
+        </div>
+      </AuthSplitLayout>
+    );
+  }
+
   return (
     <AuthSplitLayout
-      headline="Launch Your Company Academy on PCS LearnSphere"
-      subheadline="Register your IT organization to manage internal trainers, enroll teams, request PCS faculty, and track learning outcomes."
+      headline="Partner With PCS LearnSphere"
+      subheadline="External colleges, institutions, and companies can register as Vendors to manage their Students and track batch progress and certificates."
     >
       <div className="rounded-3xl border border-[#E2E7FB] bg-white p-7 shadow-[0_12px_40px_-10px_rgba(17,21,107,0.12)]">
         <Link
@@ -73,10 +136,10 @@ export function VendorRegisterPage() {
           Back to Sign In
         </Link>
         <h2 className="mt-3 font-display text-2xl font-extrabold text-[#11156B]">
-          Vendor Company Registration
+          Vendor Organization Registration
         </h2>
-        <p className="mt-1 text-sm text-[#5c638a]">
-          Use your organization email identity (no PCS prefix required).
+        <p className="mt-1 text-xs text-[#5c638a]">
+          Submit your organization details and proof document. Accounts are activated only after PCS Super Admin verification.
         </p>
 
         {errors.form && (
@@ -86,72 +149,165 @@ export function VendorRegisterPage() {
         )}
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
-          <Input
-            label="Company Name"
-            icon={Building2}
-            placeholder="e.g. Acme Cloud Solutions"
-            value={form.company_name}
-            onChange={(e) => updateField('company_name', e.target.value)}
-            error={errors.company_name}
-          />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <Input
-              label="Company Admin Email"
-              type="email"
-              icon={Mail}
-              placeholder="admin@acme.com"
-              value={form.company_email}
-              onChange={(e) => updateField('company_email', e.target.value)}
-              error={errors.company_email}
+              label="Institution / Company Name"
+              icon={Building2}
+              placeholder="e.g. St. Joseph Engineering College"
+              value={form.company_name}
+              onChange={(e) => updateField('company_name', e.target.value)}
+              error={errors.company_name}
+              required
             />
+            <Select
+              label="Organization Type"
+              value={form.organization_type}
+              onChange={(e) => updateField('organization_type', e.target.value)}
+              required
+            >
+              <option value="College">College</option>
+              <option value="University">University</option>
+              <option value="Company">Company</option>
+              <option value="Institution">Institution</option>
+              <option value="Training Partner">Training Partner</option>
+              <option value="Other">Other</option>
+            </Select>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <Input
-              label="Contact Person"
+              label="Contact Person Name"
               icon={User}
               placeholder="Full name"
               value={form.contact_person}
               onChange={(e) => updateField('contact_person', e.target.value)}
               error={errors.contact_person}
+              required
             />
+            <Select
+              label="Designation"
+              value={form.designation}
+              onChange={(e) => updateField('designation', e.target.value)}
+              required
+            >
+              <option value="Professor">Professor</option>
+              <option value="HOD">HOD</option>
+              <option value="Manager">Manager</option>
+              <option value="Other">Other</option>
+            </Select>
           </div>
-          <Input
-            label="Phone Number"
-            icon={Phone}
-            placeholder="+91 98400 00000"
-            value={form.phone}
-            onChange={(e) => updateField('phone', e.target.value)}
-            error={errors.phone}
-          />
-          <Textarea
-            label="Company Address"
-            rows={2}
-            placeholder="Office address, city & state"
-            value={form.address}
-            onChange={(e) => updateField('address', e.target.value)}
-            error={errors.address}
-          />
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <Input
-              label="Password"
-              type="password"
-              icon={Lock}
-              placeholder="Min 8 chars"
-              value={form.password}
-              onChange={(e) => updateField('password', e.target.value)}
-              error={errors.password}
+              label="Official Email"
+              type="email"
+              icon={Mail}
+              placeholder="hod@college.edu"
+              value={form.company_email}
+              onChange={(e) => updateField('company_email', e.target.value)}
+              error={errors.company_email}
+              required
             />
             <Input
-              label="Confirm Password"
-              type="password"
-              icon={Lock}
-              placeholder="Repeat password"
-              value={form.password_confirmation}
-              onChange={(e) => updateField('password_confirmation', e.target.value)}
-              error={errors.password_confirmation}
+              label="Contact Number"
+              icon={Phone}
+              placeholder="+91 98400 00000"
+              value={form.phone}
+              onChange={(e) => updateField('phone', e.target.value)}
+              error={errors.phone}
+              required
             />
           </div>
 
+          <Textarea
+            label="College / Company Address"
+            rows={2}
+            placeholder="Street address, campus or office park"
+            value={form.address}
+            onChange={(e) => updateField('address', e.target.value)}
+            error={errors.address}
+            required
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <Input
+              label="State"
+              icon={MapPin}
+              placeholder="e.g. Tamil Nadu"
+              value={form.state}
+              onChange={(e) => updateField('state', e.target.value)}
+              error={errors.state}
+              required
+            />
+            <Input
+              label="District"
+              icon={MapPin}
+              placeholder="e.g. Chennai"
+              value={form.district}
+              onChange={(e) => updateField('district', e.target.value)}
+              error={errors.district}
+              required
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <Input
+              label="Official Website (Optional)"
+              type="url"
+              icon={Globe}
+              placeholder="https://www.organization.edu"
+              value={form.website}
+              onChange={(e) => updateField('website', e.target.value)}
+              error={errors.website}
+            />
+            <Input
+              label="Proof ID / Registration Number"
+              icon={ShieldCheck}
+              placeholder="AISHE / CIN / Registration No."
+              value={form.registration_number}
+              onChange={(e) => updateField('registration_number', e.target.value)}
+              error={errors.registration_number}
+              required
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#171A35] mb-1">
+              Supporting Organization Proof Document <span className="text-rose-500">*</span>
+            </label>
+            <div className="rounded-xl border border-dashed border-[#cbd5f5] bg-[#F8FAFF] p-3">
+              <div className="flex items-center gap-2 text-xs text-slate-600">
+                <FileCheck2 className="h-4 w-4 text-[#2638A8] shrink-0" />
+                <input
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.doc,.docx"
+                  onChange={(e) => {
+                    setProofFile(e.target.files?.[0] || null);
+                    if (errors.proof_document) setErrors((p) => ({ ...p, proof_document: undefined }));
+                  }}
+                  className="text-xs w-full"
+                  required
+                />
+              </div>
+              <p className="mt-1 text-[11px] text-slate-400">
+                Upload registration certificate, institutional authorization letter, or official ID proof (PDF, PNG, JPG, DOC, DOCX up to 10 MB).
+              </p>
+            </div>
+            {errors.proof_document && (
+              <p className="mt-1 text-xs text-rose-600">{errors.proof_document}</p>
+            )}
+          </div>
+
+          <Textarea
+            label="Additional Information (Optional)"
+            rows={2}
+            placeholder="Expected student count, departments, or training goals"
+            value={form.additional_info}
+            onChange={(e) => updateField('additional_info', e.target.value)}
+          />
+
           <Button type="submit" loading={submitting} className="w-full py-3">
-            Submit Vendor Registration
+            Submit Vendor Registration for Verification
           </Button>
         </form>
       </div>

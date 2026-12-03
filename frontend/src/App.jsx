@@ -14,32 +14,34 @@ const lazyPage = (importer, name) =>
   lazy(() => importer().then((m) => ({ default: m[name] })));
 
 const LoginPage = lazyPage(() => import('./pages/auth/LoginPage'), 'LoginPage');
+const AdminLoginPage = lazyPage(() => import('./pages/auth/AdminLoginPage'), 'AdminLoginPage');
 const VendorRegisterPage = lazyPage(() => import('./pages/auth/VendorRegisterPage'), 'VendorRegisterPage');
-const StudentRegisterPage = lazyPage(() => import('./pages/auth/StudentRegisterPage'), 'StudentRegisterPage');
 const ForgotPasswordPage = lazyPage(() => import('./pages/auth/ForgotPasswordPage'), 'ForgotPasswordPage');
+const SetupPasswordPage = lazyPage(() => import('./pages/auth/SetupPasswordPage'), 'SetupPasswordPage');
 const CertificateVerifyPage = lazyPage(() => import('./pages/public/CertificateVerifyPage'), 'CertificateVerifyPage');
 const ProfilePage = lazyPage(() => import('./pages/ProfilePage'), 'ProfilePage');
 
 const SuperAdminDashboard = lazyPage(() => import('./dashboards/SuperAdminDashboard'), 'SuperAdminDashboard');
 const CompaniesPage = lazyPage(() => import('./pages/superAdmin/CompaniesPage'), 'CompaniesPage');
-const TrainerSharingAdminPage = lazyPage(() => import('./pages/superAdmin/TrainerSharingAdminPage'), 'TrainerSharingAdminPage');
-const UsersManagementPage = lazyPage(() => import('./pages/superAdmin/UsersManagementPage'), 'UsersManagementPage');
-const PlansAdminPage = lazyPage(() => import('./pages/superAdmin/PlansAdminPage'), 'PlansAdminPage');
+const InstitutionsPage = lazyPage(() => import('./pages/superAdmin/InstitutionsPage'), 'InstitutionsPage');
+const ClassUpdatesPage = lazyPage(() => import('./pages/superAdmin/ClassUpdatesPage'), 'ClassUpdatesPage');
+const ReallocationRequestsPage = lazyPage(() => import('./pages/superAdmin/ReallocationRequestsPage'), 'ReallocationRequestsPage');
 const PaymentsReportsPage = lazyPage(() => import('./pages/superAdmin/PaymentsReportsPage'), 'PaymentsReportsPage');
+const EmailLogsPage = lazyPage(() => import('./pages/superAdmin/EmailLogsPage'), 'EmailLogsPage');
 const SettingsCategoriesPage = lazyPage(() => import('./pages/superAdmin/SettingsCategoriesPage'), 'SettingsCategoriesPage');
 const AuditLogsPage = lazyPage(() => import('./pages/superAdmin/AuditLogsPage'), 'AuditLogsPage');
 
 const VendorDashboard = lazyPage(() => import('./dashboards/VendorDashboard'), 'VendorDashboard');
-const VendorPendingPage = lazyPage(() => import('./pages/vendor/VendorPendingPage'), 'VendorPendingPage');
-const VendorSubscriptionPage = lazyPage(() => import('./pages/vendor/VendorSubscriptionPage'), 'VendorSubscriptionPage');
 const VendorCompanyPage = lazyPage(() => import('./pages/vendor/VendorCompanyPage'), 'VendorCompanyPage');
-const VendorUsersPage = lazyPage(() => import('./pages/vendor/VendorUsersPage'), 'VendorUsersPage');
-const VendorCourseOfferingsPage = lazyPage(() => import('./pages/vendor/VendorCourseOfferingsPage'), 'VendorCourseOfferingsPage');
-const VendorTrainerRequestsPage = lazyPage(() => import('./pages/vendor/VendorTrainerRequestsPage'), 'VendorTrainerRequestsPage');
+const VendorStudentsPage = lazyPage(() => import('./pages/vendor/VendorStudentsPage'), 'VendorStudentsPage');
 const VendorReportsPage = lazyPage(() => import('./pages/vendor/VendorReportsPage'), 'VendorReportsPage');
 
+const TrainersManagementPage = lazyPage(() => import('./pages/shared/TrainersManagementPage'), 'TrainersManagementPage');
+const TrainerDetailsPage = lazyPage(() => import('./pages/shared/TrainerDetailsPage'), 'TrainerDetailsPage');
+const StudentsManagementPage = lazyPage(() => import('./pages/shared/StudentsManagementPage'), 'StudentsManagementPage');
+const StudentDetailsPage = lazyPage(() => import('./pages/shared/StudentDetailsPage'), 'StudentDetailsPage');
+
 const TrainerDashboard = lazyPage(() => import('./dashboards/TrainerDashboard'), 'TrainerDashboard');
-const TrainerCompaniesPage = lazyPage(() => import('./pages/trainer/TrainerCompaniesPage'), 'TrainerCompaniesPage');
 const TrainerLiveClassesPage = lazyPage(() => import('./pages/trainer/TrainerLiveClassesPage'), 'TrainerLiveClassesPage');
 const TrainerAssignmentsPage = lazyPage(() => import('./pages/trainer/TrainerAssignmentsPage'), 'TrainerAssignmentsPage');
 const TrainerQuizzesPage = lazyPage(() => import('./pages/trainer/TrainerQuizzesPage'), 'TrainerQuizzesPage');
@@ -47,16 +49,14 @@ const TrainerAvailabilityPage = lazyPage(() => import('./pages/trainer/TrainerAv
 
 const StudentDashboard = lazyPage(() => import('./dashboards/StudentDashboard'), 'StudentDashboard');
 const StudentCoursesPage = lazyPage(() => import('./pages/student/StudentCoursesPage'), 'StudentCoursesPage');
-const StudentCatalogPage = lazyPage(() => import('./pages/student/StudentCatalogPage'), 'StudentCatalogPage');
 const StudentLiveClassesPage = lazyPage(() => import('./pages/student/StudentLiveClassesPage'), 'StudentLiveClassesPage');
 const StudentAssessmentsPage = lazyPage(() => import('./pages/student/StudentAssessmentsPage'), 'StudentAssessmentsPage');
 const StudentCertificatesPage = lazyPage(() => import('./pages/student/StudentCertificatesPage'), 'StudentCertificatesPage');
-const StudentPaymentsPage = lazyPage(() => import('./pages/student/StudentPaymentsPage'), 'StudentPaymentsPage');
 
 const CourseManagementPage = lazyPage(() => import('./pages/courses/CourseManagementPage'), 'CourseManagementPage');
 const CourseDetailPlayerPage = lazyPage(() => import('./pages/courses/CourseDetailPlayerPage'), 'CourseDetailPlayerPage');
 const BatchesPage = lazyPage(() => import('./pages/shared/BatchesPage'), 'BatchesPage');
-const EnrollmentApprovalsPage = lazyPage(() => import('./pages/shared/EnrollmentApprovalsPage'), 'EnrollmentApprovalsPage');
+const BatchDetailsPage = lazyPage(() => import('./pages/shared/BatchDetailsPage'), 'BatchDetailsPage');
 const CourseDiscussionsPage = lazyPage(() => import('./pages/shared/CourseDiscussionsPage'), 'CourseDiscussionsPage');
 
 function RootRedirect() {
@@ -102,37 +102,26 @@ export default function App() {
               <Routes>
                 <Route path="/" element={<RootRedirect />} />
                 <Route path="/login" element={<GuestOnly><LoginPage /></GuestOnly>} />
+                <Route path="/admin/login" element={<GuestOnly><AdminLoginPage /></GuestOnly>} />
                 <Route path="/register/vendor" element={<GuestOnly><VendorRegisterPage /></GuestOnly>} />
-                <Route path="/register/student" element={<GuestOnly><StudentRegisterPage /></GuestOnly>} />
                 <Route path="/forgot-password" element={<GuestOnly><ForgotPasswordPage /></GuestOnly>} />
-                <Route path="/verify/:certificateNumber" element={<CertificateVerifyPage />} />
-                <Route path="/verify" element={<CertificateVerifyPage />} />
-
-                {/* Pending / Subscription Onboarding Routes for Vendor */}
+                <Route path="/reset-password" element={<GuestOnly><ForgotPasswordPage /></GuestOnly>} />
                 <Route
-                  path="/vendor/pending-approval"
+                  path="/setup-password"
                   element={
-                    <ProtectedRoute allowedRoles={['vendor']} allowPendingVendor>
-                      <VendorPendingPage />
+                    <ProtectedRoute allowTempPassword>
+                      <SetupPasswordPage />
                     </ProtectedRoute>
                   }
                 />
-                <Route
-                  path="/vendor/subscription"
-                  element={
-                    <ProtectedRoute allowedRoles={['vendor']} allowPendingVendor>
-                      <DashboardLayout />
-                    </ProtectedRoute>
-                  }
-                >
-                  <Route index element={<VendorSubscriptionPage />} />
-                </Route>
+                <Route path="/verify/:certificateNumber" element={<CertificateVerifyPage />} />
+                <Route path="/verify" element={<CertificateVerifyPage />} />
 
-                {/* Shared Profile Route */}
+                {/* Shared Profile Route (Accessible when temporary password reset is required) */}
                 <Route
                   path="/profile"
                   element={
-                    <ProtectedRoute allowPendingVendor>
+                    <ProtectedRoute allowTempPassword>
                       <DashboardLayout />
                     </ProtectedRoute>
                   }
@@ -151,15 +140,24 @@ export default function App() {
                 >
                   <Route path="dashboard" element={<SuperAdminDashboard />} />
                   <Route path="companies" element={<CompaniesPage />} />
-                  <Route path="trainer-sharing" element={<TrainerSharingAdminPage />} />
-                  <Route path="users" element={<UsersManagementPage />} />
+                  <Route path="institutions" element={<InstitutionsPage />} />
+                  <Route path="trainers" element={<TrainersManagementPage />} />
+                  <Route path="trainers/new" element={<TrainersManagementPage initialMode="create" />} />
+                  <Route path="trainers/:userId" element={<TrainerDetailsPage />} />
+                  <Route path="trainers/:userId/edit" element={<TrainersManagementPage initialMode="edit" />} />
+                  <Route path="students" element={<StudentsManagementPage />} />
+                  <Route path="students/new" element={<StudentsManagementPage initialMode="create" />} />
+                  <Route path="students/:userId" element={<StudentDetailsPage />} />
+                  <Route path="students/:userId/edit" element={<StudentsManagementPage initialMode="edit" />} />
+                  <Route path="class-updates" element={<ClassUpdatesPage />} />
+                  <Route path="reallocation-requests" element={<ReallocationRequestsPage />} />
                   <Route path="courses" element={<CourseManagementPage />} />
                   <Route path="courses/:courseId" element={<CourseDetailPlayerPage />} />
                   <Route path="batches" element={<BatchesPage />} />
-                  <Route path="enrollments" element={<EnrollmentApprovalsPage />} />
+                  <Route path="batches/:batchId" element={<BatchDetailsPage />} />
                   <Route path="discussions" element={<CourseDiscussionsPage />} />
-                  <Route path="plans" element={<PlansAdminPage />} />
-                  <Route path="payments" element={<PaymentsReportsPage />} />
+                  <Route path="reports" element={<PaymentsReportsPage />} />
+                  <Route path="emails" element={<EmailLogsPage />} />
                   <Route path="audit-logs" element={<AuditLogsPage />} />
                   <Route path="settings" element={<SettingsCategoriesPage />} />
                 </Route>
@@ -175,15 +173,17 @@ export default function App() {
                 >
                   <Route path="dashboard" element={<VendorDashboard />} />
                   <Route path="company" element={<VendorCompanyPage />} />
-                  <Route path="users" element={<VendorUsersPage />} />
+                  <Route path="students" element={<VendorStudentsPage />} />
+                  <Route path="students/new" element={<VendorStudentsPage initialMode="create" />} />
+                  <Route path="students/:userId" element={<StudentDetailsPage />} />
+                  <Route path="students/:userId/edit" element={<VendorStudentsPage initialMode="edit" />} />
                   <Route path="courses" element={<CourseManagementPage />} />
                   <Route path="courses/:courseId" element={<CourseDetailPlayerPage />} />
-                  <Route path="offerings" element={<VendorCourseOfferingsPage />} />
                   <Route path="batches" element={<BatchesPage />} />
-                  <Route path="enrollments" element={<EnrollmentApprovalsPage />} />
-                  <Route path="trainer-requests" element={<VendorTrainerRequestsPage />} />
+                  <Route path="batches/:batchId" element={<BatchDetailsPage />} />
                   <Route path="discussions" element={<CourseDiscussionsPage />} />
                   <Route path="reports" element={<VendorReportsPage />} />
+                  <Route path="emails" element={<EmailLogsPage />} />
                   <Route path="audit-logs" element={<AuditLogsPage />} />
                 </Route>
 
@@ -200,7 +200,7 @@ export default function App() {
                   <Route path="courses" element={<CourseManagementPage />} />
                   <Route path="courses/:courseId" element={<CourseDetailPlayerPage />} />
                   <Route path="batches" element={<BatchesPage />} />
-                  <Route path="companies" element={<TrainerCompaniesPage />} />
+                  <Route path="batches/:batchId" element={<BatchDetailsPage />} />
                   <Route path="live-classes" element={<TrainerLiveClassesPage />} />
                   <Route path="assignments" element={<TrainerAssignmentsPage />} />
                   <Route path="quizzes" element={<TrainerQuizzesPage />} />
@@ -220,13 +220,12 @@ export default function App() {
                   <Route path="dashboard" element={<StudentDashboard />} />
                   <Route path="courses" element={<StudentCoursesPage />} />
                   <Route path="courses/:courseId" element={<CourseDetailPlayerPage />} />
-                  <Route path="catalog" element={<StudentCatalogPage />} />
-                  <Route path="enrollments" element={<EnrollmentApprovalsPage />} />
+                  <Route path="batches" element={<BatchesPage />} />
+                  <Route path="batches/:batchId" element={<BatchDetailsPage />} />
                   <Route path="live-classes" element={<StudentLiveClassesPage />} />
                   <Route path="assessments" element={<StudentAssessmentsPage />} />
                   <Route path="discussions" element={<CourseDiscussionsPage />} />
                   <Route path="certificates" element={<StudentCertificatesPage />} />
-                  <Route path="payments" element={<StudentPaymentsPage />} />
                 </Route>
 
                 <Route path="*" element={<RootRedirect />} />

@@ -2,10 +2,14 @@
 
 namespace App\Services;
 
+use App\Mail\PlatformNotificationMail;
 use App\Models\AssignmentSubmission;
 use App\Models\Attendance;
+use App\Models\Batch;
 use App\Models\Certificate;
+use App\Models\ClassCompletionUpdate;
 use App\Models\Course;
+use App\Models\CourseFeedback;
 use App\Models\DailyTask;
 use App\Models\DailyTaskSubmission;
 use App\Models\Enrollment;
@@ -14,6 +18,7 @@ use App\Models\LessonProgress;
 use App\Models\LiveClass;
 use App\Models\Quiz;
 use App\Models\QuizAttempt;
+use App\Models\Role;
 use App\Models\User;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -121,45 +126,137 @@ class CertificateService
 
         $certificate = null;
         if ($eligible) {
-            $certificate = Certificate::where('user_id', $student->id)
-                ->where('course_id', $course->id)
-                ->first();
+            $batch = $enrollment->batch_id ? Batch::find($enrollment->batch_id) : null;
 
-            if (! $certificate) {
-                $certNumber = CodeGeneratorService::certificateNumber();
-                $verificationHash = hash('sha256', $certNumber . '|' . $student->id . '|' . $course->id . '|' . Str::uuid());
+            // Calculate actual Starting Date from Batch / first scheduled session / enrollment
+            $firstSessionDate = $batch
+                ? LiveClass::where('batch_id', $batch->id)->whereNotIn('status', ['cancelled', 'holiday'])->orderBy('scheduled_at')->value('scheduled_at')
+                : null;
+            $startDate = $batch?->start_date?->toDateString()
+                ?? ($firstSessionDate ? \Illuminate\Support\Carbon::parse($firstSessionDate)->toDateString() : null)
+                ?? $enrollment->enrolled_at?->toDateString()
+                ?? now()->toDateString();
 
-                $certificate = Certificate::create([
-                    'company_id' => $enrollment->company_id,
-                    'user_id' => $student->id,
+            // Calculate actual Ending Date from verified completed sessions / confirmed class updates (never arbitrary +30 days)
+            $lastConfirmedUpdateDate = $batch
+                ? ClassCompletionUpdate::where('batch_id', $batch->id)->where('review_status', 'confirmed')->max('class_date')
+                : null;
+            $lastCompletedClassAt = $batch
+                ? LiveClass::where('batch_id', $batch->id)->where('status', 'completed')->max('scheduled_at')
+                : null;
+            $endDate = $lastConfirmedUpdateDate
+                ?? ($lastCompletedClassAt ? \Illuminate\Support\Carbon::parse($lastCompletedClassAt)->toDateString() : null)
+                ?? ($enrollment->completed_at ? $enrollment->completed_at->toDateString() : now()->toDateString());
+
+            if ($course->certificate_enabled ?? true) {
+                $certificate = Certificate::where('user_id', $student->id)
+                    ->where('course_id', $course->id)
+                    ->first();
+
+                if (! $certificate) {
+                    $certNumber = CodeGeneratorService::certificateNumber();
+                    $verificationHash = hash('sha256', $certNumber . '|' . $student->id . '|' . $course->id . '|' . Str::uuid());
+                    $student->loadMissing('company');
+                    $isVendorStudent = $student->company?->company_type === 'vendor';
+
+                    $certificate = Certificate::create([
+                        'company_id' => $enrollment->company_id,
+                        'user_id' => $student->id,
+                        'course_id' => $course->id,
+                        'enrollment_id' => $enrollment->id,
+                        'batch_id' => $enrollment->batch_id,
+                        'certificate_number' => $certNumber,
+                        'verification_hash' => $verificationHash,
+                        'status' => 'valid',
+                        'released_to_student' => ! $isVendorStudent,
+                        'released_at' => ! $isVendorStudent ? now() : null,
+                        'completion_date' => $endDate,
+                        'start_date' => $startDate,
+                        'end_date' => $endDate,
+                        'duration_label' => $course->duration,
+                        'issued_at' => now(),
+                    ]);
+
+                    self::generateAndStorePdf($certificate);
+
+                    if ($isVendorStudent) {
+                        // Deliver to Vendor dashboard & notify Vendor to share with their own Student
+                        $vendorAdmins = User::where('company_id', $enrollment->company_id)
+                            ->whereHas('role', fn ($q) => $q->where('name', Role::VENDOR))
+                            ->where('status', 'active')
+                            ->get();
+
+                        foreach ($vendorAdmins as $vAdmin) {
+                            TenantAccessService::notify(
+                                $vAdmin->id,
+                                'Student Certificate Ready for Delivery',
+                                "{$student->name} ({$student->user_code}) completed {$course->title}. Certificate {$certificate->certificate_number} is ready in your dashboard to share with the student.",
+                                'certificate_ready_for_vendor',
+                                '/vendor/reports',
+                                $enrollment->company_id,
+                                true
+                            );
+                        }
+                    } else {
+                        TenantAccessService::notify(
+                            $student->id,
+                            'Certificate Issued!',
+                            "Congratulations! Your certificate {$certificate->certificate_number} for {$course->title} is ready.",
+                            'certificate_issued',
+                            '/student/certificates',
+                            $enrollment->company_id,
+                            true
+                        );
+                    }
+
+                    TenantAccessService::notifySuperAdmins(
+                        'Certificate Generated',
+                        "{$student->name} ({$student->user_code}) completed {$course->title} and earned certificate {$certificate->certificate_number}.",
+                        'info',
+                        '/super-admin/reports'
+                    );
+
+                    // Notify Super Admin if entire Batch has completed the course
+                    if ($batch) {
+                        $remainingActive = Enrollment::where('batch_id', $batch->id)
+                            ->whereIn('status', ['active', 'enrolled', 'in_progress'])
+                            ->count();
+                        if ($remainingActive === 0) {
+                            $batch->update(['status' => 'completed']);
+                            TenantAccessService::notifySuperAdmins(
+                                'Batch Course Completed',
+                                "Batch {$batch->name} ({$batch->batch_code}) for {$course->title} has completed all requirements and certificates are generated.",
+                                'success',
+                                "/super-admin/batches/{$batch->id}"
+                            );
+                        }
+                    }
+                }
+            }
+
+            if ($course->feedback_enabled ?? true) {
+                $fb = CourseFeedback::firstOrNew([
                     'course_id' => $course->id,
-                    'enrollment_id' => $enrollment->id,
-                    'batch_id' => $enrollment->batch_id,
-                    'certificate_number' => $certNumber,
-                    'verification_hash' => $verificationHash,
-                    'status' => 'valid',
-                    'completion_date' => $enrollment->completed_at ?? now(),
-                    'issued_at' => now(),
+                    'student_id' => $student->id,
                 ]);
+                if (! $fb->exists || ! $fb->feedback_requested_at) {
+                    $fb->fill([
+                        'company_id' => $enrollment->company_id,
+                        'batch_id' => $enrollment->batch_id,
+                        'trainer_id' => $enrollment->batch?->trainers()->first()?->id ?? $course->instructor_id,
+                        'feedback_requested_at' => now(),
+                    ])->save();
 
-                self::generateAndStorePdf($certificate);
-
-                TenantAccessService::notify(
-                    $student->id,
-                    'Certificate Issued!',
-                    "Congratulations! Your certificate {$certificate->certificate_number} for {$course->title} is ready.",
-                    'success',
-                    '/student/certificates',
-                    $enrollment->company_id,
-                    true
-                );
-
-                TenantAccessService::notifySuperAdmins(
-                    'Certificate Issued',
-                    "{$student->name} completed {$course->title} and earned certificate {$certificate->certificate_number}.",
-                    'info',
-                    '/super-admin/certificates'
-                );
+                    TenantAccessService::notify(
+                        $student->id,
+                        'Share Your Course Feedback',
+                        "Congratulations on completing {$course->title}! Please rate your course, trainer, and learning experience.",
+                        'feedback_requested',
+                        "/student/courses/{$course->id}",
+                        $enrollment->company_id,
+                        true
+                    );
+                }
             }
         }
 
@@ -182,30 +279,32 @@ class CertificateService
      */
     public static function generateAndStorePdf(Certificate $certificate): string
     {
-        $certificate->loadMissing(['user', 'course.company', 'course.instructor', 'company']);
+        $certificate->loadMissing(['user', 'course.company', 'course.instructor', 'company', 'batch']);
 
         $studentName = $certificate->user?->name ?? 'Learner';
         $studentCode = $certificate->user?->user_code ?? ('USR-' . $certificate->user_id);
         $courseTitle = $certificate->course?->title ?? 'Course';
-        $providerName = $certificate->course?->company?->company_name ?? 'Pavitha Consultancy Services (PCS)';
-        $trainerName = $certificate->course?->instructor?->name ?? 'PCS Faculty';
+        $durationLabel = $certificate->duration_label ?? $certificate->course?->duration ?? 'Program Schedule';
+        $providerName = 'Pavitha Consultancy Services (PCS)';
+        $startDate = $certificate->start_date?->format('d M Y') ?? ($certificate->batch?->start_date?->format('d M Y') ?? '—');
+        $endDate = $certificate->end_date?->format('d M Y') ?? ($certificate->completion_date?->format('d M Y') ?? ($certificate->issued_at ?? now())->format('d M Y'));
         $issuedDate = ($certificate->issued_at ?? now())->format('d M Y');
         $certNo = $certificate->certificate_number;
         $verifyUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/') . '/verify/' . $certNo;
 
         $pdfBytes = self::buildPdfDocument([
-            'PCS LEARNSPHERE - ENTERPRISE LEARNING MANAGEMENT SYSTEM',
-            'OFFICIAL CERTIFICATE OF COMPLETION',
+            'PAVITHA CONSULTANCY SERVICES (PCS) - PCS LEARNSPHERE',
+            'CERTIFICATE OF COURSE COMPLETION',
             'Certificate ID: ' . $certNo,
-            'Recipient: ' . $studentName . ' (' . $studentCode . ')',
+            $studentName . ' (' . $studentCode . ')',
             'Organization: ' . ($certificate->company?->company_name ?? $providerName),
-            'Has successfully completed the enterprise program:',
+            'Has successfully completed the training program:',
             $courseTitle,
-            'Course Provider: ' . $providerName,
-            'Lead Instructor: ' . $trainerName,
-            'Date of Completion & Issue: ' . $issuedDate,
-            'Status: ' . strtoupper($certificate->status ?? 'VALID'),
-            'Verify Authenticity: ' . $verifyUrl,
+            'Course Duration: ' . $durationLabel . ' | Start Date: ' . $startDate . ' | End Date: ' . $endDate,
+            'Issue Date: ' . $issuedDate . ' | Status: ' . strtoupper($certificate->status ?? 'VALID'),
+            'Authorized Signature: Director, Pavitha Consultancy Services (PCS)',
+            'Verified by PCS LearnSphere',
+            'Verify Authenticity / QR Link: ' . $verifyUrl,
         ]);
 
         $path = 'certificates/' . $certNo . '.pdf';

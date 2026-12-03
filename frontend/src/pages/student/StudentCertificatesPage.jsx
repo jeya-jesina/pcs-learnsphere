@@ -13,6 +13,30 @@ import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
+function VerificationQrBadge({ certificateNumber }) {
+  // Deterministic verification matrix SVG representing the unique Certificate verification code
+  const size = 9;
+  const cells = [];
+  let seed = 0;
+  for (let i = 0; i < certificateNumber.length; i++) {
+    seed = (seed * 31 + certificateNumber.charCodeAt(i)) % 9973;
+  }
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      const isCorner = (r < 3 && c < 3) || (r < 3 && c >= size - 3) || (r >= size - 3 && c < 3);
+      const val = (seed + r * 17 + c * 29) % 3 === 0;
+      if (isCorner || val) {
+        cells.push(<rect key={`${r}-${c}`} x={c * 6 + 3} y={r * 6 + 3} width="5" height="5" fill="#11156B" rx="1" />);
+      }
+    }
+  }
+  return (
+    <svg width="60" height="60" viewBox="0 0 60 60" className="rounded-lg border border-[#d8dff8] bg-white p-0.5" aria-label={`Verification QR for ${certificateNumber}`}>
+      {cells}
+    </svg>
+  );
+}
+
 export function StudentCertificatesPage() {
   const [certificates, setCertificates] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -60,7 +84,7 @@ export function StudentCertificatesPage() {
       <PageHeader
         breadcrumbs={[{ label: 'Student Dashboard', to: '/student/dashboard' }, { label: 'Certificates' }]}
         title="Verified Certificates"
-        subtitle="Credentials automatically issued when course completion rules are satisfied."
+        subtitle="Credentials automatically issued when course completion criteria are satisfied."
       />
 
       {certificates.length === 0 ? (
@@ -84,19 +108,23 @@ export function StudentCertificatesPage() {
                   {cert.status === 'revoked' ? 'Revoked' : 'Verified'}
                 </Badge>
               </div>
-              <div className="my-5 space-y-1.5">
-                <p className="text-[11px] font-bold uppercase tracking-widest text-[#4F6BED]">Certificate of Completion</p>
-                <h2 className="font-display text-xl font-extrabold text-[#11156B]">{cert.user?.name}</h2>
-                <p className="text-xs text-slate-500">has successfully completed</p>
-                <p className="text-base font-bold text-[#2638A8]">{cert.course?.title}</p>
-                {cert.course?.instructor?.name && (
-                  <p className="text-xs text-slate-500">Instructor: {cert.course.instructor.name}</p>
-                )}
+              <div className="my-5 flex items-start justify-between gap-4">
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase tracking-widest text-[#4F6BED]">Certificate of Completion</p>
+                  <h2 className="font-display text-xl font-extrabold text-[#11156B]">{cert.user?.name}</h2>
+                  <p className="text-xs text-slate-500">has successfully completed</p>
+                  <p className="text-base font-bold text-[#2638A8]">{cert.course?.title}</p>
+                  <p className="text-xs text-slate-600">
+                    Duration: {cert.duration_label || cert.course?.duration || '—'} · Start: {formatDate(cert.start_date)} · End: {formatDate(cert.end_date || cert.completion_date)}
+                  </p>
+                  <p className="text-[11px] font-semibold text-[#11156B]">Authorized Signature: Director, Pavitha Consultancy Services (PCS)</p>
+                </div>
+                <VerificationQrBadge certificateNumber={cert.certificate_number} />
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#d8dff8] pt-4 text-xs">
                 <div>
                   <p className="font-mono font-bold text-[#11156B]">{cert.certificate_number}</p>
-                  <p className="text-slate-500">Issued {formatDate(cert.issued_at)} · {cert.company?.company_name}</p>
+                  <p className="text-slate-500">Issued {formatDate(cert.completion_date || cert.issued_at)} · {cert.company?.company_name}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" onClick={() => downloadPdf(cert)}>

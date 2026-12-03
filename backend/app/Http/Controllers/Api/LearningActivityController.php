@@ -3,23 +3,34 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Mail\PlatformNotificationMail;
 use App\Models\Assignment;
 use App\Models\AssignmentSubmission;
 use App\Models\Attendance;
+use App\Models\Batch;
+use App\Models\BatchNote;
 use App\Models\Certificate;
+use App\Models\ClassCompletionUpdate;
 use App\Models\Course;
+use App\Models\DailyTask;
 use App\Models\Enrollment;
+use App\Models\Lesson;
+use App\Models\LessonProgress;
 use App\Models\LiveClass;
 use App\Models\Notification;
 use App\Models\Quiz;
 use App\Models\QuizAttempt;
 use App\Models\QuizQuestion;
+use App\Models\Role;
+use App\Models\User;
 use App\Services\AuditLogService;
 use App\Services\CertificateService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -29,36 +40,106 @@ class LearningActivityController extends Controller
     public function liveClasses(Request $request): JsonResponse
     {
         $user = $request->user()->load('role');
-        $query = LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'trainer:id,name', 'company:id,company_name']);
+        $batchId = $request->integer('batch_id') ?: null;
+
+        $query = LiveClass::with([
+            'course:id,title,course_code',
+            'batch:id,name,batch_code',
+            'trainer:id,user_code,name',
+            'replacementTrainer:id,user_code,name',
+            'lesson:id,title,day_number',
+            'company:id,company_name',
+        ]);
 
         if ($user->isVendor()) {
-            $query->where('company_id', $user->company_id);
+            $batchIds = Batch::where('owner_company_id', $user->company_id)
+                ->orWhereHas('participatingCompanies', fn ($q) => $q->where('companies.id', $user->company_id))
+                ->pluck('id');
+            $query->where(fn ($q) => $q->where('company_id', $user->company_id)->orWhereIn('batch_id', $batchIds));
         } elseif ($user->isTrainer()) {
             $courseIds = TenantAccessService::trainerCourseIds($user);
             $batchIds = TenantAccessService::trainerBatchIds($user);
-            $query->where(fn ($q) => $q->where('trainer_id', $user->id)->orWhereIn('course_id', $courseIds)->orWhereIn('batch_id', $batchIds));
+            $query->where(fn ($q) => $q->where('trainer_id', $user->id)
+                ->orWhere('replacement_trainer_id', $user->id)
+                ->orWhereIn('course_id', $courseIds)
+                ->orWhereIn('batch_id', $batchIds));
         } elseif ($user->isStudent()) {
-            $enrolledCourseIds = Enrollment::where('user_id', $user->id)
+            $enrollments = Enrollment::where('user_id', $user->id)
                 ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
-                ->pluck('course_id');
-            $query->whereIn('course_id', $enrolledCourseIds);
+                ->get(['course_id', 'batch_id']);
+            $batchIds = $enrollments->pluck('batch_id')->filter();
+            $courseOnlyIds = $enrollments->whereNull('batch_id')->pluck('course_id');
+
+            $query->where(function ($q) use ($batchIds, $courseOnlyIds) {
+                if ($batchIds->isNotEmpty()) {
+                    $q->whereIn('batch_id', $batchIds);
+                }
+                if ($courseOnlyIds->isNotEmpty()) {
+                    $q->orWhere(fn ($sub) => $sub->whereNull('batch_id')->whereIn('course_id', $courseOnlyIds));
+                }
+                if ($batchIds->isEmpty() && $courseOnlyIds->isEmpty()) {
+                    $q->whereRaw('1 = 0');
+                }
+            });
         }
 
-        return response()->json(['live_classes' => $query->orderBy('scheduled_at')->get()]);
+        if ($batchId) {
+            $query->where('batch_id', $batchId);
+        }
+
+        $classes = $query->orderBy('scheduled_at')->get();
+        $attMap = $user->isStudent() && $classes->isNotEmpty()
+            ? Attendance::where('student_id', $user->id)
+                ->whereIn('live_class_id', $classes->pluck('id'))
+                ->get()
+                ->keyBy('live_class_id')
+            : collect();
+
+        $formatted = $classes->map(function (LiveClass $lc) use ($user, $attMap) {
+            $arr = $lc->toArray();
+            $access = $lc->accessState();
+            $arr['access_state'] = $access;
+
+            if ($user->isStudent()) {
+                $rec = $attMap[$lc->id] ?? null;
+                if (! $access['can_join']) {
+                    $arr['meeting_url'] = null;
+                }
+                $arr['my_attendance'] = $rec;
+                $arr['join_status'] = $rec?->join_status ?? 'waiting_for_class';
+            }
+
+            return $arr;
+        });
+
+        return response()->json([
+            'live_classes' => $formatted,
+            'google_meet_api_configured' => (bool) config('services.google_meet.enabled', false),
+        ]);
     }
 
     public function storeLiveClass(Request $request): JsonResponse
     {
         $user = $request->user()->load('role');
+        if (! $user->isSuperAdmin()) {
+            return response()->json(['message' => 'Only PCS Super Admin can schedule class sessions.'], 403);
+        }
+
         $data = $request->validate([
             'course_id' => ['required', 'integer', 'exists:courses,id'],
-            'batch_id' => ['nullable', 'integer', 'exists:batches,id'],
+            'batch_id' => ['required', 'integer', 'exists:batches,id'],
+            'lesson_id' => ['nullable', 'integer', 'exists:lessons,id'],
+            'trainer_id' => ['nullable', 'integer', 'exists:users,id'],
+            'topic_title' => ['nullable', 'string', 'max:255'],
             'title' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string'],
             'platform' => ['required', Rule::in(['zoom', 'google_meet'])],
             'meeting_url' => ['required', 'url', 'max:500'],
             'scheduled_at' => ['required', 'date'],
+            'end_time' => ['nullable', 'date'],
+            'timezone' => ['nullable', 'string', 'max:64'],
             'duration_minutes' => ['nullable', 'integer', 'min:15', 'max:480'],
+            'reminder_minutes_before' => ['nullable', 'integer', 'min:5', 'max:120'],
             'attendance_required' => ['sometimes', 'boolean'],
         ]);
 
@@ -67,111 +148,679 @@ class LearningActivityController extends Controller
             return response()->json(['message' => "Meeting URL must be a valid {$expected} link."], 422);
         }
 
-        $course = Course::findOrFail($data['course_id']);
-        if (! TenantAccessService::canManageCourse($user, $course)) {
-            return response()->json(['message' => 'Forbidden.'], 403);
+        // Enforce unique meeting link per session (do not reuse an earlier/expired meeting link)
+        $cleanUrl = trim($data['meeting_url']);
+        if (LiveClass::where('meeting_url', $cleanUrl)->exists()) {
+            return response()->json([
+                'message' => 'This meeting link has already been used for another class session. Each class session must have its own dedicated meeting link.',
+                'errors' => ['meeting_url' => ['Meeting link must be unique per class session.']],
+            ], 422);
         }
 
-        $scheduledAt = Carbon::parse($data['scheduled_at']);
-        $duration = (int) ($data['duration_minutes'] ?? 60);
+        $course = Course::findOrFail($data['course_id']);
+        $batch = Batch::with('trainers')->findOrFail($data['batch_id']);
+        if ((int) $batch->course_id !== (int) $course->id) {
+            return response()->json(['message' => 'Batch belongs to a different course.'], 422);
+        }
+
+        $timezone = $data['timezone'] ?? ($batch->timezone ?? 'Asia/Kolkata');
+        $scheduledLocal = Carbon::parse($data['scheduled_at'], $timezone);
+        if (! LiveClass::isWeekendInTimezone($scheduledLocal, $timezone)) {
+            return response()->json([
+                'message' => 'Classes can only be scheduled on Saturday and Sunday (Monday to Friday are not allowed).',
+                'errors' => ['scheduled_at' => ['Only Saturday and Sunday class sessions are permitted.']],
+            ], 422);
+        }
+
+        $scheduledAt = $scheduledLocal->copy()->utc();
+        if (! empty($data['end_time'])) {
+            $endAt = Carbon::parse($data['end_time'], $timezone)->utc();
+            $duration = max(15, (int) $scheduledAt->diffInMinutes($endAt));
+        } else {
+            $duration = (int) ($data['duration_minutes'] ?? 60);
+            $endAt = $scheduledAt->copy()->addMinutes($duration);
+        }
+
+        $trainerId = ! empty($data['trainer_id'])
+            ? (int) $data['trainer_id']
+            : ($batch->trainers->first()?->id ?? $course->instructor_id);
+
+        $lesson = ! empty($data['lesson_id']) ? Lesson::find($data['lesson_id']) : null;
 
         $liveClass = LiveClass::create([
-            'company_id' => $course->company_id,
+            'company_id' => $batch->owner_company_id,
             'course_id' => $course->id,
-            'batch_id' => $data['batch_id'] ?? null,
-            'trainer_id' => $user->isTrainer() ? $user->id : $course->instructor_id,
+            'batch_id' => $batch->id,
+            'trainer_id' => $trainerId,
+            'lesson_id' => $lesson?->id,
+            'topic_title' => $data['topic_title'] ?? $lesson?->title,
             'title' => $data['title'],
             'description' => $data['description'] ?? null,
             'platform' => $data['platform'],
-            'meeting_url' => $data['meeting_url'],
+            'meeting_url' => $cleanUrl,
             'scheduled_at' => $scheduledAt,
-            'end_time' => $scheduledAt->copy()->addMinutes($duration),
+            'end_time' => $endAt,
+            'timezone' => $timezone,
             'duration_minutes' => $duration,
             'attendance_required' => $data['attendance_required'] ?? true,
+            'reminder_minutes_before' => $data['reminder_minutes_before'] ?? 15,
             'status' => 'scheduled',
         ]);
 
-        Enrollment::where('course_id', $course->id)
-            ->when(! empty($data['batch_id']), fn ($q) => $q->where('batch_id', $data['batch_id']))
-            ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
-            ->get()
-            ->each(function (Enrollment $enrollment) use ($liveClass, $course) {
-                TenantAccessService::notify(
-                    $enrollment->user_id,
-                    'Live Class Scheduled',
-                    "{$liveClass->title} ({$course->title}) scheduled via " . strtoupper(str_replace('_', ' ', $liveClass->platform)) . '.',
-                    'info',
-                    '/student/live-classes',
-                    $enrollment->company_id
-                );
-            });
+        $this->notifySessionParticipants($liveClass, 'class_scheduled', 'Live Class Scheduled', "New class '{$liveClass->title}' scheduled for {$scheduledAt->copy()->timezone($timezone)->format('d M Y, h:i A')} ({$timezone}).");
 
-        AuditLogService::record('live_class.scheduled', "Live class '{$liveClass->title}' scheduled via {$liveClass->platform}.", $user->id, $course->company_id, LiveClass::class, $liveClass->id, [], $request);
+        AuditLogService::record('live_class.scheduled', "Live class '{$liveClass->title}' scheduled via {$liveClass->platform}.", $user->id, $liveClass->company_id, LiveClass::class, $liveClass->id, [], $request);
 
         return response()->json([
-            'message' => 'Live class scheduled.',
-            'live_class' => $liveClass->load(['course:id,title', 'batch:id,name,batch_code', 'trainer:id,name']),
+            'message' => 'Live class scheduled and participants notified.',
+            'live_class' => $liveClass->load(['course:id,title', 'batch:id,name,batch_code', 'trainer:id,user_code,name', 'lesson:id,title,day_number']),
         ], 201);
     }
 
     public function updateLiveClassStatus(Request $request, LiveClass $liveClass): JsonResponse
     {
         $user = $request->user()->load('role');
-        if (! TenantAccessService::canManageCourse($user, $liveClass->course)) {
+        $liveClass->loadMissing(['course', 'batch']);
+        $allowed = TenantAccessService::canTeachOrManageActivity($user, $liveClass->course, $liveClass->batch);
+        if (! $allowed) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
         $data = $request->validate([
-            'status' => ['required', Rule::in(['scheduled', 'live', 'completed', 'cancelled', 'rescheduled'])],
+            'status' => ['required', Rule::in(['scheduled', 'live', 'completed', 'cancelled', 'rescheduled', 'holiday'])],
             'scheduled_at' => ['nullable', 'date'],
+            'duration_minutes' => ['nullable', 'integer', 'min:15', 'max:480'],
+            'meeting_url' => ['nullable', 'url', 'max:500'],
             'cancellation_reason' => ['nullable', 'string', 'max:500'],
+            'replacement_scheduled_at' => ['nullable', 'date'],
+            'replacement_meeting_url' => ['nullable', 'url', 'max:500'],
         ]);
 
-        $liveClass->update([
+        if ($data['status'] === 'completed' && ! $user->isSuperAdmin()) {
+            return response()->json([
+                'message' => 'Please submit the Daily Class Completion Update so Super Admin can confirm session completion.',
+            ], 422);
+        }
+
+        $timezone = $liveClass->timezone ?? 'Asia/Kolkata';
+        $newScheduledAt = ! empty($data['scheduled_at']) ? Carbon::parse($data['scheduled_at'], $timezone)->utc() : $liveClass->scheduled_at;
+        $newDuration = (int) ($data['duration_minutes'] ?? $liveClass->duration_minutes ?? 60);
+
+        if ($data['status'] === 'rescheduled' && ! empty($data['scheduled_at'])) {
+            if (! LiveClass::isWeekendInTimezone($newScheduledAt, $timezone)) {
+                return response()->json([
+                    'message' => 'Rescheduled classes must fall on Saturday or Sunday.',
+                ], 422);
+            }
+            if (! empty($data['meeting_url'])) {
+                if (! $this->isValidMeetingUrl($liveClass->platform, $data['meeting_url'])) {
+                    return response()->json(['message' => 'Invalid meeting URL for platform ' . $liveClass->platform . '.'], 422);
+                }
+                if (LiveClass::where('meeting_url', trim($data['meeting_url']))->where('id', '!=', $liveClass->id)->exists()) {
+                    return response()->json(['message' => 'Rescheduled session must use a separate unique meeting link.'], 422);
+                }
+            } elseif ($liveClass->scheduled_at && $liveClass->scheduled_at->isPast()) {
+                return response()->json(['message' => 'Please provide a new separate meeting link for the rescheduled session.'], 422);
+            }
+        }
+
+        if (! empty($data['replacement_scheduled_at']) && ! LiveClass::isWeekendInTimezone($data['replacement_scheduled_at'], $timezone)) {
+            return response()->json([
+                'message' => 'Makeup / replacement class sessions must fall on Saturday or Sunday.',
+            ], 422);
+        }
+
+        $updates = [
             'status' => $data['status'],
-            'scheduled_at' => ! empty($data['scheduled_at']) ? Carbon::parse($data['scheduled_at']) : $liveClass->scheduled_at,
+            'scheduled_at' => $newScheduledAt,
+            'end_time' => $newScheduledAt->copy()->addMinutes($newDuration),
+            'duration_minutes' => $newDuration,
+            'meeting_url' => ! empty($data['meeting_url']) ? trim($data['meeting_url']) : $liveClass->meeting_url,
             'cancellation_reason' => $data['cancellation_reason'] ?? $liveClass->cancellation_reason,
-        ]);
+        ];
 
-        return response()->json(['message' => 'Live class updated.', 'live_class' => $liveClass->fresh()]);
+        // When marked holiday or cancelled: never falsely mark attendance present or lesson complete
+        if (in_array($data['status'], ['holiday', 'cancelled'], true)) {
+            $updates['topic_completed'] = false;
+            $updates['completed_at'] = null;
+        }
+        if ($data['status'] === 'rescheduled') {
+            $updates['reminder_sent_at'] = null;
+        }
+
+        $liveClass->update($updates);
+
+        $replacementSession = null;
+        if (in_array($data['status'], ['holiday', 'cancelled'], true) && ! empty($data['replacement_scheduled_at'])) {
+            $repTime = Carbon::parse($data['replacement_scheduled_at'], $timezone)->utc();
+            $repUrl = ! empty($data['replacement_meeting_url'])
+                ? trim($data['replacement_meeting_url'])
+                : (! empty($data['meeting_url']) ? trim($data['meeting_url']) : null);
+
+            if (! $repUrl) {
+                return response()->json(['message' => 'A separate meeting link is required for the makeup class session.'], 422);
+            }
+            if (LiveClass::where('meeting_url', $repUrl)->exists()) {
+                return response()->json(['message' => 'Makeup session must use a unique meeting link not already used by another session.'], 422);
+            }
+
+            $replacementSession = LiveClass::create([
+                'company_id' => $liveClass->company_id,
+                'course_id' => $liveClass->course_id,
+                'batch_id' => $liveClass->batch_id,
+                'trainer_id' => $liveClass->replacement_trainer_id ?? $liveClass->trainer_id,
+                'lesson_id' => $liveClass->lesson_id,
+                'topic_title' => $liveClass->topic_title,
+                'title' => $liveClass->title . ' (Makeup Session)',
+                'description' => $liveClass->description,
+                'platform' => $liveClass->platform,
+                'meeting_url' => $repUrl,
+                'scheduled_at' => $repTime,
+                'end_time' => $repTime->copy()->addMinutes($newDuration),
+                'timezone' => $timezone,
+                'duration_minutes' => $newDuration,
+                'attendance_required' => $liveClass->attendance_required,
+                'reminder_minutes_before' => $liveClass->reminder_minutes_before ?? 15,
+                'status' => 'scheduled',
+            ]);
+        }
+
+        if (in_array($data['status'], ['holiday', 'cancelled', 'rescheduled'], true)) {
+            $eventMap = [
+                'holiday' => ['class_holiday', 'Class Marked as Holiday'],
+                'cancelled' => ['class_cancelled', 'Class Session Cancelled'],
+                'rescheduled' => ['class_rescheduled', 'Class Session Rescheduled'],
+            ];
+            [$eventType, $heading] = $eventMap[$data['status']];
+            $reasonSuffix = ! empty($data['cancellation_reason']) ? " Reason: {$data['cancellation_reason']}" : '';
+            $timeInfo = $newScheduledAt->copy()->timezone($timezone)->format('d M Y, h:i A') . " ({$timezone})";
+            $repSuffix = $replacementSession ? ' Makeup class scheduled for ' . $replacementSession->scheduled_at->copy()->timezone($timezone)->format('d M Y, h:i A') . '.' : '';
+
+            $this->notifySessionParticipants(
+                $liveClass->fresh(),
+                $eventType,
+                $heading,
+                "Class '{$liveClass->title}' status is now " . strtoupper($data['status']) . " ({$timeInfo}).{$reasonSuffix}{$repSuffix}"
+            );
+        }
+
+        AuditLogService::record('live_class.status_updated', "Live class '{$liveClass->title}' marked {$data['status']}.", $user->id, $liveClass->company_id, LiveClass::class, $liveClass->id, [], $request);
+
+        return response()->json([
+            'message' => 'Live class updated.',
+            'live_class' => $liveClass->fresh(['course:id,title', 'batch:id,name,batch_code', 'trainer:id,name', 'replacementTrainer:id,name', 'lesson:id,title']),
+            'replacement_session' => $replacementSession,
+        ]);
     }
 
     public function joinLiveClass(Request $request, LiveClass $liveClass): JsonResponse
     {
         $user = $request->user()->load('role');
+        if (in_array($liveClass->status, ['cancelled', 'holiday', 'completed'], true)) {
+            return response()->json([
+                'message' => "Cannot join: this class session is marked as {$liveClass->status}.",
+            ], 422);
+        }
+
+        $access = $liveClass->accessState();
+
         if ($user->isStudent()) {
             $enrollment = Enrollment::where('user_id', $user->id)
                 ->where('course_id', $liveClass->course_id)
+                ->whereNotNull('batch_id')
+                ->when($liveClass->batch_id, fn ($q) => $q->where('batch_id', $liveClass->batch_id))
                 ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
                 ->first();
             if (! $enrollment) {
-                return response()->json(['message' => 'Enrollment required to join this live class.'], 403);
+                return response()->json(['message' => 'Authorized Batch allocation is required to join this live class.'], 403);
             }
 
+            if ($access['state'] === 'upcoming') {
+                return response()->json([
+                    'message' => 'Class has not started yet. The meeting link will be available during the scheduled class window.',
+                    'access_state' => $access,
+                ], 403);
+            }
+
+            if (! $access['can_join']) {
+                return response()->json([
+                    'message' => 'This class session has ended and its meeting link has expired.',
+                    'access_state' => $access,
+                ], 403);
+            }
+
+            // Record click timestamp & join status without prematurely claiming trainer-verified full attendance
+            $existingAtt = Attendance::where('live_class_id', $liveClass->id)->where('student_id', $user->id)->first();
             Attendance::updateOrCreate(
                 ['live_class_id' => $liveClass->id, 'student_id' => $user->id],
                 [
                     'company_id' => $user->company_id,
                     'course_id' => $liveClass->course_id,
                     'batch_id' => $liveClass->batch_id ?? $enrollment->batch_id,
-                    'status' => 'present',
+                    'status' => $existingAtt?->marked_by ? $existingAtt->status : 'joined_pending',
                     'attendance_date' => $liveClass->scheduled_at->toDateString(),
                     'join_clicked_at' => now(),
+                    'join_status' => 'joined_clicked',
                 ]
+            );
+        } elseif ($user->isTrainer()) {
+            $liveClass->loadMissing(['course', 'batch']);
+            if (! TenantAccessService::canTeachOrManageActivity($user, $liveClass->course, $liveClass->batch)) {
+                return response()->json(['message' => 'Forbidden: you are not assigned to this session.'], 403);
+            }
+            if ($access['state'] === 'expired') {
+                return response()->json(['message' => 'This class session has already ended and the link has expired.'], 403);
+            }
+            if (in_array($liveClass->status, ['scheduled', 'rescheduled'], true)) {
+                $liveClass->update(['status' => 'live']);
+            }
+        }
+
+        return response()->json([
+            'meeting_url' => $liveClass->meeting_url,
+            'platform' => $liveClass->platform,
+            'join_status' => 'joined_clicked',
+            'session_status' => $liveClass->fresh()->status,
+            'access_state' => $access,
+            'recorded_at' => now()->toIso8601String(),
+        ]);
+    }
+
+    public function completeSession(Request $request, LiveClass $liveClass): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        $liveClass->loadMissing(['course', 'batch', 'lesson']);
+        $allowed = TenantAccessService::canTeachOrManageActivity($user, $liveClass->course, $liveClass->batch);
+        if (! $allowed) {
+            return response()->json(['message' => 'Forbidden.'], 403);
+        }
+
+        if (in_array($liveClass->status, ['cancelled', 'holiday'], true)) {
+            return response()->json(['message' => 'Holiday or cancelled classes cannot be marked completed.'], 422);
+        }
+
+        $data = $request->validate([
+            'records' => ['nullable', 'array'],
+            'records.*.student_id' => ['required', 'integer', 'exists:users,id'],
+            'records.*.status' => ['required', Rule::in(['present', 'absent', 'late', 'approved_leave', 'excused', 'on_leave'])],
+            'records.*.remarks' => ['nullable', 'string', 'max:255'],
+            'mark_topic_completed' => ['sometimes', 'boolean'],
+            'topic_covered' => ['nullable', 'string', 'max:255'],
+            'day_number' => ['nullable', 'integer', 'min:1'],
+            'class_date' => ['nullable', 'date'],
+            'actual_start_time' => ['nullable', 'string', 'max:20'],
+            'actual_end_time' => ['nullable', 'string', 'max:20'],
+            'session_notes' => ['nullable', 'string', 'max:4000'],
+            'class_summary' => ['nullable', 'string', 'max:4000'],
+            'note_title' => ['nullable', 'string', 'max:255'],
+            'note_content' => ['nullable', 'string'],
+            'note_url' => ['nullable', 'url', 'max:500'],
+            'notes_file' => ['nullable', 'file', 'mimes:pdf,txt,md,png,jpg,jpeg,doc,docx,ppt,pptx', 'max:20480'],
+            'tasks_assigned' => ['nullable', 'string', 'max:2000'],
+            'student_participation' => ['nullable', 'string', 'max:2000'],
+            'completion_status' => ['nullable', Rule::in(['completed', 'partial', 'needs_followup'])],
+            'additional_remarks' => ['nullable', 'string', 'max:2000'],
+            'task_title' => ['nullable', 'string', 'max:255'],
+            'task_description' => ['nullable', 'string'],
+            'task_due_date' => ['nullable', 'date'],
+            'task_max_marks' => ['nullable', 'integer', 'min:1', 'max:1000'],
+        ]);
+
+        $enrollments = Enrollment::with('user')
+            ->where('course_id', $liveClass->course_id)
+            ->when($liveClass->batch_id, fn ($q) => $q->where('batch_id', $liveClass->batch_id))
+            ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+            ->get()
+            ->keyBy('user_id');
+
+        $notesFilePath = null;
+        $notesFileName = null;
+        $notesFileMime = null;
+        if ($request->hasFile('notes_file')) {
+            $file = $request->file('notes_file');
+            $notesFilePath = $file->store('batch_notes', 'local');
+            $notesFileName = $file->getClientOriginalName();
+            $notesFileMime = $file->getMimeType();
+        }
+
+        $isSuperAdmin = $user->isSuperAdmin();
+        $markTopic = $data['mark_topic_completed'] ?? true;
+        $summaryText = trim((string) ($data['class_summary'] ?? $data['session_notes'] ?? 'Class session delivered as scheduled.'));
+        $classUpdate = null;
+
+        DB::transaction(function () use ($data, $liveClass, $enrollments, $user, $isSuperAdmin, $markTopic, $summaryText, $notesFilePath, $notesFileName, $notesFileMime, &$classUpdate) {
+            foreach (($data['records'] ?? []) as $rec) {
+                $enrollment = $enrollments[$rec['student_id']] ?? null;
+                if (! $enrollment) {
+                    continue;
+                }
+                $attStatus = in_array($rec['status'], ['excused', 'on_leave'], true) ? 'approved_leave' : $rec['status'];
+                Attendance::updateOrCreate(
+                    ['live_class_id' => $liveClass->id, 'student_id' => $rec['student_id']],
+                    [
+                        'company_id' => $enrollment->company_id,
+                        'course_id' => $liveClass->course_id,
+                        'batch_id' => $liveClass->batch_id ?? $enrollment->batch_id,
+                        'marked_by' => $user->id,
+                        'status' => $attStatus,
+                        'join_status' => 'trainer_marked',
+                        'remarks' => $rec['remarks'] ?? null,
+                        'attendance_date' => $liveClass->scheduled_at->toDateString(),
+                    ]
+                );
+            }
+
+            $tz = $liveClass->timezone ?? 'Asia/Kolkata';
+            $classUpdate = ClassCompletionUpdate::updateOrCreate(
+                ['live_class_id' => $liveClass->id],
+                [
+                    'company_id' => $liveClass->company_id,
+                    'batch_id' => $liveClass->batch_id,
+                    'course_id' => $liveClass->course_id,
+                    'lesson_id' => $liveClass->lesson_id,
+                    'trainer_id' => $user->isTrainer() ? $user->id : ($liveClass->replacement_trainer_id ?? $liveClass->trainer_id ?? $user->id),
+                    'day_number' => $data['day_number'] ?? $liveClass->lesson?->day_number,
+                    'class_date' => $data['class_date'] ?? $liveClass->scheduled_at->copy()->timezone($tz)->toDateString(),
+                    'topic_covered' => $data['topic_covered'] ?? $liveClass->topic_title ?? $liveClass->lesson?->title ?? $liveClass->title,
+                    'actual_start_time' => $data['actual_start_time'] ?? $liveClass->scheduled_at->copy()->timezone($tz)->format('H:i'),
+                    'actual_end_time' => $data['actual_end_time'] ?? ($liveClass->end_time ? $liveClass->end_time->copy()->timezone($tz)->format('H:i') : null),
+                    'class_summary' => $summaryText,
+                    'notes_summary' => $data['note_content'] ?? $data['note_title'] ?? null,
+                    'notes_file_path' => $notesFilePath,
+                    'notes_file_name' => $notesFileName,
+                    'tasks_assigned' => $data['tasks_assigned'] ?? $data['task_title'] ?? null,
+                    'student_participation' => $data['student_participation'] ?? null,
+                    'completion_status' => $data['completion_status'] ?? 'completed',
+                    'additional_remarks' => $data['additional_remarks'] ?? null,
+                    'review_status' => $isSuperAdmin ? 'confirmed' : 'submitted',
+                    'confirmed_by' => $isSuperAdmin ? $user->id : null,
+                    'confirmed_at' => $isSuperAdmin ? now() : null,
+                ]
+            );
+
+            if (! empty($data['note_title']) || $notesFilePath) {
+                if ($liveClass->batch_id) {
+                    BatchNote::create([
+                        'company_id' => $liveClass->company_id,
+                        'batch_id' => $liveClass->batch_id,
+                        'course_id' => $liveClass->course_id,
+                        'lesson_id' => $liveClass->lesson_id,
+                        'live_class_id' => $liveClass->id,
+                        'trainer_id' => $user->id,
+                        'title' => $data['note_title'] ?? ('Class Notes — ' . ($liveClass->topic_title ?? $liveClass->title)),
+                        'content' => $data['note_content'] ?? $summaryText,
+                        'resource_url' => $data['note_url'] ?? null,
+                        'file_path' => $notesFilePath,
+                        'file_name' => $notesFileName,
+                        'file_mime' => $notesFileMime,
+                    ]);
+                }
+            }
+
+            if (! empty($data['task_title']) && $liveClass->batch_id) {
+                DailyTask::create([
+                    'company_id' => $liveClass->company_id,
+                    'course_id' => $liveClass->course_id,
+                    'batch_id' => $liveClass->batch_id,
+                    'lesson_id' => $liveClass->lesson_id,
+                    'trainer_id' => $user->id,
+                    'title' => $data['task_title'],
+                    'description' => $data['task_description'] ?? 'Post-class daily practice task.',
+                    'submission_type' => 'text',
+                    'start_date' => now()->toDateString(),
+                    'due_date' => ! empty($data['task_due_date']) ? Carbon::parse($data['task_due_date']) : now()->addDays(2),
+                    'max_marks' => (int) ($data['task_max_marks'] ?? 100),
+                    'status' => 'published',
+                ]);
+            }
+
+            if ($isSuperAdmin) {
+                $this->applyConfirmedSessionCompletion($liveClass, $enrollments, (bool) $markTopic, $summaryText);
+            } else {
+                // Trainer submitted report: save notes & attendance, await Super Admin confirmation before unlocking next lesson
+                $liveClass->update([
+                    'session_notes' => $summaryText,
+                ]);
+            }
+        });
+
+        if (! $isSuperAdmin) {
+            TenantAccessService::notifySuperAdmins(
+                'Trainer Class Completion Update Submitted',
+                "{$user->name} submitted a Class Completion Report for '{$liveClass->title}' ({$liveClass->batch?->name}). Confirm to finalize lesson progress.",
+                'info',
+                '/super-admin/class-updates'
             );
         }
 
-        return response()->json(['meeting_url' => $liveClass->meeting_url, 'platform' => $liveClass->platform]);
+        AuditLogService::record(
+            $isSuperAdmin ? 'live_class.completed' : 'live_class.update_submitted',
+            ($isSuperAdmin ? 'Confirmed completion' : 'Submitted class completion update') . " for '{$liveClass->title}'.",
+            $user->id,
+            $liveClass->company_id,
+            LiveClass::class,
+            $liveClass->id,
+            ['class_update_id' => $classUpdate?->id],
+            $request
+        );
+
+        return response()->json([
+            'message' => $isSuperAdmin
+                ? 'Class completed, attendance recorded, and progress updated.'
+                : 'Class completion update submitted to Super Admin. Lesson progress will finalize upon confirmation.',
+            'live_class' => $liveClass->fresh(['course:id,title', 'batch:id,name,batch_code', 'lesson:id,title,day_number']),
+            'class_update' => $classUpdate?->fresh(['trainer:id,user_code,name', 'lesson:id,title,day_number']),
+        ]);
+    }
+
+    public function classUpdates(Request $request): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        $batchId = $request->integer('batch_id') ?: null;
+        $reviewStatus = $request->string('review_status')->toString();
+
+        $query = ClassCompletionUpdate::with([
+            'batch:id,name,batch_code,course_id',
+            'course:id,title,course_code',
+            'liveClass:id,title,scheduled_at,end_time,status',
+            'lesson:id,title,day_number',
+            'trainer:id,user_code,name',
+            'confirmer:id,name',
+        ]);
+
+        if ($user->isTrainer()) {
+            $query->where(fn ($q) => $q->where('trainer_id', $user->id)->orWhereIn('batch_id', TenantAccessService::trainerBatchIds($user)));
+        } elseif ($user->isVendor()) {
+            $batchIds = Batch::where('owner_company_id', $user->company_id)
+                ->orWhereHas('participatingCompanies', fn ($q) => $q->where('companies.id', $user->company_id))
+                ->pluck('id');
+            $query->whereIn('batch_id', $batchIds);
+        } elseif ($user->isStudent()) {
+            return response()->json(['message' => 'Forbidden.'], 403);
+        }
+
+        if ($batchId) {
+            $query->where('batch_id', $batchId);
+        }
+        if ($reviewStatus) {
+            $query->where('review_status', $reviewStatus);
+        }
+
+        return response()->json(['class_updates' => $query->latest('class_date')->latest('id')->get()]);
+    }
+
+    public function confirmClassUpdate(Request $request, ClassCompletionUpdate $classUpdate): JsonResponse
+    {
+        $admin = $request->user()->load('role');
+        if (! $admin->isSuperAdmin()) {
+            return response()->json(['message' => 'Only Super Admin can confirm class completion updates.'], 403);
+        }
+
+        $data = $request->validate([
+            'action' => ['required', Rule::in(['confirm', 'request_revision'])],
+            'review_notes' => ['nullable', 'string', 'max:1000'],
+            'mark_topic_completed' => ['sometimes', 'boolean'],
+        ]);
+
+        $classUpdate->loadMissing(['liveClass', 'trainer', 'batch', 'course']);
+        $liveClass = $classUpdate->liveClass;
+
+        if ($data['action'] === 'request_revision') {
+            $classUpdate->update([
+                'review_status' => 'revision_requested',
+                'review_notes' => $data['review_notes'] ?? 'Please review and resubmit session details.',
+                'confirmed_by' => $admin->id,
+                'confirmed_at' => null,
+            ]);
+
+            if ($classUpdate->trainer) {
+                TenantAccessService::notify(
+                    $classUpdate->trainer_id,
+                    'Class Update Revision Requested',
+                    "Super Admin requested revision on your class update for {$classUpdate->topic_covered}." . (! empty($data['review_notes']) ? " Note: {$data['review_notes']}" : ''),
+                    'warning',
+                    '/trainer/live-classes',
+                    $classUpdate->trainer->company_id,
+                    true
+                );
+            }
+
+            return response()->json([
+                'message' => 'Revision requested from trainer.',
+                'class_update' => $classUpdate->fresh(['trainer:id,user_code,name', 'confirmer:id,name']),
+            ]);
+        }
+
+        $enrollments = Enrollment::with('user')
+            ->where('course_id', $classUpdate->course_id)
+            ->when($classUpdate->batch_id, fn ($q) => $q->where('batch_id', $classUpdate->batch_id))
+            ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+            ->get()
+            ->keyBy('user_id');
+
+        $markTopic = $data['mark_topic_completed'] ?? ($classUpdate->completion_status !== 'partial');
+
+        DB::transaction(function () use ($classUpdate, $admin, $data, $liveClass, $enrollments, $markTopic) {
+            $classUpdate->update([
+                'review_status' => 'confirmed',
+                'confirmed_by' => $admin->id,
+                'confirmed_at' => now(),
+                'review_notes' => $data['review_notes'] ?? null,
+            ]);
+
+            if ($liveClass) {
+                $this->applyConfirmedSessionCompletion($liveClass, $enrollments, (bool) $markTopic, $classUpdate->class_summary);
+            }
+        });
+
+        if ($classUpdate->trainer) {
+            TenantAccessService::notify(
+                $classUpdate->trainer_id,
+                'Class Completion Confirmed',
+                "Your class update for '{$classUpdate->topic_covered}' has been confirmed by Super Admin. Lesson & student progress updated.",
+                'success',
+                '/trainer/live-classes',
+                $classUpdate->trainer->company_id,
+                false
+            );
+        }
+
+        AuditLogService::record('class_update.confirmed', "Confirmed class update #{$classUpdate->id} for {$classUpdate->topic_covered}.", $admin->id, $classUpdate->company_id, ClassCompletionUpdate::class, $classUpdate->id, [], $request);
+
+        return response()->json([
+            'message' => 'Class completion confirmed and lesson/batch progress updated.',
+            'class_update' => $classUpdate->fresh(['trainer:id,user_code,name', 'confirmer:id,name', 'liveClass']),
+        ]);
+    }
+
+    private function applyConfirmedSessionCompletion(LiveClass $liveClass, $enrollments, bool $markTopic, string $summaryText): void
+    {
+        $liveClass->update([
+            'status' => 'completed',
+            'topic_completed' => $markTopic,
+            'completed_at' => now(),
+            'session_notes' => $summaryText ?: $liveClass->session_notes,
+        ]);
+
+        if ($markTopic && $liveClass->lesson_id) {
+            foreach ($enrollments as $en) {
+                $att = Attendance::where('live_class_id', $liveClass->id)->where('student_id', $en->user_id)->first();
+                if ($att && $att->status === 'absent') {
+                    continue;
+                }
+                LessonProgress::updateOrCreate(
+                    ['user_id' => $en->user_id, 'lesson_id' => $liveClass->lesson_id],
+                    [
+                        'company_id' => $en->company_id,
+                        'course_id' => $liveClass->course_id,
+                        'status' => 'completed',
+                        'is_completed' => true,
+                        'started_at' => now(),
+                        'completed_at' => now(),
+                        'time_spent_minutes' => (int) ($liveClass->duration_minutes ?? 60),
+                    ]
+                );
+                if ($en->user) {
+                    CertificateService::evaluateAndIssue($en->user, $liveClass->course, $en);
+                }
+            }
+        }
+    }
+
+    public function triggerReminders(): JsonResponse
+    {
+        Artisan::call('lms:send-class-reminders');
+        return response()->json([
+            'message' => trim(Artisan::output()) ?: 'Reminder check completed.',
+        ]);
+    }
+
+    private function notifySessionParticipants(LiveClass $liveClass, string $eventType, string $title, string $message): void
+    {
+        $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
+        $liveClass->loadMissing(['course:id,title', 'batch:id,name', 'trainer:id,name,email,company_id', 'replacementTrainer:id,name,email,company_id']);
+
+        $enrollments = Enrollment::with('user:id,name,email,company_id')
+            ->where('course_id', $liveClass->course_id)
+            ->when($liveClass->batch_id, fn ($q) => $q->where('batch_id', $liveClass->batch_id))
+            ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+            ->get();
+
+        foreach ($enrollments as $en) {
+            if (! $en->user) {
+                continue;
+            }
+            TenantAccessService::notify($en->user_id, $title, $message, $eventType, '/student/live-classes', $en->company_id, false);
+            TenantAccessService::sendMailSafe(
+                $en->user->email,
+                new PlatformNotificationMail(
+                    mailSubject: "PCS LearnSphere — {$title}: {$liveClass->title}",
+                    recipientName: $en->user->name,
+                    heading: $title,
+                    lines: [$message],
+                    actionLabel: 'View Class Schedule',
+                    actionUrl: "{$frontendUrl}/student/live-classes",
+                    highlightBox: "Course: {$liveClass->course?->title}\nBatch: " . ($liveClass->batch?->name ?? 'Course Session') . "\nSession: {$liveClass->title}"
+                ),
+                $eventType,
+                ['company_id' => $en->company_id, 'recipient_user_id' => $en->user_id, 'related_type' => LiveClass::class, 'related_id' => $liveClass->id]
+            );
+        }
+
+        $activeTrainer = $liveClass->replacementTrainer ?? $liveClass->trainer;
+        if ($activeTrainer) {
+            TenantAccessService::notify($activeTrainer->id, $title, $message, $eventType, '/trainer/live-classes', $activeTrainer->company_id, false);
+        }
     }
 
     public function attendanceList(Request $request, LiveClass $liveClass): JsonResponse
     {
         $user = $request->user()->load('role');
-        if (! TenantAccessService::canManageCourse($user, $liveClass->course)) {
+        if (! TenantAccessService::canTeachOrManageActivity($user, $liveClass->course, $liveClass->batch)) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
-        $enrolledStudents = Enrollment::with('user:id,user_code,name,email,company_id')
+        $enrolledStudents = Enrollment::with(['user.role:id,name', 'user.company:id,company_name,company_type'])
             ->where('course_id', $liveClass->course_id)
             ->when($liveClass->batch_id, fn ($q) => $q->where('batch_id', $liveClass->batch_id))
             ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
@@ -181,16 +830,20 @@ class LearningActivityController extends Controller
 
         $marked = Attendance::where('live_class_id', $liveClass->id)->get()->keyBy('student_id');
 
-        $roster = $enrolledStudents->map(function ($student) use ($marked) {
+        $roster = $enrolledStudents->map(function ($student) use ($marked, $user) {
             $rec = $marked[$student->id] ?? null;
-            return [
+            $sanitized = TenantAccessService::sanitizeStudentForViewer($student, $user);
+            $item = [
                 'student_id' => $student->id,
                 'user_code' => $student->user_code,
                 'name' => $student->name,
-                'email' => $student->email,
                 'status' => $rec?->status ?? 'present',
                 'remarks' => $rec?->remarks ?? '',
             ];
+            if (array_key_exists('email', $sanitized)) {
+                $item['email'] = $sanitized['email'];
+            }
+            return $item;
         })->values();
 
         return response()->json([
@@ -202,18 +855,23 @@ class LearningActivityController extends Controller
     public function saveAttendance(Request $request, LiveClass $liveClass): JsonResponse
     {
         $user = $request->user()->load('role');
-        if (! TenantAccessService::canManageCourse($user, $liveClass->course)) {
+        if (! TenantAccessService::canTeachOrManageActivity($user, $liveClass->course, $liveClass->batch)) {
             return response()->json(['message' => 'Forbidden.'], 403);
+        }
+
+        if (in_array($liveClass->status, ['cancelled', 'holiday'], true)) {
+            return response()->json(['message' => 'Cannot record attendance for a cancelled or holiday class.'], 422);
         }
 
         $data = $request->validate([
             'records' => ['required', 'array'],
             'records.*.student_id' => ['required', 'integer', 'exists:users,id'],
-            'records.*.status' => ['required', Rule::in(['present', 'absent', 'late', 'excused'])],
+            'records.*.status' => ['required', Rule::in(['present', 'absent', 'late', 'approved_leave', 'excused', 'on_leave'])],
             'records.*.remarks' => ['nullable', 'string', 'max:255'],
         ]);
 
         $enrolledMap = Enrollment::where('course_id', $liveClass->course_id)
+            ->when($liveClass->batch_id, fn ($q) => $q->where('batch_id', $liveClass->batch_id))
             ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
             ->get()
             ->keyBy('user_id');
@@ -223,6 +881,7 @@ class LearningActivityController extends Controller
             if (! $enrollment) {
                 continue;
             }
+            $attStatus = in_array($rec['status'], ['excused', 'on_leave'], true) ? 'approved_leave' : $rec['status'];
             Attendance::updateOrCreate(
                 ['live_class_id' => $liveClass->id, 'student_id' => $rec['student_id']],
                 [
@@ -230,22 +889,57 @@ class LearningActivityController extends Controller
                     'course_id' => $liveClass->course_id,
                     'batch_id' => $liveClass->batch_id ?? $enrollment->batch_id,
                     'marked_by' => $user->id,
-                    'status' => $rec['status'],
+                    'status' => $attStatus,
+                    'join_status' => 'trainer_marked',
                     'remarks' => $rec['remarks'] ?? null,
                     'attendance_date' => $liveClass->scheduled_at->toDateString(),
                 ]
             );
         }
 
-        $liveClass->update(['status' => 'completed']);
-
         return response()->json(['message' => 'Attendance recorded successfully.']);
+    }
+
+    public function attendanceHistory(Request $request): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        $batchId = $request->integer('batch_id') ?: null;
+
+        $query = Attendance::with([
+            'student.role:id,name',
+            'student.company:id,company_name,company_type',
+            'batch:id,name,batch_code',
+            'course:id,title,course_code',
+            'liveClass:id,title,scheduled_at,status',
+        ]);
+
+        if ($user->isVendor()) {
+            $query->where('company_id', $user->company_id);
+        } elseif ($user->isTrainer()) {
+            $query->whereIn('batch_id', TenantAccessService::trainerBatchIds($user));
+        } elseif ($user->isStudent()) {
+            $query->where('student_id', $user->id);
+        }
+
+        if ($batchId) {
+            $query->where('batch_id', $batchId);
+        }
+
+        $records = $query->orderByDesc('attendance_date')->latest('id')->get()->map(function (Attendance $a) use ($user) {
+            $arr = $a->toArray();
+            if ($a->student) {
+                $arr['student'] = TenantAccessService::sanitizeStudentForViewer($a->student, $user);
+            }
+            return $arr;
+        });
+
+        return response()->json(['attendance' => $records]);
     }
 
     public function assignments(Request $request): JsonResponse
     {
         $user = $request->user()->load('role');
-        $query = Assignment::with(['course:id,title', 'trainer:id,name', 'submissions.student:id,user_code,name,email']);
+        $query = Assignment::with(['course:id,title', 'trainer:id,name', 'submissions.student:id,user_code,name,company_id', 'submissions.student.role:id,name', 'submissions.student.company:id,company_type']);
 
         if ($user->isVendor()) {
             $query->where('company_id', $user->company_id);
@@ -286,7 +980,7 @@ class LearningActivityController extends Controller
         ]);
 
         $course = Course::findOrFail($data['course_id']);
-        if (! TenantAccessService::canManageCourse($user, $course)) {
+        if (! TenantAccessService::canTeachOrManageActivity($user, $course)) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
@@ -346,7 +1040,7 @@ class LearningActivityController extends Controller
         $user = $request->user()->load('role');
         $course = $submission->assignment->course;
 
-        if ((int) $submission->student_id !== (int) $user->id && ! TenantAccessService::canManageCourse($user, $course)) {
+        if ((int) $submission->student_id !== (int) $user->id && ! TenantAccessService::canTeachOrManageActivity($user, $course)) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
@@ -367,7 +1061,7 @@ class LearningActivityController extends Controller
         $user = $request->user()->load('role');
         $course = $submission->assignment->course;
 
-        if (! TenantAccessService::canManageCourse($user, $course)) {
+        if (! TenantAccessService::canTeachOrManageActivity($user, $course)) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
@@ -466,7 +1160,7 @@ class LearningActivityController extends Controller
         ]);
 
         $course = Course::findOrFail($data['course_id']);
-        if (! TenantAccessService::canManageCourse($user, $course)) {
+        if (! TenantAccessService::canTeachOrManageActivity($user, $course)) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
@@ -646,7 +1340,7 @@ class LearningActivityController extends Controller
         $user = $request->user()->load('role');
         $quiz = $attempt->quiz()->with('course')->firstOrFail();
 
-        if (! TenantAccessService::canManageCourse($user, $quiz->course)) {
+        if (! TenantAccessService::canTeachOrManageActivity($user, $quiz->course)) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
@@ -690,17 +1384,32 @@ class LearningActivityController extends Controller
     {
         $user = $request->user()->load('role');
 
-        $query = Certificate::with(['course:id,title,duration,instructor_id', 'course.instructor:id,name', 'company:id,company_name', 'user:id,user_code,name,email']);
+        $query = Certificate::with([
+            'course:id,title,duration,total_days,total_hours,instructor_id',
+            'course.instructor:id,name',
+            'batch:id,name,batch_code,start_date,end_date',
+            'company:id,company_name,company_type',
+            'user.role:id,name',
+            'user.company:id,company_name,company_type',
+        ]);
 
         if ($user->isVendor()) {
             $query->where('company_id', $user->company_id);
         } elseif ($user->isTrainer()) {
             $query->whereIn('course_id', TenantAccessService::trainerCourseIds($user));
         } elseif ($user->isStudent()) {
-            $query->where('user_id', $user->id);
+            $query->where('user_id', $user->id)->where('released_to_student', true);
         }
 
-        return response()->json(['certificates' => $query->latest('issued_at')->get()]);
+        $certs = $query->latest('issued_at')->get()->map(function (Certificate $c) use ($user) {
+            $arr = $c->toArray();
+            if ($c->user) {
+                $arr['user'] = TenantAccessService::sanitizeStudentForViewer($c->user, $user);
+            }
+            return $arr;
+        });
+
+        return response()->json(['certificates' => $certs]);
     }
 
     public function downloadCertificatePdf(Request $request, Certificate $certificate): BinaryFileResponse|JsonResponse
@@ -709,7 +1418,7 @@ class LearningActivityController extends Controller
         $allowed = $user->isSuperAdmin()
             || ($user->isVendor() && (int) $certificate->company_id === (int) $user->company_id)
             || ($user->isTrainer() && TenantAccessService::trainerCourseIds($user)->contains($certificate->course_id))
-            || (int) $certificate->user_id === (int) $user->id;
+            || ((int) $certificate->user_id === (int) $user->id && (bool) $certificate->released_to_student);
 
         if (! $allowed) {
             return response()->json(['message' => 'Forbidden.'], 403);
@@ -748,6 +1457,9 @@ class LearningActivityController extends Controller
                 'certificate_number' => $certificate->certificate_number,
                 'status' => $certificate->status,
                 'issued_at' => $certificate->issued_at,
+                'start_date' => $certificate->start_date?->toDateString(),
+                'end_date' => $certificate->end_date?->toDateString(),
+                'duration' => $certificate->duration_label ?? $certificate->course?->duration,
                 'completion_date' => $certificate->completion_date ?? $certificate->issued_at,
                 'revoked_at' => $certificate->revoked_at,
                 'revocation_reason' => $certificate->revocation_reason,

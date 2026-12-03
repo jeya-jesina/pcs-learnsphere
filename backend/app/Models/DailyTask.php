@@ -12,11 +12,13 @@ class DailyTask extends Model
         'company_id',
         'course_id',
         'batch_id',
+        'assigned_student_ids',
         'lesson_id',
         'trainer_id',
         'title',
         'description',
         'instructions',
+        'attachment_path',
         'submission_type',
         'start_date',
         'due_date',
@@ -28,6 +30,7 @@ class DailyTask extends Model
     protected function casts(): array
     {
         return [
+            'assigned_student_ids' => 'array',
             'start_date' => 'date',
             'due_date' => 'datetime',
             'allow_resubmit' => 'boolean',

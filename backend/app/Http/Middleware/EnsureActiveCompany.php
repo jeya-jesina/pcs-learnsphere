@@ -15,7 +15,7 @@ class EnsureActiveCompany
             return response()->json(['message' => 'Unauthenticated.'], 401);
         }
 
-        $user->loadMissing(['company', 'role']);
+        $user->load(['company', 'role']);
         if ($user->status !== 'active') {
             return response()->json(['message' => 'Your user account is inactive or suspended.'], 403);
         }
@@ -24,26 +24,11 @@ class EnsureActiveCompany
             return $next($request);
         }
 
-        if (! $user->company || $user->company->status !== 'active') {
+        if (! $user->company || in_array($user->company->status, ['suspended', 'rejected', 'inactive'], true)) {
             return response()->json([
-                'message' => 'Your organization account is awaiting approval or is suspended.',
+                'message' => 'Your organization account is suspended or disabled. Please contact PCS Super Admin.',
                 'company_status' => $user->company?->status,
             ], 403);
-        }
-
-        if ($user->company->company_type === 'vendor') {
-            $expired = $user->company->subscription_expiry && $user->company->subscription_expiry->isPast();
-            if ($user->company->subscription_status !== 'active' || $expired) {
-                if ($expired && $user->company->subscription_status === 'active') {
-                    $user->company->update(['subscription_status' => 'expired']);
-                }
-
-                return response()->json([
-                    'message' => 'Your organization subscription is inactive or expired. Please renew a plan.',
-                    'subscription_status' => $user->company->subscription_status,
-                    'subscription_expired' => true,
-                ], 403);
-            }
         }
 
         return $next($request);

@@ -21,6 +21,7 @@ class DailyTaskSubmission extends Model
         'attempt_number',
         'submitted_at',
         'graded_at',
+        'completed_at',
         'graded_by',
     ];
 
@@ -29,6 +30,7 @@ class DailyTaskSubmission extends Model
         return [
             'submitted_at' => 'datetime',
             'graded_at' => 'datetime',
+            'completed_at' => 'datetime',
         ];
     }
 

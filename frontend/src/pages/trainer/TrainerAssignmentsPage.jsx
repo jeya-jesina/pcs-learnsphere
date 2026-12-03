@@ -204,7 +204,7 @@ export function TrainerAssignmentsPage() {
                     {a.submissions.map((sub) => (
                       <div key={sub.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-[#F8FAFF] p-3.5 border border-[#E2E7FB]">
                         <div>
-                          <p className="text-sm font-bold text-[#11156B]">{sub.student?.name} ({sub.student?.email})</p>
+                          <p className="text-sm font-bold text-[#11156B]">{sub.student?.name}{sub.student?.user_code ? ` (${sub.student.user_code})` : ''}</p>
                           <p className="mt-1 text-xs text-[#171A35]">{sub.submission_text}</p>
                           {sub.score !== null && (
                             <p className="mt-1 text-xs font-semibold text-emerald-700">Score: {sub.score}/{a.max_score}</p>

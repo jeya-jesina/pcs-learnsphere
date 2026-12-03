@@ -14,10 +14,17 @@ class Batch extends Model
         'course_id',
         'offering_id',
         'owner_company_id',
+        'institution_id',
         'batch_code',
         'name',
         'batch_type',
         'schedule_summary',
+        'class_days',
+        'start_time',
+        'end_time',
+        'timezone',
+        'platform',
+        'meeting_url',
         'start_date',
         'end_date',
         'max_capacity',
@@ -27,6 +34,7 @@ class Batch extends Model
     protected function casts(): array
     {
         return [
+            'class_days' => 'array',
             'start_date' => 'date',
             'end_date' => 'date',
         ];
@@ -45,6 +53,11 @@ class Batch extends Model
     public function ownerCompany(): BelongsTo
     {
         return $this->belongsTo(Company::class, 'owner_company_id');
+    }
+
+    public function institution(): BelongsTo
+    {
+        return $this->belongsTo(Institution::class);
     }
 
     public function participatingCompanies(): BelongsToMany

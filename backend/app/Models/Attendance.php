@@ -20,6 +20,7 @@ class Attendance extends Model
         'remarks',
         'attendance_date',
         'join_clicked_at',
+        'join_status',
     ];
 
     protected function casts(): array

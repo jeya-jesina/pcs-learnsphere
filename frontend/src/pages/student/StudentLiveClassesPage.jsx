@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ExternalLink, Video } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { CalendarOff, Clock, ExternalLink, Lock, Plus, RefreshCw, Video } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
+import { Input, Select, Textarea } from '../../components/ui/Input';
+import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
@@ -13,15 +16,43 @@ import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
 export function StudentLiveClassesPage() {
   const [classes, setClasses] = useState([]);
+  const [batches, setBatches] = useState([]);
+  const [leaves, setLeaves] = useState([]);
+  const [reallocations, setReallocations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  const [reallocOpen, setReallocOpen] = useState(false);
+  const [leaveForm, setLeaveForm] = useState({ batch_id: '', from_date: '', to_date: '', reason: '' });
+  const [reallocForm, setReallocForm] = useState({
+    current_batch_id: '',
+    missed_from_date: '',
+    missed_to_date: '',
+    reason: '',
+    request_details: '',
+  });
+  const [saving, setSaving] = useState(false);
 
-  const loadClasses = useCallback(() => {
+  const loadData = useCallback(() => {
     setLoading(true);
     setError(null);
-    api
-      .get('/live-classes')
-      .then((res) => setClasses(res.data.live_classes || []))
+    Promise.all([
+      api.get('/live-classes'),
+      api.get('/batches'),
+      api.get('/student-leaves'),
+      api.get('/reallocation-requests'),
+    ])
+      .then(([clsRes, bRes, lRes, rRes]) => {
+        setClasses(clsRes.data.live_classes || []);
+        const bList = bRes.data.batches || [];
+        setBatches(bList);
+        setLeaves(lRes.data.student_leaves || []);
+        setReallocations(rRes.data.reallocation_requests || []);
+        if (bList.length) {
+          setLeaveForm((p) => (p.batch_id ? p : { ...p, batch_id: String(bList[0].id) }));
+          setReallocForm((p) => (p.current_batch_id ? p : { ...p, current_batch_id: String(bList[0].id) }));
+        }
+      })
       .catch((err) => {
         const msg = getApiErrorMessage(err);
         setError(msg);
@@ -31,70 +62,230 @@ export function StudentLiveClassesPage() {
   }, []);
 
   useEffect(() => {
-    loadClasses();
-  }, [loadClasses]);
+    loadData();
+  }, [loadData]);
 
   const handleJoinClass = async (cls) => {
     try {
       const { data } = await api.post(`/live-classes/${cls.id}/join`);
-      window.open(data.meeting_url || cls.meeting_url, '_blank', 'noopener,noreferrer');
-      toast.success('Attendance recorded. Opening session...');
+      window.open(data.meeting_url, '_blank', 'noopener,noreferrer');
+      toast.success('Join recorded. Opening class meeting room...');
+      loadData();
     } catch (err) {
       toast.error(getApiErrorMessage(err));
     }
   };
 
+  const submitLeave = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const { data } = await api.post('/student-leaves', {
+        ...leaveForm,
+        batch_id: Number(leaveForm.batch_id),
+      });
+      toast.success(data.message);
+      setLeaveOpen(false);
+      setLeaveForm((p) => ({ ...p, from_date: '', to_date: '', reason: '' }));
+      loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submitReallocation = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const { data } = await api.post('/reallocation-requests', {
+        ...reallocForm,
+        current_batch_id: Number(reallocForm.current_batch_id),
+      });
+      toast.success(data.message);
+      setReallocOpen(false);
+      setReallocForm((p) => ({ ...p, missed_from_date: '', missed_to_date: '', reason: '', request_details: '' }));
+      loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   if (loading) return <PageLoader />;
-  if (error) return <ErrorState message={error} onRetry={loadClasses} />;
+  if (error) return <ErrorState message={error} onRetry={loadData} />;
 
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Student Dashboard', to: '/student/dashboard' }, { label: 'Live Classes' }]}
-        title="Live Class Schedule"
-        subtitle="Join interactive Zoom or Google Meet instructor-led sessions for your enrolled batches."
+        breadcrumbs={[{ label: 'Student Dashboard', to: '/student/dashboard' }, { label: 'Classes, Leave & Reallocation' }]}
+        title="Weekend Live Classes, Attendance & Requests"
+        subtitle="Meeting links unlock strictly during your scheduled Saturday/Sunday class window. Missed a class? View catch-up notes in your Batch or submit a leave / long-absence continuation request."
+        actions={
+          batches.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" onClick={() => setLeaveOpen(true)}>
+                <Plus className="h-4 w-4" /> Apply for Leave
+              </Button>
+              <Button variant="secondary" onClick={() => setReallocOpen(true)}>
+                <RefreshCw className="h-4 w-4" /> Long Absence Reallocation
+              </Button>
+            </div>
+          )
+        }
       />
 
       {classes.length === 0 ? (
         <EmptyState
           icon={Video}
           title="No live classes scheduled yet"
-          description="Upcoming virtual classes for your enrolled courses will appear here."
+          description="Upcoming Saturday/Sunday classes for your allocated batches will appear here."
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {classes.map((cls) => (
-            <Card key={cls.id} hover className="p-5 space-y-3">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone="blue">{cls.course?.title}</Badge>
-                    <Badge tone="purple">{cls.platform === 'google_meet' ? 'Google Meet' : 'Zoom'}</Badge>
+          {classes.map((cls) => {
+            const access = cls.access_state || {};
+            const canJoin = Boolean(access.can_join && cls.meeting_url);
+            const joinedAt = cls.my_attendance?.join_clicked_at;
+            const attStatus = cls.my_attendance?.status;
+            return (
+              <Card key={cls.id} hover className="p-5 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone="blue">{cls.course?.title}</Badge>
+                      <Badge tone="purple">{cls.platform === 'google_meet' ? 'Google Meet' : 'Zoom'}</Badge>
+                      {attStatus && <Badge status={attStatus}>{attStatus.replace('_', ' ')}</Badge>}
+                    </div>
+                    <h3 className="mt-2 font-display text-base font-extrabold text-[#11156B]">{cls.title}</h3>
+                    <p className="text-xs text-slate-500">
+                      Trainer: {cls.replacement_trainer ? `${cls.replacement_trainer.name} (Substitute)` : cls.trainer?.name}
+                      {cls.batch ? ` · ${cls.batch.name}` : ''}
+                    </p>
                   </div>
-                  <h3 className="mt-2 font-display text-base font-extrabold text-[#11156B]">{cls.title}</h3>
-                  <p className="text-xs text-slate-500">
-                    Instructor: {cls.trainer?.name} {cls.batch ? `· ${cls.batch.name}` : ''}
-                  </p>
+                  <Badge status={access.state || cls.status}>{access.state || cls.status}</Badge>
                 </div>
-                <Badge status={cls.status}>{cls.status}</Badge>
-              </div>
-              {cls.description && <p className="text-xs text-slate-600">{cls.description}</p>}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF1FE] pt-3 text-xs">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-[#11156B]">
-                  <Video className="h-4 w-4 text-[#4F6BED]" />
-                  {formatDate(cls.scheduled_at, true)} ({cls.duration_minutes}m)
-                </span>
-                {cls.meeting_url && cls.status !== 'cancelled' && (
-                  <Button size="sm" onClick={() => handleJoinClass(cls)}>
-                    Join {cls.platform === 'google_meet' ? 'Google Meet' : 'Zoom'}
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </Button>
+
+                {cls.cancellation_reason && (
+                  <p className="text-xs rounded-lg bg-rose-50 border border-rose-200 px-3 py-1.5 text-rose-700">
+                    {cls.status.toUpperCase()}: {cls.cancellation_reason}
+                  </p>
                 )}
-              </div>
-            </Card>
-          ))}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF1FE] pt-3 text-xs">
+                  <div>
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-[#11156B]">
+                      <Video className="h-4 w-4 text-[#4F6BED]" />
+                      {formatDate(cls.scheduled_at, true)} ({cls.duration_minutes}m)
+                    </span>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {canJoin
+                        ? (joinedAt ? `Joined at ${formatDate(joinedAt, true)}` : 'Class is live now — Join button active')
+                        : access.state === 'upcoming'
+                        ? 'Scheduled — Join Class button activates at class start time'
+                        : access.state === 'expired'
+                        ? 'Session ended — Meeting link has expired'
+                        : `Session ${access.state || cls.status}`}
+                    </p>
+                  </div>
+
+                  {canJoin ? (
+                    <Button size="sm" onClick={() => handleJoinClass(cls)}>
+                      {joinedAt ? 'Rejoin Class' : 'Join Class'}
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </Button>
+                  ) : cls.batch_id && (attStatus === 'absent' || cls.status === 'completed' || access.state === 'expired') ? (
+                    <Link to={`/student/batches/${cls.batch_id}`}>
+                      <Button size="sm" variant="outline">View Class Notes</Button>
+                    </Link>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1.5 text-[11px] font-semibold text-slate-500">
+                      {access.state === 'upcoming' ? <Clock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                      {access.state === 'upcoming' ? 'Opens at Start Time' : 'Link Expired'}
+                    </span>
+                  )}
+                </div>
+              </Card>
+            );
+          })}
         </div>
       )}
+
+      {leaves.length > 0 && (
+        <Card className="p-5 space-y-3">
+          <h3 className="font-bold text-[#11156B] flex items-center gap-2"><CalendarOff className="h-4 w-4 text-[#2638A8]" /> My Leave Requests</h3>
+          <div className="divide-y divide-[#EDF1FE]">
+            {leaves.map((l) => (
+              <div key={l.id} className="py-2.5 flex items-center justify-between text-xs">
+                <div>
+                  <p className="font-semibold text-[#11156B]">{l.batch?.name} · {formatDate(l.from_date)} to {formatDate(l.to_date)}</p>
+                  <p className="text-slate-500">{l.reason}{l.response_reason ? ` — Note: ${l.response_reason}` : ''}</p>
+                </div>
+                <Badge status={l.status}>{l.status}</Badge>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {reallocations.length > 0 && (
+        <Card className="p-5 space-y-3">
+          <h3 className="font-bold text-[#11156B] flex items-center gap-2"><RefreshCw className="h-4 w-4 text-[#2638A8]" /> Long-Absence Reallocation & Continuation Requests</h3>
+          <div className="divide-y divide-[#EDF1FE]">
+            {reallocations.map((r) => (
+              <div key={r.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <p className="font-semibold text-[#11156B]">
+                    {r.course?.title} · {r.current_batch?.name} ({formatDate(r.missed_from_date)} to {formatDate(r.missed_to_date)})
+                  </p>
+                  <p className="text-slate-500">{r.reason} — {r.request_details}</p>
+                  {r.target_batch && <p className="text-emerald-700 font-semibold">Reallocated Batch: {r.target_batch.name} ({r.target_batch.batch_code})</p>}
+                  {r.assigned_trainer && <p className="text-emerald-700 font-semibold">Continuation Trainer: {r.assigned_trainer.name}</p>}
+                  {r.admin_notes && <p className="text-slate-500">Super Admin Note: {r.admin_notes}</p>}
+                </div>
+                <Badge status={r.status}>{r.status.replace('_', ' ')}</Badge>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      <Modal open={leaveOpen} onClose={() => setLeaveOpen(false)} title="Apply for Batch Leave">
+        <form onSubmit={submitLeave} className="space-y-3.5">
+          <Select label="Batch" value={leaveForm.batch_id} onChange={(e) => setLeaveForm({ ...leaveForm, batch_id: e.target.value })} required>
+            {batches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.batch_code})</option>)}
+          </Select>
+          <div className="grid grid-cols-2 gap-3">
+            <Input label="From Date" type="date" value={leaveForm.from_date} onChange={(e) => setLeaveForm({ ...leaveForm, from_date: e.target.value })} required />
+            <Input label="To Date" type="date" value={leaveForm.to_date} onChange={(e) => setLeaveForm({ ...leaveForm, to_date: e.target.value })} required />
+          </div>
+          <Textarea label="Leave Reason" rows={3} value={leaveForm.reason} onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })} required />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setLeaveOpen(false)}>Cancel</Button>
+            <Button type="submit" loading={saving}>Submit Leave Request</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={reallocOpen} onClose={() => setReallocOpen(false)} title="Long-Absence Reallocation / Continuation Request" subtitle="If you missed 10–14 days or consecutive sessions, request PCS Super Admin to assign a continuation trainer or suitable batch while preserving your history.">
+        <form onSubmit={submitReallocation} className="space-y-3.5">
+          <Select label="Current Batch" value={reallocForm.current_batch_id} onChange={(e) => setReallocForm({ ...reallocForm, current_batch_id: e.target.value })} required>
+            {batches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.course?.title})</option>)}
+          </Select>
+          <div className="grid grid-cols-2 gap-3">
+            <Input label="Missed From Date" type="date" value={reallocForm.missed_from_date} onChange={(e) => setReallocForm({ ...reallocForm, missed_from_date: e.target.value })} required />
+            <Input label="Missed To Date" type="date" value={reallocForm.missed_to_date} onChange={(e) => setReallocForm({ ...reallocForm, missed_to_date: e.target.value })} required />
+          </div>
+          <Input label="Reason for Missing Classes" placeholder="e.g., Medical emergency / University exams" value={reallocForm.reason} onChange={(e) => setReallocForm({ ...reallocForm, reason: e.target.value })} required />
+          <Textarea label="Request Details" rows={3} placeholder="Explain what topics you missed and whether you need a continuation trainer or batch transfer..." value={reallocForm.request_details} onChange={(e) => setReallocForm({ ...reallocForm, request_details: e.target.value })} required />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setReallocOpen(false)}>Cancel</Button>
+            <Button type="submit" loading={saving}>Submit to Super Admin</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

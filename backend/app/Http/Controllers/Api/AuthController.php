@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Mail\PlatformNotificationMail;
 use App\Models\Company;
 use App\Models\Role;
-use App\Models\SubscriptionPlan;
 use App\Models\User;
 use App\Services\AuditLogService;
 use App\Services\CodeGeneratorService;
@@ -17,243 +16,321 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 
 class AuthController extends Controller
 {
+    /**
+     * Standard portal login strictly for Vendor (Vendor ID), Trainer (Trainer ID), and Student (Student ID).
+     * Super Admin login is handled separately via /api/auth/admin-login.
+     */
     public function login(Request $request): JsonResponse
     {
         $credentials = $request->validate([
-            'email' => ['required', 'email'],
+            'identifier' => ['nullable', 'string', 'max:255'],
+            'login_id' => ['nullable', 'string', 'max:255'],
+            'role' => ['nullable', 'string', 'in:vendor,trainer,student'],
             'password' => ['required', 'string'],
             'remember' => ['sometimes', 'boolean'],
         ]);
 
-        $user = User::with(['role', 'company'])->where('email', $credentials['email'])->first();
+        $rawIdentifier = trim((string) ($credentials['login_id'] ?? $credentials['identifier'] ?? ''));
+        if ($rawIdentifier === '') {
+            return response()->json([
+                'message' => 'Please enter your assigned Login ID (Vendor ID, Trainer ID, or Student ID) and password.',
+            ], 422);
+        }
+
+        if (filter_var($rawIdentifier, FILTER_VALIDATE_EMAIL) !== false) {
+            return response()->json([
+                'message' => 'Vendors, Trainers, and Students must sign in using their assigned Login ID (Vendor ID, Trainer ID, or Student ID), not email.',
+            ], 422);
+        }
+
+        $requestedRole = $credentials['role'] ?? null;
+        $normalizedId = strtoupper($rawIdentifier);
+
+        $user = User::with(['role', 'company'])
+            ->whereRaw('UPPER(user_code) = ?', [$normalizedId])
+            ->first();
+
+        // Allow Vendors to sign in directly with Company Vendor ID (e.g. VND-2026-XXXXX)
+        if (! $user) {
+            $company = Company::whereRaw('UPPER(vendor_code) = ?', [$normalizedId])
+                ->where('company_type', 'vendor')
+                ->first();
+            if ($company) {
+                $user = User::with(['role', 'company'])
+                    ->where('company_id', $company->id)
+                    ->whereHas('role', fn ($q) => $q->where('name', Role::VENDOR))
+                    ->orderBy('id')
+                    ->first();
+            }
+        }
+
+        if ($user && $user->isSuperAdmin()) {
+            return response()->json([
+                'message' => 'Invalid login ID or password.',
+            ], 422);
+        }
 
         if (! $user || ! Hash::check($credentials['password'], $user->password)) {
-            AuditLogService::record('auth.login_failed', "Failed login attempt for {$credentials['email']}.", null, null, User::class, null, ['email' => $credentials['email']], $request);
+            AuditLogService::record('auth.login_failed', "Failed portal login attempt for {$rawIdentifier}.", null, null, User::class, null, ['identifier' => $rawIdentifier], $request);
             return response()->json([
-                'message' => 'Invalid email address or password.',
+                'message' => 'Invalid login ID or password.',
+            ], 422);
+        }
+
+        if ($requestedRole && $user->role?->name !== $requestedRole) {
+            return response()->json([
+                'message' => "This account is registered as {$user->role?->display_name}, not " . ucfirst($requestedRole) . '.',
             ], 422);
         }
 
         if ($user->status !== 'active') {
             return response()->json([
-                'message' => 'Your account is currently ' . $user->status . '. Contact your company administrator.',
+                'message' => 'Your account is currently ' . $user->status . '. Contact your administrator.',
+            ], 403);
+        }
+
+        if (! $user->company || $user->company->status !== 'active') {
+            return response()->json([
+                'message' => 'Your organization account is ' . ($user->company?->status ?? 'inactive') . '. Pending verification or suspended accounts cannot access the portal.',
             ], 403);
         }
 
         $user->update(['last_login_at' => now()]);
         if (! $user->user_code) {
             $prefix = $user->company?->company_type === 'owner' ? 'PCS' : ($user->company?->vendor_code ?? 'VND');
-            $user->update(['user_code' => CodeGeneratorService::userCode($prefix)]);
+            $user->update(['user_code' => CodeGeneratorService::userCode($prefix, $user->role?->name)]);
         }
 
         $tokenName = ($credentials['remember'] ?? false) ? 'pcs-learnsphere-remember' : 'pcs-learnsphere-session';
         $token = $user->createToken($tokenName)->plainTextToken;
 
-        AuditLogService::record('auth.login', "User {$user->email} signed in.", $user->id, $user->company_id, User::class, $user->id, [], $request);
+        AuditLogService::record('auth.login', "User {$user->user_code} ({$user->role?->name}) signed in.", $user->id, $user->company_id, User::class, $user->id, [], $request);
 
         return response()->json([
             'message' => 'Login successful.',
             'token' => $token,
             'user' => $this->formatUser($user->fresh(['role', 'company'])),
-            'redirect_to' => $this->resolveRedirect($user),
+            'redirect_to' => $user->must_change_password ? '/setup-password' : $this->resolveRedirect($user),
         ]);
     }
 
+    /**
+     * Dedicated Super Admin login endpoint (separate from ordinary user login).
+     */
+    public function adminLogin(Request $request): JsonResponse
+    {
+        $credentials = $request->validate([
+            'email' => ['required', 'email', 'max:255'],
+            'password' => ['required', 'string'],
+            'remember' => ['sometimes', 'boolean'],
+        ]);
+
+        $email = strtolower(trim($credentials['email']));
+        $user = User::with(['role', 'company'])
+            ->whereRaw('LOWER(email) = ?', [$email])
+            ->first();
+
+        if (! $user || ! $user->isSuperAdmin() || ! Hash::check($credentials['password'], $user->password)) {
+            AuditLogService::record('auth.admin_login_failed', "Failed admin login attempt for {$email}.", null, null, User::class, null, ['email' => $email], $request);
+            return response()->json([
+                'message' => 'Invalid administrator credentials.',
+            ], 422);
+        }
+
+        if ($user->status !== 'active') {
+            return response()->json([
+                'message' => 'Administrator account is inactive.',
+            ], 403);
+        }
+
+        $user->update(['last_login_at' => now()]);
+        $tokenName = ($credentials['remember'] ?? false) ? 'pcs-admin-remember' : 'pcs-admin-session';
+        $token = $user->createToken($tokenName)->plainTextToken;
+
+        AuditLogService::record('auth.admin_login', "Super Admin {$user->email} signed in.", $user->id, $user->company_id, User::class, $user->id, [], $request);
+
+        return response()->json([
+            'message' => 'Administrator login successful.',
+            'token' => $token,
+            'user' => $this->formatUser($user->fresh(['role', 'company'])),
+            'redirect_to' => '/super-admin/dashboard',
+        ]);
+    }
+
+    /**
+     * External Organization / College / Company Vendor Registration.
+     * Saves application as Pending Verification; does NOT activate or issue tokens until Super Admin approves.
+     */
     public function registerVendor(Request $request): JsonResponse
     {
         $data = $request->validate([
             'company_name' => ['required', 'string', 'max:255'],
-            'company_email' => ['required', 'email', 'max:255', 'unique:companies,company_email', 'unique:users,email'],
+            'organization_type' => ['required', Rule::in(['College', 'University', 'Company', 'Institution', 'Training Partner', 'Other'])],
             'contact_person' => ['required', 'string', 'max:255'],
-            'phone' => ['required', 'string', 'max:40'],
+            'designation' => ['required', Rule::in(['Professor', 'HOD', 'Manager', 'Other'])],
+            'company_email' => ['required', 'email', 'max:255', 'unique:companies,company_email', 'unique:users,email'],
+            'phone' => ['required', 'string', 'max:40', 'regex:/^(?=(?:.*\d){10,15})[0-9+\-\s()]+$/'],
             'address' => ['required', 'string', 'max:500'],
-            'registration_number' => ['nullable', 'string', 'max:100'],
-            'gst_number' => ['nullable', 'string', 'max:50'],
-            'password' => ['required', 'confirmed', Password::min(8)],
+            'state' => ['required', 'string', 'max:100'],
+            'district' => ['required', 'string', 'max:100'],
+            'website' => ['nullable', 'url', 'max:255'],
+            'registration_number' => ['required', 'string', 'max:100'],
+            'proof_document' => ['required', 'file', 'mimes:pdf,png,jpg,jpeg,doc,docx', 'max:10240'],
+            'additional_info' => ['nullable', 'string', 'max:2000'],
+        ], [
+            'phone.regex' => 'Please enter a valid contact number containing 10 to 15 digits.',
+            'proof_document.required' => 'Please upload a supporting organization proof document (PDF, JPG, PNG, DOC, or DOCX).',
         ]);
 
-        $vendorRole = Role::where('name', Role::VENDOR)->firstOrFail();
+        $file = $request->file('proof_document');
+        $proofPath = $file->store('vendor_proofs', 'local');
+        $proofName = $file->getClientOriginalName();
 
-        [$company, $user] = DB::transaction(function () use ($data, $vendorRole) {
-            $vendorCode = CodeGeneratorService::vendorCode();
-            $company = Company::create([
-                'vendor_code' => $vendorCode,
-                'company_name' => $data['company_name'],
-                'company_email' => $data['company_email'],
-                'company_type' => 'vendor',
-                'subscription_status' => 'pending',
-                'status' => 'pending',
-                'contact_person' => $data['contact_person'],
-                'phone' => $data['phone'],
-                'address' => $data['address'],
-                'registration_number' => $data['registration_number'] ?? null,
-                'gst_number' => $data['gst_number'] ?? null,
-                'brand_color' => '#2638A8',
-            ]);
+        $company = Company::create([
+            'vendor_code' => null,
+            'company_name' => trim($data['company_name']),
+            'company_email' => strtolower(trim($data['company_email'])),
+            'company_type' => 'vendor',
+            'organization_type' => $data['organization_type'],
+            'subscription_status' => 'pending',
+            'status' => 'pending',
+            'contact_person' => trim($data['contact_person']),
+            'designation' => $data['designation'],
+            'phone' => trim($data['phone']),
+            'address' => trim($data['address']),
+            'state' => trim($data['state']),
+            'district' => trim($data['district']),
+            'website' => $data['website'] ?? null,
+            'registration_number' => trim($data['registration_number']),
+            'proof_document_path' => $proofPath,
+            'proof_document_name' => $proofName,
+            'additional_info' => $data['additional_info'] ?? null,
+            'brand_color' => '#2638A8',
+        ]);
 
-            $user = User::create([
-                'user_code' => CodeGeneratorService::userCode($vendorCode),
-                'company_id' => $company->id,
-                'role_id' => $vendorRole->id,
-                'name' => $data['contact_person'],
-                'email' => $data['company_email'],
-                'phone' => $data['phone'],
-                'job_title' => 'Company Administrator',
-                'password' => Hash::make($data['password']),
-                'status' => 'active',
-                'email_verified_at' => now(),
-            ]);
-
-            return [$company, $user];
-        });
+        $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
 
         TenantAccessService::notifySuperAdmins(
-            'New Vendor Registration',
-            "{$company->company_name} ({$company->vendor_code}) has registered and is awaiting approval.",
+            'New Vendor Verification Request',
+            "{$company->company_name} ({$company->organization_type}) submitted a vendor application for verification.",
             'warning',
             '/super-admin/companies'
         );
 
-        TenantAccessService::sendMailSafe(
-            $user->email,
-            new PlatformNotificationMail(
-                mailSubject: 'PCS LearnSphere — Vendor Registration Received',
-                recipientName: $user->name,
-                heading: 'Vendor Application Received',
-                lines: [
-                    "Your organization {$company->company_name} has been registered on PCS LearnSphere with Vendor ID {$company->vendor_code}.",
-                    'Our PCS Super Admin team will review your registration shortly.',
-                ],
-                actionLabel: 'Check Status',
-                actionUrl: rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/') . '/vendor/pending-approval'
-            )
-        );
-
-        AuditLogService::record('vendor.registered', "Vendor {$company->company_name} registered.", $user->id, $company->id, Company::class, $company->id, [], $request);
-
-        $user->load(['role', 'company']);
-        $token = $user->createToken('pcs-learnsphere-vendor-onboarding')->plainTextToken;
-
-        return response()->json([
-            'message' => 'Vendor registration submitted. Your account is pending Super Admin approval.',
-            'token' => $token,
-            'user' => $this->formatUser($user),
-            'redirect_to' => '/vendor/pending-approval',
-        ], 201);
-    }
-
-    public function registerStudent(Request $request): JsonResponse
-    {
-        $data = $request->validate([
-            'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-            'phone' => ['nullable', 'string', 'max:40'],
-            'company_id' => ['nullable', 'integer', 'exists:companies,id'],
-            'password' => ['required', 'confirmed', Password::min(8)],
-        ]);
-
-        $studentRole = Role::where('name', Role::STUDENT)->firstOrFail();
-
-        if (! empty($data['company_id'])) {
-            $company = Company::where('id', $data['company_id'])
-                ->where('status', 'active')
-                ->first();
-
-            if (! $company) {
-                return response()->json([
-                    'message' => 'Selected company is not active for student registration.',
-                ], 422);
-            }
-
-            if ($quotaError = TenantAccessService::checkVendorQuota($company, 'student')) {
-                return response()->json(['message' => $quotaError], 422);
-            }
-        } else {
-            $company = Company::where('company_type', 'owner')->firstOrFail();
+        $superAdmins = User::whereHas('role', fn ($q) => $q->where('name', Role::SUPER_ADMIN))
+            ->where('status', 'active')
+            ->get();
+        foreach ($superAdmins as $admin) {
+            TenantAccessService::sendMailSafe(
+                $admin->email,
+                new PlatformNotificationMail(
+                    mailSubject: "PCS LearnSphere — New Vendor Application: {$company->company_name}",
+                    recipientName: $admin->name,
+                    heading: 'Vendor Verification Required',
+                    lines: [
+                        "{$company->company_name} ({$company->organization_type}) has submitted a vendor registration application.",
+                        "Contact: {$company->contact_person} ({$company->designation}) · {$company->company_email} · {$company->phone}",
+                        "Location: {$company->district}, {$company->state} · Registration ID: {$company->registration_number}",
+                    ],
+                    actionLabel: 'Review Vendor Application',
+                    actionUrl: "{$frontendUrl}/super-admin/companies",
+                    highlightBox: "Organization: {$company->company_name}\nType: {$company->organization_type}\nStatus: Pending Verification"
+                ),
+                'vendor_registration_submitted',
+                ['company_id' => $company->id, 'recipient_user_id' => $admin->id, 'related_type' => Company::class, 'related_id' => $company->id]
+            );
         }
 
-        $prefix = $company->company_type === 'owner' ? 'PCS' : ($company->vendor_code ?? 'VND');
-
-        $user = User::create([
-            'user_code' => CodeGeneratorService::userCode($prefix),
-            'company_id' => $company->id,
-            'role_id' => $studentRole->id,
-            'name' => $data['name'],
-            'email' => $data['email'],
-            'phone' => $data['phone'] ?? null,
-            'job_title' => 'Learner',
-            'password' => Hash::make($data['password']),
-            'status' => 'active',
-            'email_verified_at' => now(),
-        ]);
-
-        $user->load(['role', 'company']);
-        $token = $user->createToken('pcs-learnsphere-student')->plainTextToken;
-
-        TenantAccessService::notify(
-            $user->id,
-            'Welcome to PCS LearnSphere',
-            "Your learner account ({$user->user_code}) under {$company->company_name} is ready. Explore courses to begin!",
-            'success',
-            '/student/catalog',
-            $company->id,
-            true
+        $applicantMail = TenantAccessService::sendMailSafe(
+            $company->company_email,
+            new PlatformNotificationMail(
+                mailSubject: 'PCS LearnSphere — Vendor Application Received (Pending Verification)',
+                recipientName: $company->contact_person,
+                heading: 'Application Submitted Successfully',
+                lines: [
+                    "Thank you for registering {$company->company_name} on PCS LearnSphere.",
+                    'Your application and supporting organization proof document are currently Pending Verification by PCS Super Admin.',
+                    'Once approved, you will receive your unique Vendor ID and secure login setup credentials via email.',
+                ],
+                highlightBox: "Organization: {$company->company_name}\nStatus: Pending Verification\nRegistration Number: {$company->registration_number}"
+            ),
+            'vendor_application_acknowledgement',
+            ['company_id' => $company->id, 'related_type' => Company::class, 'related_id' => $company->id]
         );
 
-        AuditLogService::record('student.registered', "Student {$user->email} registered under {$company->company_name}.", $user->id, $company->id, User::class, $user->id, [], $request);
+        AuditLogService::record('vendor.application_submitted', "Vendor application submitted by {$company->company_name} ({$company->company_email}).", null, $company->id, Company::class, $company->id, [], $request);
 
         return response()->json([
-            'message' => 'Student registration successful.',
-            'token' => $token,
-            'user' => $this->formatUser($user),
-            'redirect_to' => '/student/dashboard',
+            'message' => 'Your organization registration has been submitted and is pending Super Admin verification. You will receive your Vendor ID and login instructions by email once approved.',
+            'application' => [
+                'id' => $company->id,
+                'company_name' => $company->company_name,
+                'organization_type' => $company->organization_type,
+                'status' => $company->status,
+            ],
+            'email_delivery' => $applicantMail,
         ], 201);
     }
 
+    /**
+     * Non-enumerating Forgot Password request for all roles.
+     * Issues a single-use, expiring (60 min) token via email.
+     */
     public function forgotPassword(Request $request): JsonResponse
     {
         $data = $request->validate([
             'email' => ['required', 'email'],
         ]);
 
-        $user = User::where('email', $data['email'])->first();
-        if ($user) {
+        $email = strtolower(trim($data['email']));
+        $user = User::with(['role', 'company'])
+            ->whereRaw('LOWER(email) = ?', [$email])
+            ->first();
+
+        if ($user && $user->status === 'active') {
             $plainToken = Str::random(48);
             DB::table('password_reset_tokens')->updateOrInsert(
                 ['email' => $user->email],
                 ['token' => Hash::make($plainToken), 'created_at' => now()]
             );
 
+            $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
+            $resetLink = "{$frontendUrl}/forgot-password?email=" . urlencode($user->email) . '&token=' . urlencode($plainToken);
+
             TenantAccessService::sendMailSafe(
                 $user->email,
                 new PlatformNotificationMail(
-                    mailSubject: 'PCS LearnSphere — Password Reset Verification Token',
+                    mailSubject: 'PCS LearnSphere — Password Reset Verification',
                     recipientName: $user->name,
                     heading: 'Password Reset Requested',
                     lines: [
-                        'We received a request to reset your PCS LearnSphere password. This verification token expires in 60 minutes.',
-                        'If you did not request this reset, you may safely ignore this email.',
+                        'We received a request to reset your PCS LearnSphere password. This single-use verification token expires in 60 minutes.',
+                        'Use the reset link or copy the verification token below on the Forgot Password page.',
                     ],
                     actionLabel: 'Reset Password',
-                    actionUrl: rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/') . '/forgot-password',
+                    actionUrl: $resetLink,
                     highlightBox: "Verification Token:\n{$plainToken}"
-                )
+                ),
+                'password_reset',
+                [
+                    'company_id' => $user->company_id,
+                    'recipient_user_id' => $user->id,
+                    'related_type' => User::class,
+                    'related_id' => $user->id,
+                ]
             );
 
             AuditLogService::record('auth.password_reset_requested', "Password reset requested for {$user->email}.", $user->id, $user->company_id, User::class, $user->id, [], $request);
-
-            return response()->json([
-                'message' => 'Password reset instructions have been sent to your registered email address.',
-                'reset_token_preview' => app()->environment('local', 'testing') ? $plainToken : null,
-            ]);
         }
 
+        // Always return identical non-enumerating response
         return response()->json([
-            'message' => 'If an account with that email exists, password reset instructions have been issued.',
+            'message' => 'If an account with that email exists, password reset instructions have been sent.',
         ]);
     }
 
@@ -265,26 +342,69 @@ class AuthController extends Controller
             'password' => ['required', 'confirmed', Password::min(8)],
         ]);
 
-        $record = DB::table('password_reset_tokens')->where('email', $data['email'])->first();
+        $email = strtolower(trim($data['email']));
+        $record = DB::table('password_reset_tokens')
+            ->whereRaw('LOWER(email) = ?', [$email])
+            ->first();
+
         if (! $record || ! Hash::check($data['token'], $record->token)) {
             return response()->json(['message' => 'Invalid or expired password reset token.'], 422);
         }
 
         if ($record->created_at && Carbon::parse($record->created_at)->addMinutes(60)->isPast()) {
-            DB::table('password_reset_tokens')->where('email', $data['email'])->delete();
+            DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [$email])->delete();
             return response()->json(['message' => 'Password reset token has expired. Please request a new one.'], 422);
         }
 
-        $user = User::where('email', $data['email'])->firstOrFail();
+        $user = User::whereRaw('LOWER(email) = ?', [$email])->firstOrFail();
         $user->update([
             'password' => Hash::make($data['password']),
             'must_change_password' => false,
         ]);
-        DB::table('password_reset_tokens')->where('email', $data['email'])->delete();
+
+        // Single-use token cleanup and revoke old sessions
+        DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [$email])->delete();
+        $user->tokens()->delete();
 
         AuditLogService::record('auth.password_reset', "Password reset completed for {$user->email}.", $user->id, $user->company_id, User::class, $user->id, [], $request);
 
         return response()->json(['message' => 'Your password has been updated. You can now sign in.']);
+    }
+
+    /**
+     * Mandatory first-login password setup when an account was provisioned with temporary credentials.
+     */
+    public function setupFirstPassword(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user->must_change_password) {
+            return response()->json([
+                'message' => 'Password setup is only available on first login with temporary credentials. Use Forgot Password to reset your password.',
+            ], 403);
+        }
+
+        $data = $request->validate([
+            'password' => ['required', 'confirmed', Password::min(8)],
+        ]);
+
+        if (Hash::check($data['password'], $user->password)) {
+            return response()->json([
+                'message' => 'Please choose a new password different from your temporary password.',
+            ], 422);
+        }
+
+        $user->update([
+            'password' => Hash::make($data['password']),
+            'must_change_password' => false,
+        ]);
+
+        AuditLogService::record('auth.first_password_setup', "First-login password set for {$user->user_code}.", $user->id, $user->company_id, User::class, $user->id, [], $request);
+
+        return response()->json([
+            'message' => 'Password setup completed. Welcome to PCS LearnSphere!',
+            'user' => $this->formatUser($user->fresh(['role', 'company'])),
+            'redirect_to' => $this->resolveRedirect($user),
+        ]);
     }
 
     public function me(Request $request): JsonResponse
@@ -295,7 +415,7 @@ class AuthController extends Controller
         return response()->json([
             'user' => $this->formatUser($user),
             'unread_notifications' => $unreadCount,
-            'redirect_to' => $this->resolveRedirect($user),
+            'redirect_to' => $user->must_change_password ? '/setup-password' : $this->resolveRedirect($user),
         ]);
     }
 
@@ -337,12 +457,18 @@ class AuthController extends Controller
 
     public function updatePassword(Request $request): JsonResponse
     {
+        $user = $request->user()->load('role');
+        if (! $user->isSuperAdmin()) {
+            return response()->json([
+                'message' => 'Password changes in profile are disabled. Please use the Forgot Password flow.',
+            ], 403);
+        }
+
         $data = $request->validate([
             'current_password' => ['required', 'string'],
             'password' => ['required', 'confirmed', Password::min(8)],
         ]);
 
-        $user = $request->user();
         if (! Hash::check($data['current_password'], $user->password)) {
             return response()->json(['message' => 'Current password does not match.'], 422);
         }
@@ -376,25 +502,33 @@ class AuthController extends Controller
         return response()->json(['companies' => $companies]);
     }
 
-    public function publicPlans(): JsonResponse
-    {
-        $plans = SubscriptionPlan::where('is_active', true)->orderBy('price')->get();
-        return response()->json(['plans' => $plans]);
-    }
-
     private function formatUser(User $user): array
     {
+        $user->loadMissing([
+            'institution:id,institution_code,name,institution_type',
+            'course:id,title,course_code',
+        ]);
+
         return [
             'id' => $user->id,
             'user_code' => $user->user_code,
             'name' => $user->name,
             'email' => $user->email,
             'phone' => $user->phone,
+            'college_name' => $user->college_name,
+            'degree' => $user->degree,
+            'purpose_of_joining' => $user->purpose_of_joining,
+            'course_id' => $user->course_id,
+            'course' => $user->course,
             'avatar' => $user->avatar,
             'avatar_url' => $user->avatar ? url('/api/storage/' . ltrim($user->avatar, '/')) : null,
             'job_title' => $user->job_title,
             'bio' => $user->bio,
             'expertise' => $user->expertise,
+            'availability_notes' => $user->availability_notes,
+            'management_type' => $user->management_type ?? 'vendor',
+            'institution_id' => $user->institution_id,
+            'institution' => $user->institution,
             'status' => $user->status,
             'must_change_password' => (bool) $user->must_change_password,
             'last_login_at' => $user->last_login_at,
@@ -412,8 +546,6 @@ class AuthController extends Controller
                 'company_logo_url' => $user->company->company_logo ? url('/api/storage/' . ltrim($user->company->company_logo, '/')) : null,
                 'company_type' => $user->company->company_type,
                 'status' => $user->company->status,
-                'subscription_status' => $user->company->subscription_status,
-                'subscription_expiry' => $user->company->subscription_expiry,
                 'brand_color' => $user->company->brand_color,
             ] : null,
         ];
@@ -428,12 +560,6 @@ class AuthController extends Controller
         }
 
         if ($role === Role::VENDOR) {
-            if (in_array($user->company?->status, ['pending', 'rejected', 'suspended'], true)) {
-                return '/vendor/pending-approval';
-            }
-            if ($user->company?->subscription_status !== 'active') {
-                return '/vendor/subscription';
-            }
             return '/vendor/dashboard';
         }
 

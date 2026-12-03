@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Building2, Calendar, Layers, Plus, UserPlus, Users } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Building2, Calendar, Eye, Layers, Plus, UserPlus, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -9,59 +10,74 @@ import { ErrorState } from '../../components/ui/ErrorState';
 import { Input, Select } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
+import { ProgressBar } from '../../components/ui/ProgressBar';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
+const WEEK_DAYS = ['Sat', 'Sun'];
+
 export function BatchesPage() {
   const { user } = useAuth();
-  const isAdmin = user?.role === 'super_admin' || user?.role === 'vendor';
+  const isAdmin = user?.role === 'super_admin';
+  const basePath =
+    user?.role === 'super_admin'
+      ? '/super-admin'
+      : user?.role === 'vendor'
+      ? '/vendor'
+      : user?.role === 'trainer'
+      ? '/trainer'
+      : '/student';
 
   const [batches, setBatches] = useState([]);
   const [courses, setCourses] = useState([]);
-  const [trainers, setTrainers] = useState([]);
+  const [eligibleTrainers, setEligibleTrainers] = useState([]);
+  const [eligibleStudents, setEligibleStudents] = useState([]);
   const [companies, setCompanies] = useState([]);
+  const [institutions, setInstitutions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [detailBatch, setDetailBatch] = useState(null);
-  const [detailEnrollments, setDetailEnrollments] = useState([]);
-  const [trainerModalBatch, setTrainerModalBatch] = useState(null);
-  const [selectedTrainers, setSelectedTrainers] = useState([]);
+  const [studentSearch, setStudentSearch] = useState('');
   const [saving, setSaving] = useState(false);
 
   const [form, setForm] = useState({
     course_id: '',
     name: '',
     batch_type: 'single_company',
-    schedule_summary: 'Mon / Wed / Fri · 7:00 PM IST',
-    start_date: '',
+    institution_id: '',
+    start_date: new Date().toISOString().slice(0, 10),
     end_date: '',
+    class_days: ['Sat', 'Sun'],
+    start_time: '10:00',
+    end_time: '11:30',
+    timezone: 'Asia/Kolkata',
+    platform: 'google_meet',
+    meeting_url: '',
     max_capacity: '50',
     trainer_ids: [],
     company_ids: [],
+    student_ids: [],
   });
 
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const reqs = [api.get('/batches'), api.get('/courses')];
-      if (isAdmin) {
-        reqs.push(api.get('/instructors'));
-      }
+      const reqs = [api.get('/batches'), api.get('/courses', { params: user?.role === 'vendor' ? { catalog: 1 } : {} })];
       if (user?.role === 'super_admin') {
         reqs.push(api.get('/super-admin/companies'));
+        reqs.push(api.get('/super-admin/institutions'));
       }
       const res = await Promise.all(reqs);
       setBatches(res[0].data.batches || []);
       const courseList = res[1].data.courses || [];
       setCourses(courseList);
       setForm((p) => (!p.course_id && courseList.length ? { ...p, course_id: String(courseList[0].id) } : p));
-      if (isAdmin && res[2]) setTrainers(res[2].data.instructors || []);
-      if (user?.role === 'super_admin' && res[3]) setCompanies(res[3].data.companies || []);
+      if (user?.role === 'super_admin' && res[2]) setCompanies(res[2].data.companies || []);
+      if (user?.role === 'super_admin' && res[3]) setInstitutions(res[3].data.institutions || []);
     } catch (err) {
       const msg = getApiErrorMessage(err);
       setError(msg);
@@ -69,26 +85,51 @@ export function BatchesPage() {
     } finally {
       setLoading(false);
     }
-  }, [isAdmin, user?.role]);
+  }, [user?.role]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    if (!isAdmin || !form.course_id) return;
+    Promise.all([
+      api.get('/instructors', { params: { course_id: form.course_id } }),
+      api.get('/batches/eligible-students', { params: { course_id: form.course_id } }),
+    ])
+      .then(([instRes, studRes]) => {
+        setEligibleTrainers(instRes.data.instructors || []);
+        setEligibleStudents(studRes.data.students || []);
+      })
+      .catch(() => {
+        setEligibleTrainers([]);
+        setEligibleStudents([]);
+      });
+  }, [form.course_id, isAdmin]);
+
+  const toggleArr = (field, val) => {
+    setForm((p) => ({
+      ...p,
+      [field]: p[field].includes(val) ? p[field].filter((x) => x !== val) : [...p[field], val],
+    }));
+  };
+
   const handleCreateBatch = async (e) => {
     e.preventDefault();
     setSaving(true);
     try {
-      await api.post('/batches', {
+      const { data } = await api.post('/batches', {
         ...form,
         course_id: Number(form.course_id),
+        institution_id: form.institution_id ? Number(form.institution_id) : null,
         max_capacity: Number(form.max_capacity),
         trainer_ids: form.trainer_ids.map(Number),
         company_ids: form.company_ids.map(Number),
+        student_ids: form.student_ids.map(Number),
       });
-      toast.success('Batch & group discussion room created.');
+      toast.success(data.message);
       setCreateOpen(false);
-      setForm((p) => ({ ...p, name: '', trainer_ids: [], company_ids: [] }));
+      setForm((p) => ({ ...p, name: '', institution_id: '', trainer_ids: [], company_ids: [], student_ids: [], meeting_url: '' }));
       loadData();
     } catch (err) {
       toast.error(getApiErrorMessage(err));
@@ -97,33 +138,14 @@ export function BatchesPage() {
     }
   };
 
-  const openBatchDetails = async (batch) => {
-    try {
-      const { data } = await api.get(`/batches/${batch.id}`);
-      setDetailBatch(data.batch);
-      setDetailEnrollments(data.enrollments || []);
-    } catch (err) {
-      toast.error(getApiErrorMessage(err));
+  const visibleStudentsForForm = eligibleStudents.filter((s) => {
+    if (form.batch_type === 'single_company' && user?.role === 'vendor' && Number(s.company_id) !== Number(user.company_id)) {
+      return false;
     }
-  };
-
-  const saveTrainers = async (e) => {
-    e.preventDefault();
-    if (!trainerModalBatch) return;
-    setSaving(true);
-    try {
-      await api.post(`/batches/${trainerModalBatch.id}/trainers`, {
-        trainer_ids: selectedTrainers.map(Number),
-      });
-      toast.success('Batch trainers updated.');
-      setTrainerModalBatch(null);
-      loadData();
-    } catch (err) {
-      toast.error(getApiErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  };
+    const q = studentSearch.trim().toLowerCase();
+    if (q && !`${s.name} ${s.user_code} ${s.company?.company_name || ''}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
 
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadData} />;
@@ -131,9 +153,9 @@ export function BatchesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Dashboard', to: '/' }, { label: 'Batches & Cohorts' }]}
+        breadcrumbs={[{ label: 'Dashboard', to: `${basePath}/dashboard` }, { label: 'Batches & Cohorts' }]}
         title="Batch Management"
-        subtitle="Manage single-company and cross-company learning cohorts with multi-trainer allocations."
+        subtitle="Manage single-company and cross-company student batches with course-eligible trainers, schedules, chat, and attendance."
         actions={
           isAdmin && (
             <Button onClick={() => setCreateOpen(true)}>
@@ -148,250 +170,199 @@ export function BatchesPage() {
         <EmptyState
           icon={Layers}
           title="No batches found"
-          description="Create a cohort batch to group learners and assign one or more trainers."
-          action={
-            isAdmin && (
-              <Button onClick={() => setCreateOpen(true)}>
-                <Plus className="h-4 w-4" />
-                Create Batch
-              </Button>
-            )
-          }
+          description="Create a batch to group enrolled students, assign qualified trainers, and unlock live classes and batch chat."
+          action={isAdmin && <Button onClick={() => setCreateOpen(true)}><Plus className="h-4 w-4" />Create First Batch</Button>}
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {batches.map((b) => (
-            <Card key={b.id} hover className="p-5 space-y-4">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-[11px] font-bold text-[#4F6BED]">{b.batch_code}</span>
-                    <Badge tone={b.batch_type === 'cross_company' ? 'purple' : 'blue'}>
-                      {b.batch_type === 'cross_company' ? 'Mixed Cross-Company' : 'Single Company'}
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+          {batches.map((batch) => (
+            <Card key={batch.id} hover className="p-5 flex flex-col justify-between space-y-4">
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <Badge tone={batch.batch_type === 'cross_company' || batch.batch_type === 'institution' ? 'navy' : 'blue'}>
+                      {batch.batch_type === 'cross_company'
+                        ? 'Cross-Company Cohort'
+                        : batch.batch_type === 'institution'
+                        ? (batch.institution?.name || 'Institution / Internship')
+                        : 'Single Company'}
                     </Badge>
+                    <Link to={`${basePath}/batches/${batch.id}`} className="block mt-2 font-display text-lg font-extrabold text-[#11156B] hover:text-[#2638A8] hover:underline">
+                      {batch.name}
+                    </Link>
+                    <p className="text-xs font-mono text-[#4F6BED]">{batch.batch_code} · {batch.course?.title}</p>
                   </div>
-                  <h3 className="mt-1.5 font-display text-base font-extrabold text-[#11156B]">{b.name}</h3>
-                  <p className="text-xs font-semibold text-[#2638A8]">{b.course?.title}</p>
+                  <Badge status={batch.status}>{batch.status}</Badge>
                 </div>
-                <Badge status={b.status}>{b.status}</Badge>
-              </div>
 
-              <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#F6F8FC] p-3 text-xs text-slate-600">
-                <div className="flex items-center gap-1.5">
-                  <Calendar className="h-3.5 w-3.5 text-[#4F6BED]" />
-                  <span>{formatDate(b.start_date)}</span>
+                <div className="space-y-1.5 text-xs text-slate-600">
+                  <p className="flex items-center gap-1.5">
+                    <Building2 className="h-3.5 w-3.5 text-[#4F6BED]" />
+                    <span>{batch.participating_companies?.map((c) => c.company_name).join(', ') || batch.owner_company?.company_name}</span>
+                  </p>
+                  <p className="flex items-center gap-1.5">
+                    <Calendar className="h-3.5 w-3.5 text-[#4F6BED]" />
+                    <span>{formatDate(batch.start_date)} · {batch.schedule_summary || 'Flexible'}</span>
+                  </p>
+                  <p className="flex items-center gap-1.5">
+                    <Users className="h-3.5 w-3.5 text-[#4F6BED]" />
+                    <span>{batch.visible_students_count ?? batch.enrollments_count} / {batch.max_capacity} students · {batch.live_classes_count} sessions</span>
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Trainers: <span className="font-semibold text-[#11156B]">{batch.trainers?.map((t) => t.name).join(', ') || 'Unassigned'}</span>
+                  </p>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <Users className="h-3.5 w-3.5 text-[#4F6BED]" />
-                  <span>
-                    {b.enrollments_count || 0} / {b.max_capacity} Learners
-                  </span>
-                </div>
-              </div>
 
-              <div className="space-y-1.5 text-xs">
-                <p className="font-semibold text-[#11156B]">
-                  Trainers ({b.trainers?.length || 0}):{' '}
-                  <span className="font-normal text-slate-600">
-                    {b.trainers?.map((t) => t.name).join(', ') || 'Unassigned'}
-                  </span>
-                </p>
-                <p className="font-semibold text-[#11156B]">
-                  Participating Companies:{' '}
-                  <span className="font-normal text-slate-600">
-                    {b.participating_companies?.map((c) => c.company_name).join(', ') || b.owner_company?.company_name}
-                  </span>
-                </p>
+                <ProgressBar value={batch.course_completion_percent || 0} label="Session Completion" />
               </div>
 
               <div className="flex flex-wrap gap-2 border-t border-[#EDF1FE] pt-3">
-                <Button size="sm" variant="outline" onClick={() => openBatchDetails(b)}>
-                  <Building2 className="h-3.5 w-3.5" />
-                  Inspect Cohort
-                </Button>
-                {isAdmin && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      setTrainerModalBatch(b);
-                      setSelectedTrainers((b.trainers || []).map((t) => String(t.id)));
-                    }}
-                  >
-                    <UserPlus className="h-3.5 w-3.5" />
-                    Assign Trainers
+                <Link to={`${basePath}/batches/${batch.id}`} className="flex-1">
+                  <Button size="sm" variant="primary" className="w-full">
+                    <Eye className="h-3.5 w-3.5" /> Open Batch Details
                   </Button>
-                )}
+                </Link>
               </div>
             </Card>
           ))}
         </div>
       )}
 
-      {/* Create Batch Modal */}
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create Learning Batch" maxWidth="max-w-xl">
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create Training Batch" subtitle="Supports single-company and cross-company student cohorts." maxWidth="max-w-3xl">
         <form onSubmit={handleCreateBatch} className="space-y-4">
-          <Select label="Course" value={form.course_id} onChange={(e) => setForm({ ...form, course_id: e.target.value })} required>
-            {courses.map((c) => (
-              <option key={c.id} value={c.id}>{c.title}</option>
-            ))}
-          </Select>
-
-          <Input label="Batch Name" placeholder="e.g. Q1 Enterprise Cloud Cohort" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Select label="Batch Type" value={form.batch_type} onChange={(e) => setForm({ ...form, batch_type: e.target.value })}>
-              <option value="single_company">Single Company Batch</option>
-              {user?.role === 'super_admin' && <option value="cross_company">Cross-Company Mixed Batch</option>}
+            <Input label="Batch Name" placeholder="e.g. Python Enterprise Batch A" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+            <Select label="Course" value={form.course_id} onChange={(e) => setForm({ ...form, course_id: e.target.value, trainer_ids: [], student_ids: [] })} required>
+              {courses.map((c) => <option key={c.id} value={c.id}>{c.title} ({c.course_code || ''})</option>)}
             </Select>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <Select label="Batch Type" value={form.batch_type} onChange={(e) => setForm({ ...form, batch_type: e.target.value })}>
+              <option value="single_company">Single Company</option>
+              <option value="cross_company">Cross-Company Mixed Batch</option>
+              {user?.role === 'super_admin' && <option value="institution">College / Internship Batch</option>}
+            </Select>
+            {user?.role === 'super_admin' && form.batch_type === 'institution' && (
+              <Select label="Institution / Program" value={form.institution_id} onChange={(e) => setForm({ ...form, institution_id: e.target.value })}>
+                <option value="">Direct PCS Program</option>
+                {institutions.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.institution_code})</option>)}
+              </Select>
+            )}
+            <Input label="Start Date" type="date" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })} required />
+            <Input label="Planned End Date" type="date" value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })} />
             <Input label="Max Capacity" type="number" min="1" value={form.max_capacity} onChange={(e) => setForm({ ...form, max_capacity: e.target.value })} />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input label="Start Date" type="date" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })} required />
-            <Input label="End Date" type="date" value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })} />
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <Input label="Start Time" type="time" value={form.start_time} onChange={(e) => setForm({ ...form, start_time: e.target.value })} />
+            <Input label="End Time" type="time" value={form.end_time} onChange={(e) => setForm({ ...form, end_time: e.target.value })} />
+            <Select label="Time Zone" value={form.timezone} onChange={(e) => setForm({ ...form, timezone: e.target.value })}>
+              <option value="Asia/Kolkata">Asia/Kolkata (IST)</option>
+              <option value="UTC">UTC</option>
+              <option value="America/New_York">America/New_York</option>
+              <option value="Europe/London">Europe/London</option>
+            </Select>
+            <Select label="Live Platform" value={form.platform} onChange={(e) => setForm({ ...form, platform: e.target.value })}>
+              <option value="zoom">Zoom</option>
+              <option value="google_meet">Google Meet</option>
+            </Select>
           </div>
 
-          <Input label="Schedule Summary" value={form.schedule_summary} onChange={(e) => setForm({ ...form, schedule_summary: e.target.value })} />
+          <Input label="Class Meeting Link (Optional)" placeholder="https://zoom.us/j/... or https://meet.google.com/..." value={form.meeting_url} onChange={(e) => setForm({ ...form, meeting_url: e.target.value })} />
 
-          {trainers.length > 0 && (
+          <div>
+            <label className="block text-xs font-semibold text-[#171A35] mb-1.5">Class Days (Saturday & Sunday Only)</label>
+            <div className="flex flex-wrap gap-2">
+              {WEEK_DAYS.map((day) => (
+                <button
+                  key={day}
+                  type="button"
+                  onClick={() => toggleArr('class_days', day)}
+                  className={`rounded-lg px-3 py-1 text-xs font-semibold border cursor-pointer ${
+                    form.class_days.includes(day) ? 'bg-[#2638A8] text-white border-[#2638A8]' : 'bg-white text-slate-600 border-[#d8dff8]'
+                  }`}
+                >
+                  {day === 'Sat' ? 'Saturday (Sat)' : 'Sunday (Sun)'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-[#171A35] mb-1.5">Assign Trainers (Multi-select)</label>
-              <div className="max-h-32 overflow-y-auto rounded-xl border border-[#d8dff8] p-2.5 space-y-1.5 bg-[#F8FAFF]">
-                {trainers.map((t) => (
-                  <label key={t.id} className="flex items-center gap-2 text-xs cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={form.trainer_ids.includes(String(t.id))}
-                      onChange={(e) => {
-                        const id = String(t.id);
-                        setForm((p) => ({
-                          ...p,
-                          trainer_ids: e.target.checked
-                            ? [...p.trainer_ids, id]
-                            : p.trainer_ids.filter((x) => x !== id),
-                        }));
-                      }}
-                    />
-                    <span className="font-medium text-[#11156B]">{t.name}</span>
-                    <span className="text-slate-400">({t.expertise || t.email})</span>
-                  </label>
-                ))}
+              <label className="block text-xs font-semibold text-[#171A35] mb-1">Course-Eligible Trainers</label>
+              <div className="max-h-32 overflow-y-auto rounded-xl border border-[#d8dff8] bg-[#F8FAFF] p-2.5 space-y-1">
+                {eligibleTrainers.length === 0 ? (
+                  <p className="text-xs text-rose-600">No trainers mapped to this course yet.</p>
+                ) : (
+                  eligibleTrainers.map((t) => (
+                    <label key={t.id} className="flex items-center gap-2 text-xs cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={form.trainer_ids.includes(String(t.id))}
+                        onChange={() => toggleArr('trainer_ids', String(t.id))}
+                      />
+                      <span className="font-semibold text-[#11156B]">{t.name}</span>
+                      <span className="text-slate-400">({t.user_code})</span>
+                    </label>
+                  ))
+                )}
               </div>
             </div>
-          )}
 
-          {form.batch_type === 'cross_company' && companies.length > 0 && (
-            <div>
-              <label className="block text-xs font-semibold text-[#171A35] mb-1.5">Participating Companies</label>
-              <div className="max-h-32 overflow-y-auto rounded-xl border border-[#d8dff8] p-2.5 space-y-1.5 bg-[#F8FAFF]">
-                {companies.map((c) => (
-                  <label key={c.id} className="flex items-center gap-2 text-xs cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={form.company_ids.includes(String(c.id))}
-                      onChange={(e) => {
-                        const id = String(c.id);
-                        setForm((p) => ({
-                          ...p,
-                          company_ids: e.target.checked
-                            ? [...p.company_ids, id]
-                            : p.company_ids.filter((x) => x !== id),
-                        }));
-                      }}
-                    />
-                    <span className="font-medium text-[#11156B]">{c.company_name}</span>
-                  </label>
-                ))}
+            {user?.role === 'super_admin' && form.batch_type === 'cross_company' && (
+              <div>
+                <label className="block text-xs font-semibold text-[#171A35] mb-1">Participating Companies</label>
+                <div className="max-h-32 overflow-y-auto rounded-xl border border-[#d8dff8] bg-[#F8FAFF] p-2.5 space-y-1">
+                  {companies.map((c) => (
+                    <label key={c.id} className="flex items-center gap-2 text-xs cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={form.company_ids.includes(String(c.id))}
+                        onChange={() => toggleArr('company_ids', String(c.id))}
+                      />
+                      <span>{c.company_name}</span>
+                    </label>
+                  ))}
+                </div>
               </div>
+            )}
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-semibold text-[#171A35]">Select Students to Enroll in Batch ({form.student_ids.length} selected)</label>
+              <input
+                type="text"
+                placeholder="Filter students..."
+                value={studentSearch}
+                onChange={(e) => setStudentSearch(e.target.value)}
+                className="rounded-lg border border-[#d8dff8] px-2.5 py-1 text-xs"
+              />
             </div>
-          )}
+            <div className="max-h-36 overflow-y-auto rounded-xl border border-[#d8dff8] bg-[#F8FAFF] p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {visibleStudentsForForm.map((s) => (
+                <label key={s.id} className="flex items-center gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.student_ids.includes(String(s.id))}
+                    onChange={() => toggleArr('student_ids', String(s.id))}
+                  />
+                  <span className="truncate font-medium text-[#11156B]">{s.name}</span>
+                  <span className="text-[10px] text-slate-400 truncate">({s.user_code} · {s.company?.company_name})</span>
+                </label>
+              ))}
+            </div>
+          </div>
 
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
-            <Button type="submit" loading={saving}>Create Batch</Button>
+            <Button type="submit" loading={saving}>
+              <UserPlus className="h-4 w-4" /> Create Batch & Notify
+            </Button>
           </div>
         </form>
-      </Modal>
-
-      {/* Assign Trainers Modal */}
-      <Modal
-        open={Boolean(trainerModalBatch)}
-        onClose={() => setTrainerModalBatch(null)}
-        title="Assign Batch Trainers"
-        subtitle={trainerModalBatch?.name}
-      >
-        <form onSubmit={saveTrainers} className="space-y-4">
-          <div className="max-h-56 overflow-y-auto rounded-xl border border-[#d8dff8] p-3 space-y-2 bg-[#F8FAFF]">
-            {trainers.map((t) => (
-              <label key={t.id} className="flex items-center gap-2 text-xs cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={selectedTrainers.includes(String(t.id))}
-                  onChange={(e) => {
-                    const id = String(t.id);
-                    setSelectedTrainers((prev) =>
-                      e.target.checked ? [...prev, id] : prev.filter((x) => x !== id)
-                    );
-                  }}
-                />
-                <span className="font-semibold text-[#11156B]">{t.name}</span>
-                <span className="text-slate-500">· {t.expertise || t.email}</span>
-              </label>
-            ))}
-          </div>
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setTrainerModalBatch(null)}>Cancel</Button>
-            <Button type="submit" loading={saving}>Save Trainers</Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Batch Detail Modal */}
-      <Modal
-        open={Boolean(detailBatch)}
-        onClose={() => setDetailBatch(null)}
-        title={detailBatch?.name || 'Batch Details'}
-        subtitle={`${detailBatch?.batch_code || ''} · ${detailBatch?.course?.title || ''}`}
-        maxWidth="max-w-2xl"
-      >
-        {detailBatch && (
-          <div className="space-y-4 text-xs">
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 rounded-xl bg-[#F6F8FC] p-3.5">
-              <div>
-                <p className="text-slate-500">Schedule</p>
-                <p className="font-semibold text-[#11156B]">{detailBatch.schedule_summary || 'Flexible'}</p>
-              </div>
-              <div>
-                <p className="text-slate-500">Dates</p>
-                <p className="font-semibold text-[#11156B]">{formatDate(detailBatch.start_date)} → {formatDate(detailBatch.end_date)}</p>
-              </div>
-              <div>
-                <p className="text-slate-500">Type</p>
-                <p className="font-semibold capitalize text-[#11156B]">{detailBatch.batch_type?.replace('_', ' ')}</p>
-              </div>
-            </div>
-
-            <div>
-              <h4 className="font-bold text-[#11156B] mb-2">Enrolled Cohort Learners ({detailEnrollments.length})</h4>
-              {detailEnrollments.length === 0 ? (
-                <p className="text-slate-500">No students placed in this batch yet.</p>
-              ) : (
-                <div className="max-h-56 overflow-y-auto divide-y divide-[#EDF1FE] rounded-xl border border-[#E2E7FB]">
-                  {detailEnrollments.map((en) => (
-                    <div key={en.id} className="flex items-center justify-between px-3 py-2.5">
-                      <div>
-                        <p className="font-semibold text-[#11156B]">{en.user?.name}</p>
-                        <p className="text-[11px] text-slate-500">{en.company?.company_name} · {en.user?.user_code}</p>
-                      </div>
-                      <Badge status={en.status}>{en.progress_percent}%</Badge>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
       </Modal>
     </div>
   );

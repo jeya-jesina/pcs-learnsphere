@@ -15,6 +15,9 @@ class VendorSubscription extends Model
         'starts_at',
         'ends_at',
         'payment_reference',
+        'assigned_by',
+        'expiry_notified_at',
+        'notes',
     ];
 
     protected function casts(): array
@@ -23,6 +26,7 @@ class VendorSubscription extends Model
             'amount' => 'decimal:2',
             'starts_at' => 'datetime',
             'ends_at' => 'datetime',
+            'expiry_notified_at' => 'datetime',
         ];
     }
 

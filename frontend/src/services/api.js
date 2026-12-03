@@ -27,21 +27,12 @@ api.interceptors.response.use(
       localStorage.removeItem('pcs_user');
       if (
         currentPath !== '/login' &&
+        currentPath !== '/admin/login' &&
         !currentPath.startsWith('/register') &&
         currentPath !== '/forgot-password' &&
         !currentPath.startsWith('/verify/')
       ) {
         window.location.href = '/login';
-      }
-    } else if (status === 403 && error.response?.data?.subscription_expired) {
-      const rawUser = localStorage.getItem('pcs_user');
-      try {
-        const parsed = rawUser ? JSON.parse(rawUser) : null;
-        if (parsed?.role === 'vendor' && window.location.pathname !== '/vendor/subscription') {
-          window.location.href = '/vendor/subscription';
-        }
-      } catch {
-        // ignore JSON parse error
       }
     }
     return Promise.reject(error);

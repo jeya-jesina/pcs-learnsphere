@@ -7,21 +7,27 @@ use App\Models\Assignment;
 use App\Models\AssignmentSubmission;
 use App\Models\Attendance;
 use App\Models\Batch;
+use App\Models\BatchNote;
 use App\Models\Certificate;
+use App\Models\ClassCompletionUpdate;
 use App\Models\Company;
+use App\Models\CompanyCourseOffering;
 use App\Models\Course;
+use App\Models\CourseFeedback;
 use App\Models\DailyTask;
 use App\Models\DailyTaskSubmission;
 use App\Models\Enrollment;
+use App\Models\Institution;
 use App\Models\LessonProgress;
 use App\Models\LiveClass;
-use App\Models\Payment;
 use App\Models\QuizAttempt;
 use App\Models\Role;
+use App\Models\StudentLeave;
+use App\Models\StudentReallocationRequest;
 use App\Models\TrainerAssignment;
+use App\Models\TrainerLeave;
 use App\Models\TrainerRequest;
 use App\Models\User;
-use App\Models\VendorSubscription;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -36,8 +42,6 @@ class DashboardController extends Controller
         $companyId = $request->integer('company_id') ?: null;
 
         $coursesQuery = Course::query();
-        $paymentsQuery = Payment::where('status', 'completed');
-        $pendingPaymentsQuery = Payment::where('status', 'pending');
         $usersQuery = User::query();
         $enrollmentsQuery = Enrollment::query();
         $batchesQuery = Batch::query();
@@ -45,8 +49,6 @@ class DashboardController extends Controller
 
         if ($companyId) {
             $coursesQuery->where('company_id', $companyId);
-            $paymentsQuery->where('company_id', $companyId);
-            $pendingPaymentsQuery->where('company_id', $companyId);
             $usersQuery->where('company_id', $companyId);
             $enrollmentsQuery->where('company_id', $companyId);
             $batchesQuery->where('owner_company_id', $companyId);
@@ -55,27 +57,59 @@ class DashboardController extends Controller
 
         $totalCompanies = Company::where('company_type', 'vendor')->count();
         $activeVendors = Company::where('company_type', 'vendor')->where('status', 'active')->count();
-        $pendingVendors = Company::where('company_type', 'vendor')->where('status', 'pending')->count();
+        $pendingVendorApplications = Company::where('company_type', 'vendor')->where('status', 'pending')->count();
+        $suspendedVendors = Company::where('company_type', 'vendor')->where('status', 'suspended')->count();
+
         $totalTrainers = (clone $usersQuery)->where('role_id', $trainerRoleId)->count();
         $totalStudents = (clone $usersQuery)->where('role_id', $studentRoleId)->count();
+        $pcsStudentsCount = User::where('role_id', $studentRoleId)
+            ->whereHas('company', fn ($q) => $q->where('company_type', 'owner'))
+            ->count();
+        $vendorStudentsCount = User::where('role_id', $studentRoleId)
+            ->whereHas('company', fn ($q) => $q->where('company_type', 'vendor'))
+            ->count();
+        $institutionStudents = User::where('role_id', $studentRoleId)
+            ->whereIn('management_type', ['institution', 'super_admin_managed'])
+            ->count();
+        $institutionsCount = Institution::where('status', 'active')->count();
+        $pendingClassUpdates = ClassCompletionUpdate::where('review_status', 'submitted')->count();
+        $pendingReallocationRequests = StudentReallocationRequest::whereIn('status', ['pending', 'under_review'])->count();
+        $pendingTrainerLeaves = TrainerLeave::where('status', 'pending')->count();
+
         $totalCourses = (clone $coursesQuery)->count();
         $activeCourses = (clone $coursesQuery)->where('status', 'published')->count();
+        $totalBatches = (clone $batchesQuery)->count();
         $activeBatches = (clone $batchesQuery)->where('status', 'active')->count();
+        $upcomingSchedules = LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'trainer:id,name'])
+            ->whereIn('status', ['scheduled', 'rescheduled', 'live'])
+            ->where('scheduled_at', '>=', now()->subHours(2))
+            ->orderBy('scheduled_at')
+            ->take(6)
+            ->get();
+        $activeClasses = LiveClass::whereIn('status', ['scheduled', 'rescheduled', 'live'])->count();
+
         $pendingEnrollmentRequests = (clone $enrollmentsQuery)->whereIn('status', ['pending', 'under_review', 'trainer_required'])->count();
+        $totalEnrollments = (clone $enrollmentsQuery)->count();
         $completedStudents = (clone $enrollmentsQuery)->where('status', 'completed')->count();
+        $overallProgress = (int) round((clone $enrollmentsQuery)->avg('progress_percent') ?? 0);
+        $completionRate = $totalEnrollments > 0 ? (int) round(($completedStudents / $totalEnrollments) * 100) : 0;
+
+        $attTotal = Attendance::count();
+        $attPresent = Attendance::whereIn('status', ['present', 'late'])->count();
+        $attendanceRate = $attTotal > 0 ? (int) round(($attPresent / $attTotal) * 100) : 0;
+
+        $totalTasks = DailyTask::count();
+        $completedTaskSubs = DailyTaskSubmission::whereIn('status', ['submitted', 'completed', 'graded', 'reviewed'])->count();
+        $avgTaskMarks = round((float) (DailyTaskSubmission::whereNotNull('marks')->avg('marks') ?? 0), 1);
         $certificatesIssued = $certificatesQuery->count();
-        $totalRevenue = (float) $paymentsQuery->sum('amount');
-        $pendingPaymentsAmount = (float) $pendingPaymentsQuery->sum('amount');
+
+        $feedbackSubmitted = CourseFeedback::whereNotNull('submitted_at')->count();
+        $avgCourseRating = round((float) (CourseFeedback::whereNotNull('submitted_at')->avg('course_rating') ?? 0), 2);
 
         $recentRegistrations = Company::where('company_type', 'vendor')
             ->latest()
             ->take(6)
-            ->get(['id', 'vendor_code', 'company_name', 'company_email', 'status', 'subscription_status', 'contact_person', 'created_at']);
-
-        $subscriptionAnalytics = VendorSubscription::with(['company:id,company_name', 'plan:id,name,billing_cycle'])
-            ->latest()
-            ->take(8)
-            ->get();
+            ->get(['id', 'vendor_code', 'company_name', 'company_email', 'status', 'contact_person', 'created_at']);
 
         $trainerRequestStats = [
             'pending' => TrainerRequest::where('status', 'pending')->count(),
@@ -84,15 +118,21 @@ class DashboardController extends Controller
             'rejected' => TrainerRequest::where('status', 'rejected')->count(),
         ];
 
-        $revenueByCompany = Company::query()
-            ->withSum(['payments as revenue' => fn ($q) => $q->where('status', 'completed')], 'amount')
-            ->withCount('courses')
+        $recentTrainerRequests = TrainerRequest::with(['company:id,company_name', 'course:id,title', 'assignment.trainer:id,name'])
+            ->latest()
+            ->take(6)
+            ->get();
+
+        $companyLearningChart = Company::query()
+            ->where('company_type', 'vendor')
+            ->withCount(['enrollments as active_learners_count' => fn ($q) => $q->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)])
             ->withCount(['enrollments as completed_enrollments_count' => fn ($q) => $q->where('status', 'completed')])
+            ->withCount('batches')
             ->get()
             ->map(fn (Company $c) => [
                 'name' => strlen($c->company_name) > 18 ? substr($c->company_name, 0, 18) . '...' : $c->company_name,
-                'revenue' => (float) ($c->revenue ?? 0),
-                'courses' => $c->courses_count,
+                'learners' => $c->active_learners_count,
+                'batches' => $c->batches_count,
                 'completed' => $c->completed_enrollments_count,
             ]);
 
@@ -106,34 +146,46 @@ class DashboardController extends Controller
                 'avg_progress' => (int) round(Enrollment::where('course_id', $c->id)->avg('progress_percent') ?? 0),
             ]);
 
-        $recentPayments = Payment::with(['company:id,company_name', 'user:id,name,email', 'course:id,title'])
-            ->latest()
-            ->take(6)
-            ->get();
-
         return response()->json([
             'stats' => [
                 'total_companies' => $totalCompanies,
                 'active_vendors' => $activeVendors,
-                'pending_vendors' => $pendingVendors,
+                'pending_vendor_applications' => $pendingVendorApplications,
+                'suspended_vendors' => $suspendedVendors,
                 'total_trainers' => $totalTrainers,
                 'total_students' => $totalStudents,
+                'pcs_students' => $pcsStudentsCount,
+                'vendor_students' => $vendorStudentsCount,
+                'institution_students' => $institutionStudents,
+                'institutions_count' => $institutionsCount,
+                'pending_class_updates' => $pendingClassUpdates,
+                'pending_reallocation_requests' => $pendingReallocationRequests,
+                'pending_trainer_leaves' => $pendingTrainerLeaves,
                 'total_courses' => $totalCourses,
                 'active_courses' => $activeCourses,
+                'total_batches' => $totalBatches,
                 'active_batches' => $activeBatches,
+                'active_classes' => $activeClasses,
                 'pending_enrollment_requests' => $pendingEnrollmentRequests,
+                'total_enrollments' => $totalEnrollments,
                 'completed_students' => $completedStudents,
+                'overall_progress' => $overallProgress,
+                'completion_rate' => $completionRate,
+                'attendance_rate' => $attendanceRate,
+                'total_tasks' => $totalTasks,
+                'completed_task_submissions' => $completedTaskSubs,
+                'avg_task_marks' => $avgTaskMarks,
                 'certificates_issued' => $certificatesIssued,
-                'total_revenue' => $totalRevenue,
-                'pending_payments' => $pendingPaymentsAmount,
+                'feedback_submitted' => $feedbackSubmitted,
+                'average_course_rating' => $avgCourseRating,
                 'pending_trainer_requests' => $trainerRequestStats['pending'],
             ],
             'recent_registrations' => $recentRegistrations,
-            'subscription_analytics' => $subscriptionAnalytics,
             'trainer_request_analytics' => $trainerRequestStats,
-            'revenue_chart' => $revenueByCompany,
+            'recent_trainer_requests' => $recentTrainerRequests,
+            'upcoming_schedules' => $upcomingSchedules,
+            'company_chart' => $companyLearningChart,
             'course_enrollment_chart' => $courseEnrollmentChart,
-            'recent_payments' => $recentPayments,
         ]);
     }
 
@@ -148,36 +200,57 @@ class DashboardController extends Controller
         $totalTrainers = User::where('company_id', $companyId)->where('role_id', $trainerRoleId)->count();
         $sharedTrainers = TrainerAssignment::where('company_id', $companyId)->whereIn('status', ['assigned', 'active'])->count();
         $totalStudents = User::where('company_id', $companyId)->where('role_id', $studentRoleId)->count();
-        $activeCourses = Course::where('company_id', $companyId)->where('status', 'published')->count();
-        $totalCourses = Course::where('company_id', $companyId)->count();
-        $activeBatches = Batch::where(fn ($q) => $q->where('owner_company_id', $companyId)->orWhereHas('participatingCompanies', fn ($sub) => $sub->where('companies.id', $companyId)))
-            ->where('status', 'active')
+
+        $offeredIds = CompanyCourseOffering::where('company_id', $companyId)->where('is_enabled', true)->pluck('course_id');
+        $availableCourses = Course::with(['category:id,name', 'trainers:id,name'])
+            ->where('status', 'published')
+            ->where(fn ($q) => $q->where('is_public', true)->orWhereIn('id', $offeredIds)->orWhere('company_id', $companyId))
+            ->latest()
+            ->take(8)
+            ->get();
+
+        $activeCoursesCount = Course::where('status', 'published')
+            ->where(fn ($q) => $q->where('is_public', true)->orWhereIn('id', $offeredIds)->orWhere('company_id', $companyId))
             ->count();
+
+        $companyBatchIds = Batch::where('owner_company_id', $companyId)
+            ->orWhereHas('participatingCompanies', fn ($sub) => $sub->where('companies.id', $companyId))
+            ->pluck('id');
+        $activeBatches = Batch::whereIn('id', $companyBatchIds)->where('status', 'active')->count();
 
         $totalEnrollments = Enrollment::where('company_id', $companyId)->count();
         $pendingEnrollmentRequests = Enrollment::where('company_id', $companyId)->whereIn('status', ['pending', 'under_review', 'trainer_required'])->count();
         $completedEnrollments = Enrollment::where('company_id', $companyId)->where('status', 'completed')->count();
         $avgCompletion = (int) round(Enrollment::where('company_id', $companyId)->avg('progress_percent') ?? 0);
 
-        $activeSubscription = VendorSubscription::with('plan')
-            ->where('company_id', $companyId)
-            ->where('status', 'active')
-            ->latest()
-            ->first();
+        $companyAttTotal = Attendance::where('company_id', $companyId)->count();
+        $companyAttPresent = Attendance::where('company_id', $companyId)->whereIn('status', ['present', 'late'])->count();
+        $attendanceRate = $companyAttTotal > 0 ? (int) round(($companyAttPresent / $companyAttTotal) * 100) : 0;
 
-        $trainerRequests = TrainerRequest::where('company_id', $companyId)
-            ->orWhere('provider_company_id', $companyId)
-            ->latest()
-            ->take(5)
+        $tasksCompleted = DailyTaskSubmission::where('company_id', $companyId)
+            ->whereIn('status', ['submitted', 'completed', 'graded', 'reviewed'])
+            ->count();
+        $avgTaskMarks = round((float) (DailyTaskSubmission::where('company_id', $companyId)->whereNotNull('marks')->avg('marks') ?? 0), 1);
+
+        $upcomingClasses = LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'trainer:id,name'])
+            ->whereIn('batch_id', $companyBatchIds)
+            ->whereIn('status', ['scheduled', 'rescheduled', 'live'])
+            ->where('scheduled_at', '>=', now()->subHours(2))
+            ->orderBy('scheduled_at')
+            ->take(6)
             ->get();
 
-        $enrollmentChart = Course::where('company_id', $companyId)
-            ->withCount('enrollments')
-            ->get()
-            ->map(fn (Course $course) => [
-                'name' => strlen($course->title) > 20 ? substr($course->title, 0, 20) . '...' : $course->title,
-                'enrollments' => $course->enrollments_count,
-            ]);
+        $trainerRequests = TrainerRequest::with(['course:id,title', 'batch:id,name,batch_code', 'assignment.trainer:id,name'])
+            ->where('company_id', $companyId)
+            ->orWhere('provider_company_id', $companyId)
+            ->latest()
+            ->take(6)
+            ->get();
+
+        $enrollmentChart = $availableCourses->map(fn (Course $course) => [
+            'name' => strlen($course->title) > 20 ? substr($course->title, 0, 20) . '...' : $course->title,
+            'enrollments' => Enrollment::where('course_id', $course->id)->where('company_id', $companyId)->count(),
+        ]);
 
         $recentStudents = User::where('company_id', $companyId)
             ->where('role_id', $studentRoleId)
@@ -191,17 +264,21 @@ class DashboardController extends Controller
                 'total_trainers' => $totalTrainers,
                 'shared_trainers' => $sharedTrainers,
                 'total_students' => $totalStudents,
-                'active_courses' => $activeCourses,
-                'total_courses' => $totalCourses,
+                'active_courses' => $activeCoursesCount,
+                'total_batches' => $companyBatchIds->count(),
                 'active_batches' => $activeBatches,
                 'total_enrollments' => $totalEnrollments,
                 'pending_enrollment_requests' => $pendingEnrollmentRequests,
+                'pending_trainer_requests' => $trainerRequests->where('status', 'pending')->count(),
                 'completed_enrollments' => $completedEnrollments,
                 'average_completion' => $avgCompletion,
+                'attendance_rate' => $attendanceRate,
+                'tasks_completed' => $tasksCompleted,
+                'avg_task_marks' => $avgTaskMarks,
                 'certificates_issued' => Certificate::where('company_id', $companyId)->where('status', 'valid')->count(),
-                'total_payments' => (float) Payment::where('company_id', $companyId)->where('status', 'completed')->sum('amount'),
             ],
-            'active_subscription' => $activeSubscription,
+            'available_courses' => $availableCourses,
+            'upcoming_classes' => $upcomingClasses,
             'trainer_requests' => $trainerRequests,
             'enrollment_chart' => $enrollmentChart,
             'recent_students' => $recentStudents,
@@ -217,7 +294,7 @@ class DashboardController extends Controller
         $batchIds = TenantAccessService::trainerBatchIds($trainer);
 
         $coursesQuery = Course::with(['company:id,company_name', 'category:id,name'])
-            ->withCount(['enrollments', 'modules', 'lessons', 'batches'])
+            ->withCount(['modules', 'lessons'])
             ->whereIn('id', $courseIds);
 
         if ($companyId) {
@@ -225,33 +302,40 @@ class DashboardController extends Controller
         }
 
         $courses = $coursesQuery->get();
-        $filteredCourseIds = $courses->pluck('id');
 
-        $totalStudents = Enrollment::whereIn('course_id', $filteredCourseIds)
+        $batches = Batch::with(['course:id,title', 'ownerCompany:id,company_name', 'institution:id,name'])
+            ->whereIn('id', $batchIds)
+            ->withCount(['enrollments' => fn ($q) => $q->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)])
+            ->latest()
+            ->get();
+
+        $totalStudents = Enrollment::whereIn('batch_id', $batchIds)
             ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
             ->distinct('user_id')
             ->count('user_id');
 
         $upcomingClasses = LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'company:id,company_name'])
-            ->where('trainer_id', $trainer->id)
+            ->where(fn ($q) => $q->where('trainer_id', $trainer->id)->orWhere('replacement_trainer_id', $trainer->id)->orWhereIn('batch_id', $batchIds))
             ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
             ->where('scheduled_at', '>=', now()->subHours(2))
             ->orderBy('scheduled_at')
             ->take(6)
             ->get();
 
-        $pendingSubmissions = AssignmentSubmission::with(['assignment:id,title,course_id,max_score', 'student:id,name,email'])
-            ->whereHas('assignment', fn ($q) => $q->whereIn('course_id', $filteredCourseIds))
+        $pendingSubmissions = AssignmentSubmission::with(['assignment:id,title,course_id,max_score', 'student:id,user_code,name'])
+            ->whereIn('student_id', Enrollment::whereIn('batch_id', $batchIds)->pluck('user_id'))
             ->where('status', 'submitted')
             ->latest()
             ->take(8)
             ->get();
 
-        $pendingTaskSubmissions = DailyTaskSubmission::whereHas('task', fn ($q) => $q->whereIn('course_id', $filteredCourseIds))
-            ->where('status', 'submitted')
+        $pendingTaskSubmissions = DailyTaskSubmission::whereHas('task', fn ($q) => $q->whereIn('batch_id', $batchIds))
+            ->whereIn('status', ['submitted', 'late'])
             ->count();
 
-        $attendanceSummary = Attendance::whereIn('course_id', $filteredCourseIds)
+        $recentNotesCount = BatchNote::whereIn('batch_id', $batchIds)->count();
+
+        $attendanceSummary = Attendance::whereIn('batch_id', $batchIds)
             ->selectRaw('status, count(*) as total')
             ->groupBy('status')
             ->pluck('total', 'status');
@@ -261,25 +345,27 @@ class DashboardController extends Controller
             ->whereIn('status', ['assigned', 'active', 'completed'])
             ->get();
 
-        $courseProgressChart = $courses->map(function (Course $course) {
-            $avgProgress = (int) round(Enrollment::where('course_id', $course->id)->avg('progress_percent') ?? 0);
+        $batchProgressChart = $batches->map(function (Batch $batch) {
+            $avgProgress = (int) round(Enrollment::where('batch_id', $batch->id)->avg('progress_percent') ?? 0);
             return [
-                'name' => strlen($course->title) > 18 ? substr($course->title, 0, 18) . '...' : $course->title,
+                'name' => strlen($batch->name) > 18 ? substr($batch->name, 0, 18) . '...' : $batch->name,
                 'progress' => $avgProgress,
-                'students' => $course->enrollments_count,
+                'students' => $batch->enrollments_count,
             ];
         });
 
         return response()->json([
             'stats' => [
                 'assigned_courses' => $courses->count(),
-                'assigned_batches' => $batchIds->count(),
+                'assigned_batches' => $batches->count(),
                 'assigned_companies' => $assignedCompanies->pluck('company_id')->unique()->count(),
                 'total_students' => $totalStudents,
                 'upcoming_classes' => $upcomingClasses->count(),
                 'pending_evaluations' => $pendingSubmissions->count() + $pendingTaskSubmissions,
+                'notes_shared' => $recentNotesCount,
             ],
             'courses' => $courses,
+            'batches' => $batches,
             'assigned_companies' => $assignedCompanies,
             'upcoming_classes' => $upcomingClasses,
             'pending_submissions' => $pendingSubmissions,
@@ -287,39 +373,49 @@ class DashboardController extends Controller
                 'present' => (int) ($attendanceSummary['present'] ?? 0),
                 'absent' => (int) ($attendanceSummary['absent'] ?? 0),
                 'late' => (int) ($attendanceSummary['late'] ?? 0),
-                'excused' => (int) ($attendanceSummary['excused'] ?? 0),
+                'excused' => (int) (($attendanceSummary['excused'] ?? 0) + ($attendanceSummary['on_leave'] ?? 0)),
             ],
-            'course_progress_chart' => $courseProgressChart,
+            'course_progress_chart' => $batchProgressChart,
         ]);
     }
 
     public function student(Request $request): JsonResponse
     {
-        $student = $request->user()->load('company');
+        $student = $request->user()->load(['company', 'institution:id,institution_code,name,institution_type']);
 
         $allEnrollments = Enrollment::with([
             'course.category:id,name',
             'course.instructor:id,name',
             'course.company:id,company_name',
-            'batch:id,name,batch_code,schedule_summary',
+            'batch' => fn ($q) => $q->with(['trainers:id,user_code,name', 'institution:id,name']),
         ])
             ->where('user_id', $student->id)
             ->latest('updated_at')
             ->get();
 
-        $enrollments = $allEnrollments->filter(fn ($e) => in_array($e->status, TenantAccessService::ACTIVE_ENROLLMENT_STATUSES, true))->values();
-        $pendingRequests = $allEnrollments->filter(fn ($e) => in_array($e->status, ['pending', 'under_review', 'trainer_required', 'trainer_confirmed', 'awaiting_payment'], true))->values();
+        $enrollments = $allEnrollments->filter(fn ($e) => in_array($e->status, TenantAccessService::ACTIVE_ENROLLMENT_STATUSES, true) && ! empty($e->batch_id))->values();
+        $pendingRequests = $allEnrollments->filter(fn ($e) => in_array($e->status, ['pending', 'under_review', 'trainer_required', 'trainer_confirmed'], true))->values();
 
-        $enrolledCourseIds = $enrollments->pluck('course_id');
+        $enrolledCourseIds = $enrollments->pluck('course_id')->unique();
+        $enrolledBatchIds = $enrollments->pluck('batch_id')->filter()->unique();
 
         $continueLearning = $enrollments->where('status', '!=', 'completed')->sortByDesc('updated_at')->first();
 
-        $upcomingClasses = LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'trainer:id,name'])
-            ->whereIn('course_id', $enrolledCourseIds)
+        $upcomingClasses = LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'trainer:id,name', 'replacementTrainer:id,name'])
+            ->whereIn('batch_id', $enrolledBatchIds)
             ->where('scheduled_at', '>=', now()->subHours(2))
             ->orderBy('scheduled_at')
-            ->take(5)
-            ->get();
+            ->take(6)
+            ->get()
+            ->map(function (LiveClass $lc) {
+                $arr = $lc->toArray();
+                $access = $lc->accessState();
+                $arr['access_state'] = $access;
+                if (! $access['can_join']) {
+                    $arr['meeting_url'] = null;
+                }
+                return $arr;
+            });
 
         $submittedIds = AssignmentSubmission::where('student_id', $student->id)->pluck('assignment_id');
         $pendingAssignments = Assignment::with('course:id,title')
@@ -329,20 +425,36 @@ class DashboardController extends Controller
             ->take(5)
             ->get();
 
-        $submittedTaskIds = DailyTaskSubmission::where('student_id', $student->id)->pluck('task_id');
-        $pendingTasksCount = DailyTask::whereIn('course_id', $enrolledCourseIds)
+        $submittedTaskIds = DailyTaskSubmission::where('student_id', $student->id)
+            ->whereIn('status', ['submitted', 'late', 'completed', 'graded', 'reviewed'])
+            ->pluck('task_id');
+        $pendingTasksCount = DailyTask::whereIn('batch_id', $enrolledBatchIds)
             ->where('status', 'published')
             ->whereNotIn('id', $submittedTaskIds)
             ->count();
 
+        $notesCount = BatchNote::whereIn('batch_id', $enrolledBatchIds)->count();
+
+        $attTotal = Attendance::where('student_id', $student->id)->whereIn('batch_id', $enrolledBatchIds)->count();
+        $attPresent = Attendance::where('student_id', $student->id)->whereIn('batch_id', $enrolledBatchIds)->whereIn('status', ['present', 'late'])->count();
+        $attendanceRate = $attTotal > 0 ? (int) round(($attPresent / $attTotal) * 100) : 0;
+
         $certificates = Certificate::with('course:id,title')
             ->where('user_id', $student->id)
             ->where('status', 'valid')
+            ->where('released_to_student', true)
             ->latest('issued_at')
             ->get();
 
         $quizAttempts = QuizAttempt::with('quiz:id,title,course_id')
             ->where('student_id', $student->id)
+            ->latest()
+            ->take(5)
+            ->get();
+
+        $recentMarks = DailyTaskSubmission::with('task:id,title,max_marks,batch_id')
+            ->where('student_id', $student->id)
+            ->whereNotNull('marks')
             ->latest()
             ->take(5)
             ->get();
@@ -359,13 +471,16 @@ class DashboardController extends Controller
         return response()->json([
             'stats' => [
                 'enrolled_courses' => $enrollments->count(),
+                'my_batches' => $enrolledBatchIds->count(),
                 'ongoing_courses' => $enrollments->where('status', '!=', 'completed')->count(),
                 'completed_courses' => $enrollments->where('status', 'completed')->count(),
                 'pending_requests' => $pendingRequests->count(),
                 'average_progress' => $avgProgress,
+                'attendance_rate' => $attendanceRate,
                 'learning_hours' => round($learningMinutes / 60, 1),
                 'upcoming_classes' => $upcomingClasses->count(),
                 'pending_assignments' => $pendingAssignments->count() + $pendingTasksCount,
+                'notes_count' => $notesCount,
                 'certificates_count' => $certificates->count(),
             ],
             'continue_learning' => $continueLearning,
@@ -373,6 +488,7 @@ class DashboardController extends Controller
             'pending_requests' => $pendingRequests,
             'upcoming_classes' => $upcomingClasses,
             'pending_assignments' => $pendingAssignments,
+            'recent_marks' => $recentMarks,
             'certificates' => $certificates,
             'recent_quiz_attempts' => $quizAttempts,
             'recent_lessons' => $recentLessons,

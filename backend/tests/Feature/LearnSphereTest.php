@@ -2,16 +2,19 @@
 
 namespace Tests\Feature;
 
+use App\Mail\PlatformNotificationMail;
 use App\Models\Company;
 use App\Models\Course;
 use App\Models\CourseCategory;
 use App\Models\Enrollment;
 use App\Models\Lesson;
-use App\Models\SubscriptionPlan;
-use App\Models\TrainerRequest;
 use App\Models\User;
+use Carbon\Carbon;
 use Database\Seeders\DemoDataSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -27,20 +30,46 @@ class LearnSphereTest extends TestCase
 
     public function test_unified_login_returns_role_specific_redirects(): void
     {
-        $accounts = [
-            ['email' => 'jesipcs@gmail.com', 'redirect' => '/super-admin/dashboard', 'role' => 'super_admin'],
-            ['email' => 'vendor@abc.gmail.com', 'redirect' => '/vendor/dashboard', 'role' => 'vendor'],
-            ['email' => 'arunpcs@gmail.com', 'redirect' => '/trainer/dashboard', 'role' => 'trainer'],
-            ['email' => 'pcsstudent@gmail.com', 'redirect' => '/student/dashboard', 'role' => 'student'],
+        $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
+        $abcVendor = User::where('email', 'vendor@abc.gmail.com')->with('company')->firstOrFail();
+        $arunTrainer = User::where('email', 'arunpcs@gmail.com')->firstOrFail();
+        $pcsStudent = User::where('email', 'pcsstudent@gmail.com')->firstOrFail();
+
+        // Super Admin is blocked from normal user login route and must use /api/auth/admin-login
+        $this->postJson('/api/auth/login', [
+            'login_id' => $superAdmin->email,
+            'role' => 'super_admin',
+            'password' => 'Password@123',
+        ])->assertStatus(422);
+
+        $this->postJson('/api/auth/admin-login', [
+            'email' => $superAdmin->email,
+            'password' => 'Password@123',
+        ])->assertOk()
+            ->assertJsonPath('user.role', 'super_admin')
+            ->assertJsonPath('redirect_to', '/super-admin/dashboard');
+
+        // Vendor, Trainer, Student MUST log in by their role ID (Vendor ID / Trainer ID / Student ID)
+        $idAccounts = [
+            ['login_id' => $abcVendor->company->vendor_code, 'email' => $abcVendor->email, 'redirect' => '/vendor/dashboard', 'role' => 'vendor'],
+            ['login_id' => $arunTrainer->user_code, 'email' => $arunTrainer->email, 'redirect' => '/trainer/dashboard', 'role' => 'trainer'],
+            ['login_id' => $pcsStudent->user_code, 'email' => $pcsStudent->email, 'redirect' => '/student/dashboard', 'role' => 'student'],
         ];
 
-        foreach ($accounts as $acc) {
-            $res = $this->postJson('/api/auth/login', [
-                'email' => $acc['email'],
+        foreach ($idAccounts as $acc) {
+            // Email login must be rejected for Vendor / Trainer / Student
+            $this->postJson('/api/auth/login', [
+                'login_id' => $acc['email'],
+                'role' => $acc['role'],
                 'password' => 'Password@123',
-            ]);
+            ])->assertStatus(422);
 
-            $res->assertOk()
+            // Role ID login succeeds
+            $this->postJson('/api/auth/login', [
+                'login_id' => $acc['login_id'],
+                'role' => $acc['role'],
+                'password' => 'Password@123',
+            ])->assertOk()
                 ->assertJsonPath('user.role', $acc['role'])
                 ->assertJsonPath('redirect_to', $acc['redirect']);
         }
@@ -61,135 +90,225 @@ class LearnSphereTest extends TestCase
         $this->patchJson("/api/vendor/users/{$xyzStudent->id}/status", ['status' => 'inactive'])
             ->assertForbidden();
 
-        // ABC vendor cannot enroll XYZ student
-        $this->postJson('/api/vendor/enrollments', [
-            'user_id' => $xyzStudent->id,
-            'course_id' => $xyzCourse->id,
-        ])->assertForbidden();
+        // Removed vendor enrollment route returns 404/405 & cross-tenant student profile returns 403
+        $this->getJson("/api/vendor/users/{$xyzStudent->id}")->assertForbidden();
 
         // ABC vendor dashboard only returns ABC company stats
         $dash = $this->getJson('/api/vendor/dashboard')->assertOk();
         $this->assertEquals('ABC Technologies', $dash->json('company.company_name'));
     }
 
-    public function test_vendor_registration_approval_and_subscription_activation_flow(): void
+    public function test_vendor_registration_and_suspension_flow(): void
     {
-        $regRes = $this->postJson('/api/auth/register-vendor', [
+        Mail::fake();
+        Storage::fake('local');
+
+        $regRes = $this->post('/api/auth/register-vendor', [
             'company_name' => 'Nova IT Consulting',
+            'organization_type' => 'Company',
             'company_email' => 'admin@novait.com',
             'contact_person' => 'Ramesh Babu',
+            'designation' => 'Manager',
             'phone' => '+91 98400 77777',
             'address' => 'OMR, Chennai',
-            'password' => 'Password@123',
-            'password_confirmation' => 'Password@123',
+            'state' => 'Tamil Nadu',
+            'district' => 'Chennai',
+            'registration_number' => 'U72900TN2026PTC001',
+            'proof_document' => UploadedFile::fake()->create('nova-proof.pdf', 150, 'application/pdf'),
         ]);
 
+        // Vendor registration creates Pending application without activating or issuing token
         $regRes->assertCreated()
-            ->assertJsonPath('redirect_to', '/vendor/pending-approval')
-            ->assertJsonPath('user.company.status', 'pending');
+            ->assertJsonPath('application.status', 'pending');
+        $this->assertArrayNotHasKey('access_token', $regRes->json());
 
         $novaCompany = Company::where('company_email', 'admin@novait.com')->firstOrFail();
-        $novaVendor = User::where('email', 'admin@novait.com')->firstOrFail();
+        $this->assertNull($novaCompany->vendor_code);
+        $this->assertDatabaseMissing('users', ['email' => 'admin@novait.com']);
 
-        // Pending vendor cannot access active vendor dashboard yet
+        // Super Admin reviews proof & approves vendor -> activates + generates VND- code + creates user + sends email
+        $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
+        Sanctum::actingAs($superAdmin);
+        $this->get("/api/super-admin/vendor-applications/{$novaCompany->id}/proof")->assertOk();
+        $this->postJson("/api/super-admin/vendor-applications/{$novaCompany->id}/approve")
+            ->assertOk()
+            ->assertJsonPath('company.status', 'active');
+
+        $novaCompany->refresh();
+        $novaVendor = User::where('email', 'admin@novait.com')->firstOrFail();
+        $this->assertStringStartsWith('VND-', (string) $novaCompany->vendor_code);
+        Mail::assertSent(PlatformNotificationMail::class, fn (PlatformNotificationMail $m) => $m->hasTo('admin@novait.com'));
+
         Sanctum::actingAs($novaVendor);
+        $this->getJson('/api/vendor/dashboard')->assertOk();
+
+        // Super admin can suspend and reactivate vendor
+        Sanctum::actingAs($superAdmin);
+        $this->patchJson("/api/super-admin/companies/{$novaCompany->id}/status", [
+            'status' => 'suspended',
+        ])->assertOk();
+
+        Sanctum::actingAs($novaVendor->fresh());
         $this->getJson('/api/vendor/dashboard')->assertForbidden();
 
-        // Super admin approves vendor
-        $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
         Sanctum::actingAs($superAdmin);
         $this->patchJson("/api/super-admin/companies/{$novaCompany->id}/status", [
             'status' => 'active',
         ])->assertOk();
 
-        // Vendor selects subscription plan & completes test-mode payment
-        $plan = SubscriptionPlan::firstOrFail();
-        Sanctum::actingAs($novaVendor);
-        $this->postJson('/api/vendor/subscriptions/checkout', [
-            'subscription_plan_id' => $plan->id,
-        ])->assertCreated()
-            ->assertJsonPath('company.subscription_status', 'active');
-
-        // Vendor dashboard now accessible
+        Sanctum::actingAs($novaVendor->fresh());
         $this->getJson('/api/vendor/dashboard')->assertOk();
     }
 
     public function test_trainer_sharing_request_and_pcs_trainer_assignment_flow(): void
     {
+        Mail::fake();
         $xyzVendor = User::where('email', 'vendor@xyz.gmail.com')->firstOrFail();
         $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
         $divyaPcs = User::where('email', 'divyapcs@gmail.com')->firstOrFail();
+        $course = Course::firstOrFail();
 
+        // Vendors CANNOT create Trainers or request trainers independently
         Sanctum::actingAs($xyzVendor);
-        $reqRes = $this->postJson('/api/trainer-requests', [
-            'skill_area' => 'AWS & Kubernetes Production Readiness',
-            'student_count' => 30,
-            'preferred_start_date' => now()->addDays(5)->toDateString(),
-            'preferred_end_date' => now()->addDays(25)->toDateString(),
-            'notes' => 'Need PCS senior cloud mentor.',
-        ])->assertCreated();
+        $this->postJson('/api/vendor/users', [
+            'role' => 'trainer',
+            'name' => 'Blocked Vendor Trainer',
+            'email' => 'blocked.tr@xyz.gmail.com',
+        ])->assertForbidden();
 
-        $requestId = $reqRes->json('request.id');
-
+        // Only Super Admin creates PCS Trainers & allocates them to Batches
         Sanctum::actingAs($superAdmin);
-        $assignRes = $this->postJson('/api/trainer-assignments', [
-            'trainer_id' => $divyaPcs->id,
-            'company_id' => $xyzVendor->company_id,
-            'trainer_request_id' => $requestId,
+        $course->trainers()->syncWithoutDetaching([$divyaPcs->id => ['role_type' => 'lead', 'assigned_by' => $superAdmin->id]]);
+        $batch = $this->postJson('/api/batches', [
+            'course_id' => $course->id,
+            'name' => 'PCS Allocated XYZ Batch',
+            'batch_type' => 'single_company',
+            'owner_company_id' => $xyzVendor->company_id,
+            'start_date' => now()->toDateString(),
+            'class_days' => ['Sat', 'Sun'],
+            'trainer_ids' => [$divyaPcs->id],
         ])->assertCreated();
 
-        // PCS trainer stays under PCS while assigned to XYZ Solutions
-        $this->assertEquals($divyaPcs->company_id, $assignRes->json('assignment.trainer_company_id'));
-        $this->assertEquals($xyzVendor->company_id, $assignRes->json('assignment.company_id'));
-        $this->assertEquals('assigned', TrainerRequest::findOrFail($requestId)->status);
+        $batchId = $batch->json('batch.id');
 
-        // Trainer sees XYZ Solutions in their assignments
         Sanctum::actingAs($divyaPcs);
-        $this->getJson('/api/trainer-assignments')
+        $this->getJson('/api/trainer/dashboard')
             ->assertOk()
-            ->assertJsonFragment(['company_id' => $xyzVendor->company_id]);
+            ->assertJsonFragment(['id' => $batchId]);
     }
 
-    public function test_student_registration_payment_course_completion_and_certificate(): void
+    public function test_student_batch_allocation_completion_and_certificate(): void
     {
-        $regRes = $this->postJson('/api/auth/register-student', [
+        Mail::fake();
+        $sat = Carbon::now('Asia/Kolkata')->isSaturday()
+            ? Carbon::now('Asia/Kolkata')->setTime(10, 0)
+            : Carbon::now('Asia/Kolkata')->next(Carbon::SATURDAY)->setTime(10, 0);
+        $this->travelTo($sat);
+
+        $abcVendor = User::where('email', 'vendor@abc.gmail.com')->firstOrFail();
+        $arunTrainer = User::where('email', 'arunpcs@gmail.com')->firstOrFail();
+        $category = CourseCategory::firstOrFail();
+        $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
+
+        Sanctum::actingAs($superAdmin);
+        $courseRes = $this->postJson('/api/courses', [
+            'title' => 'Single-Session Cert Course',
+            'description' => 'Testing confirmed completion & vendor cert delivery.',
+            'category_id' => $category->id,
+            'duration' => '1 Day',
+            'total_days' => 1,
+            'skill_level' => 'beginner',
+            'status' => 'published',
+            'is_public' => true,
+            'trainer_ids' => [$arunTrainer->id],
+            'daily_plan' => [['day_number' => 1, 'title' => 'Day 1 Topic']],
+        ])->assertCreated();
+        $course = Course::findOrFail($courseRes->json('course.id'));
+        $lesson = Lesson::where('course_id', $course->id)->firstOrFail();
+
+        Sanctum::actingAs($abcVendor);
+        $studentRes = $this->postJson('/api/vendor/users', [
             'name' => 'Priya Nair',
-            'email' => 'priya@example.com',
-            'password' => 'Password@123',
-            'password_confirmation' => 'Password@123',
+            'college_name' => 'CEG Guindy',
+            'email' => 'priya@abc.gmail.com',
+            'phone' => '+91 98400 77123',
+            'degree' => 'B.E. ECE',
+            'course_id' => $course->id,
+            'purpose_of_joining' => 'Project',
+            'role' => 'student',
         ])->assertCreated();
 
-        $student = User::where('email', 'priya@example.com')->firstOrFail();
-        $course = Course::where('slug', 'enterprise-laravel-react-architecture')->firstOrFail();
+        $student = User::findOrFail($studentRes->json('user.id'));
 
         Sanctum::actingAs($student);
+        // Removed self-enroll / request routes return 404; lesson self-completion returns 403
+        $this->postJson("/api/lessons/{$lesson->id}/complete")->assertForbidden();
+        $this->postJson('/api/payments/course-order', ['course_id' => $course->id])->assertNotFound();
+        $this->postJson('/api/enrollments/request', ['course_id' => $course->id])->assertNotFound();
 
-        // Student cannot complete lesson before enrollment
-        $lesson = Lesson::where('course_id', $course->id)->firstOrFail();
+        // Only Super Admin allocates Student into a Batch (Sat/Sun) & schedules LiveClass
+        Sanctum::actingAs($superAdmin);
+        $batchRes = $this->postJson('/api/batches', [
+            'course_id' => $course->id,
+            'name' => 'Priya Weekend Batch',
+            'batch_type' => 'single_company',
+            'owner_company_id' => $abcVendor->company_id,
+            'start_date' => $sat->toDateString(),
+            'class_days' => ['Sat', 'Sun'],
+            'start_time' => '10:00',
+            'end_time' => '11:00',
+            'trainer_ids' => [$arunTrainer->id],
+            'student_ids' => [$student->id],
+        ])->assertCreated();
+        $batchId = $batchRes->json('batch.id');
+
+        $lcRes = $this->postJson('/api/live-classes', [
+            'course_id' => $course->id,
+            'batch_id' => $batchId,
+            'lesson_id' => $lesson->id,
+            'trainer_id' => $arunTrainer->id,
+            'title' => 'Day 1 Weekend Live Class',
+            'platform' => 'google_meet',
+            'meeting_url' => 'https://meet.google.com/pri-yan-air1',
+            'scheduled_at' => $sat->format('Y-m-d H:i:s'),
+            'duration_minutes' => 60,
+        ])->assertCreated();
+        $lcId = $lcRes->json('live_class.id');
+
+        // Student cannot self-complete lesson even after enrollment
+        Sanctum::actingAs($student);
         $this->postJson("/api/lessons/{$lesson->id}/complete")->assertForbidden();
 
-        // Create & verify test-mode payment
-        $orderRes = $this->postJson('/api/payments/course-order', [
-            'course_id' => $course->id,
-        ])->assertCreated();
+        // Trainer submits Class Completion Update -> Super Admin confirms -> Certificate issued to Vendor
+        Sanctum::actingAs($arunTrainer);
+        $updRes = $this->postJson("/api/live-classes/{$lcId}/class-update", [
+            'records' => [['student_id' => $student->id, 'status' => 'present']],
+            'mark_topic_completed' => true,
+            'topics_covered' => 'Day 1 Topic',
+            'session_summary' => 'Covered Day 1 in full.',
+        ])->assertOk();
+        $updateId = $updRes->json('class_update.id');
 
-        $this->postJson('/api/payments/course-verify', [
-            'payment_id' => $orderRes->json('order.payment_id'),
-        ])->assertOk()
-            ->assertJsonPath('enrollment.status', 'active');
-
-        // Complete all lessons to earn certificate
-        $lessons = Lesson::where('course_id', $course->id)->get();
-        foreach ($lessons as $item) {
-            $lastRes = $this->postJson("/api/lessons/{$item->id}/complete")->assertOk();
-        }
-
-        $this->assertEquals(100, $lastRes->json('progress_percent'));
-        $this->assertNotNull($lastRes->json('certificate.certificate_number'));
-
-        $this->getJson('/api/certificates')
+        Sanctum::actingAs($superAdmin);
+        $this->patchJson("/api/super-admin/class-updates/{$updateId}/confirm", [
+            'action' => 'confirm',
+            'mark_topic_completed' => true,
+        ])
             ->assertOk()
-            ->assertJsonCount(1, 'certificates');
+            ->assertJsonPath('class_update.review_status', 'confirmed');
+
+        $cert = \App\Models\Certificate::where('user_id', $student->id)->where('course_id', $course->id)->firstOrFail();
+        $this->assertFalse((bool) $cert->released_to_student);
+
+        // Vendor Student doesn't see certificate until Vendor shares it
+        Sanctum::actingAs($student);
+        $this->getJson('/api/certificates')->assertOk()->assertJsonCount(0, 'certificates');
+
+        Sanctum::actingAs($abcVendor);
+        $this->postJson("/api/vendor/certificates/{$cert->id}/share")->assertOk();
+
+        Sanctum::actingAs($student);
+        $this->getJson('/api/certificates')->assertOk()->assertJsonCount(1, 'certificates');
     }
 
     public function test_cannot_escalate_role_or_company_via_profile_update(): void
@@ -212,8 +331,8 @@ class LearnSphereTest extends TestCase
 
     public function test_super_admin_provision_vendor_and_student_enrollment_approval_with_mixed_batch(): void
     {
+        Mail::fake();
         $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
-        $plan = SubscriptionPlan::firstOrFail();
 
         Sanctum::actingAs($superAdmin);
         $compRes = $this->postJson('/api/super-admin/companies', [
@@ -222,96 +341,97 @@ class LearnSphereTest extends TestCase
             'contact_person' => 'Vetri Selvan',
             'phone' => '+91 98400 99999',
             'address' => 'Guindy, Chennai',
-            'subscription_plan_id' => $plan->id,
         ])->assertCreated();
 
         $vetriId = $compRes->json('company.id');
         $this->assertNotNull($compRes->json('company.vendor_code'));
         $this->assertNotNull($compRes->json('vendor_admin.user_code'));
 
-        // Create a trainer in Vetri Technology
+        // Vendors CANNOT create Trainers
         $vetriAdmin = User::where('email', 'admin@vetritech.com')->firstOrFail();
         Sanctum::actingAs($vetriAdmin);
-        $trRes = $this->postJson('/api/vendor/users', [
+        $this->postJson('/api/vendor/users', [
             'role' => 'trainer',
-            'name' => 'Karthik Python Mentor',
-            'email' => 'karthik.py@vetritech.com',
-            'expertise' => 'Python, Django, FastAPI',
-        ])->assertCreated();
+            'name' => 'Blocked Trainer',
+            'email' => 'blocked.py@vetritech.com',
+        ])->assertForbidden();
 
-        $vetriTrainerId = $trRes->json('user.id');
-
-        // PCS Super Admin searches marketplace and requests Vetri Tech trainer
-        Sanctum::actingAs($superAdmin);
-        $mktRes = $this->getJson('/api/trainer-marketplace?skill=Python')->assertOk();
-        $this->assertNotEmpty($mktRes->json('trainers'));
-
-        $reqRes = $this->postJson('/api/trainer-requests', [
-            'provider_company_id' => $vetriId,
-            'requested_trainer_id' => $vetriTrainerId,
-            'skill_area' => 'Enterprise Python',
-            'student_count' => 15,
-            'preferred_start_date' => now()->toDateString(),
-            'preferred_end_date' => now()->addDays(20)->toDateString(),
-        ])->assertCreated();
-
-        $reqId = $reqRes->json('request.id');
-
-        // Vetri Admin approves and allocates their trainer to PCS
-        Sanctum::actingAs($vetriAdmin);
-        $this->patchJson("/api/trainer-requests/{$reqId}/review", [
-            'status' => 'approved',
-        ])->assertOk()->assertJsonPath('request.status', 'assigned');
-
-        // Student-driven enrollment request + admin approval into mixed-company batch
-        $abcStudent = User::where('email', 'abcstudent@gmail.com')->firstOrFail();
+        // Super Admin creates PCS Trainer & mixes PCS + Vendor Students in a single Batch
+        $pcsCompany = Company::where('company_type', 'owner')->firstOrFail();
         $course = Course::where('slug', 'enterprise-laravel-react-architecture')->firstOrFail();
-        $batch = \App\Models\Batch::where('batch_code', 'BCH-PCS-2026-01')->firstOrFail();
-
-        Sanctum::actingAs($abcStudent);
-        $enReq = $this->postJson('/api/enrollments/request', [
-            'course_id' => $course->id,
-        ])->assertCreated()->assertJsonPath('enrollment.status', 'pending');
-
-        $enrollmentId = $enReq->json('enrollment.id');
-
         Sanctum::actingAs($superAdmin);
-        $this->patchJson("/api/enrollments/{$enrollmentId}/review", [
-            'status' => 'active',
-            'batch_id' => $batch->id,
-        ])->assertOk()
-            ->assertJsonPath('enrollment.status', 'active')
-            ->assertJsonPath('enrollment.batch_id', $batch->id);
+        $trRes = $this->postJson('/api/super-admin/users', [
+            'role' => 'trainer',
+            'company_id' => $pcsCompany->id,
+            'name' => 'Karthik Python Mentor',
+            'email' => 'karthik.py@pcs.com',
+            'expertise' => 'Python, Django, FastAPI',
+            'eligible_course_ids' => [$course->id],
+        ])->assertCreated();
+
+        $trainerId = $trRes->json('user.id');
+        $abcStudent = User::where('email', 'abcstudent@gmail.com')->firstOrFail();
+        $pcsStudent = User::where('email', 'pcsstudent@gmail.com')->firstOrFail();
+
+        $batchRes = $this->postJson('/api/batches', [
+            'course_id' => $course->id,
+            'name' => 'Mixed PCS + ABC Weekend Cohort',
+            'batch_type' => 'cross_company',
+            'start_date' => now()->toDateString(),
+            'class_days' => ['Sat', 'Sun'],
+            'trainer_ids' => [$trainerId],
+            'student_ids' => [$abcStudent->id, $pcsStudent->id],
+        ])->assertCreated();
+
+        $batchId = $batchRes->json('batch.id');
+        $this->assertDatabaseHas('enrollments', ['user_id' => $abcStudent->id, 'batch_id' => $batchId, 'status' => 'active']);
+        $this->assertDatabaseHas('enrollments', ['user_id' => $pcsStudent->id, 'batch_id' => $batchId, 'status' => 'active']);
     }
 
     public function test_live_class_zoom_meet_validation_daily_tasks_and_group_chat_isolation(): void
     {
+        $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
         $arunTrainer = User::where('email', 'arunpcs@gmail.com')->firstOrFail();
         $pcsStudent = User::where('email', 'pcsstudent@gmail.com')->firstOrFail();
         $xyzStudent = User::where('email', 'xyzstudent@gmail.com')->firstOrFail();
         $course = Course::where('slug', 'enterprise-laravel-react-architecture')->firstOrFail();
         $batch = \App\Models\Batch::where('batch_code', 'BCH-PCS-2026-01')->firstOrFail();
 
-        Sanctum::actingAs($arunTrainer);
+        $nextSaturday = Carbon::now('Asia/Kolkata')->isSaturday()
+            ? Carbon::now('Asia/Kolkata')->setTime(10, 0)
+            : Carbon::now('Asia/Kolkata')->next(Carbon::SATURDAY)->setTime(10, 0);
 
-        // Non-Zoom/Meet URL must be rejected
+        // Trainer cannot schedule live classes directly
+        Sanctum::actingAs($arunTrainer);
+        $this->postJson('/api/live-classes', [
+            'course_id' => $course->id,
+            'batch_id' => $batch->id,
+            'title' => 'Blocked Trainer Schedule',
+            'platform' => 'google_meet',
+            'meeting_url' => 'https://meet.google.com/aaa-bbbb-ccc',
+            'scheduled_at' => $nextSaturday->format('Y-m-d H:i:s'),
+        ])->assertForbidden();
+
+        // Super Admin schedules: Non-Zoom/Meet URL & weekday dates must be rejected
+        Sanctum::actingAs($superAdmin);
         $this->postJson('/api/live-classes', [
             'course_id' => $course->id,
             'batch_id' => $batch->id,
             'title' => 'Invalid Session',
-            'platform' => 'zoom',
+            'platform' => 'google_meet',
             'meeting_url' => 'https://example.com/fake',
-            'scheduled_at' => now()->addDay()->toIso8601String(),
+            'scheduled_at' => $nextSaturday->format('Y-m-d H:i:s'),
         ])->assertStatus(422);
 
-        // Valid Zoom URL succeeds
+        // Valid Google Meet URL on Saturday succeeds
         $liveRes = $this->postJson('/api/live-classes', [
             'course_id' => $course->id,
             'batch_id' => $batch->id,
+            'trainer_id' => $arunTrainer->id,
             'title' => 'Architecture Deep Dive',
-            'platform' => 'zoom',
-            'meeting_url' => 'https://zoom.us/j/987654321',
-            'scheduled_at' => now()->addDay()->toIso8601String(),
+            'platform' => 'google_meet',
+            'meeting_url' => 'https://meet.google.com/arc-deep-001',
+            'scheduled_at' => $nextSaturday->format('Y-m-d H:i:s'),
         ])->assertCreated();
 
         // Enroll pcsStudent in batch, leave xyzStudent unenrolled
@@ -346,24 +466,20 @@ class LearnSphereTest extends TestCase
         $this->getJson("/api/discussions/{$discussion->id}/messages")->assertForbidden();
     }
 
-    public function test_vendor_quota_enforcement_public_course_restriction_and_certificate_verify(): void
+    public function test_vendor_course_creation_forbidden_public_storage_guard_and_certificate_verify(): void
     {
         $abcVendor = User::where('email', 'vendor@abc.gmail.com')->firstOrFail();
         $cat = CourseCategory::firstOrFail();
 
-        // Vendor cannot publish a public global catalog course directly
+        // Only Super Admin may create courses; Vendors must be blocked (403)
         Sanctum::actingAs($abcVendor);
-        $crsRes = $this->postJson('/api/courses', [
-            'title' => 'Vendor Private Course',
-            'description' => 'Private training',
+        $this->postJson('/api/courses', [
+            'title' => 'Vendor Unauthorized Course',
+            'description' => 'Should be forbidden',
             'category_id' => $cat->id,
             'duration' => '10 Hours',
-            'price' => 0,
             'skill_level' => 'beginner',
-            'is_public' => true,
-        ])->assertCreated();
-
-        $this->assertFalse($crsRes->json('course.is_public'));
+        ])->assertForbidden();
 
         // Protected storage prefixes are blocked from unauthenticated /api/storage
         $this->get('/api/storage/lesson_documents/secret.pdf')->assertNotFound();

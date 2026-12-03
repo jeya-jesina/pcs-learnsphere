@@ -78,15 +78,25 @@ export function AuthProvider({ children }) {
     return data;
   };
 
-  const registerVendor = async (payload) => {
-    const { data } = await api.post('/auth/register-vendor', payload);
+  const adminLogin = async (credentials) => {
+    const { data } = await api.post('/auth/admin-login', credentials);
     persistAuth(data.token, data.user);
     return data;
   };
 
-  const registerStudent = async (payload) => {
-    const { data } = await api.post('/auth/register-student', payload);
-    persistAuth(data.token, data.user);
+  const registerVendor = async (payload) => {
+    const { data } = await api.post('/auth/register-vendor', payload);
+    if (data.token && data.user) {
+      persistAuth(data.token, data.user);
+    }
+    return data;
+  };
+
+  const setupFirstPassword = async (payload) => {
+    const { data } = await api.post('/auth/setup-first-password', payload);
+    if (data.user) {
+      persistAuth(null, data.user);
+    }
     return data;
   };
 
@@ -112,8 +122,9 @@ export function AuthProvider({ children }) {
         unreadNotifications,
         setUnreadNotifications,
         login,
+        adminLogin,
         registerVendor,
-        registerStudent,
+        setupFirstPassword,
         logout,
         refreshMe,
       }}

@@ -17,8 +17,12 @@ class TrainerRequest extends Model
         'requested_trainer_id',
         'skill_area',
         'student_count',
+        'preferred_batch_name',
         'preferred_start_date',
         'preferred_end_date',
+        'preferred_class_days',
+        'preferred_class_time',
+        'expected_duration',
         'notes',
         'status',
         'reviewed_by',
@@ -31,6 +35,7 @@ class TrainerRequest extends Model
         return [
             'preferred_start_date' => 'date',
             'preferred_end_date' => 'date',
+            'preferred_class_days' => 'array',
             'reviewed_at' => 'datetime',
         ];
     }

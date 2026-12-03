@@ -92,11 +92,16 @@ class DemoDataSeeder extends Seeder
         $deltaPending = Company::updateOrCreate(['company_email' => 'ops@deltacloud.io'], [
             'company_name' => 'Delta Cloud Systems',
             'company_type' => 'vendor',
+            'organization_type' => 'Company',
+            'designation' => 'Manager',
             'subscription_status' => 'pending',
             'status' => 'pending',
             'contact_person' => 'Karthik Subramanian',
             'phone' => '+91 98400 40004',
             'address' => 'Hinjewadi IT Park, Pune, India',
+            'state' => 'Maharashtra',
+            'district' => 'Pune',
+            'registration_number' => 'REG-MH-2026-4404',
             'brand_color' => '#2638A8',
         ]);
 
@@ -180,6 +185,9 @@ class DemoDataSeeder extends Seeder
             'role_id' => $studentRole->id,
             'name' => 'Rohan Verma',
             'phone' => '+91 98400 10021',
+            'college_name' => 'Anna University, Chennai',
+            'degree' => 'B.E. Computer Science',
+            'purpose_of_joining' => 'Internship',
             'job_title' => 'Associate Software Engineer',
             'password' => $password,
             'status' => 'active',
@@ -214,6 +222,9 @@ class DemoDataSeeder extends Seeder
             'role_id' => $studentRole->id,
             'name' => 'Ananya Sharma',
             'phone' => '+91 98400 20021',
+            'college_name' => 'PSG College of Technology',
+            'degree' => 'B.Tech Information Technology',
+            'purpose_of_joining' => 'Project',
             'job_title' => 'Cloud Operations Analyst',
             'password' => $password,
             'status' => 'active',
@@ -236,6 +247,9 @@ class DemoDataSeeder extends Seeder
             'role_id' => $studentRole->id,
             'name' => 'Vikram Patel',
             'phone' => '+91 98400 30021',
+            'college_name' => 'SRM Institute of Science and Technology',
+            'degree' => 'MCA',
+            'purpose_of_joining' => 'Internship',
             'job_title' => 'Full Stack Developer',
             'password' => $password,
             'status' => 'active',
@@ -344,8 +358,8 @@ class DemoDataSeeder extends Seeder
 
         PlatformSetting::updateOrCreate(['key' => 'platform_name'], ['value' => 'PCS LearnSphere', 'group' => 'branding']);
 
-        // Backfill vendor_code and user_code safely without altering existing user passwords
-        Company::whereNull('vendor_code')->get()->each(function (Company $company) {
+        // Backfill vendor_code and user_code safely for active companies without altering existing user passwords
+        Company::whereNull('vendor_code')->where('status', 'active')->get()->each(function (Company $company) {
             $company->update([
                 'vendor_code' => $company->company_type === 'owner'
                     ? 'PCS-OWNER'
@@ -353,10 +367,14 @@ class DemoDataSeeder extends Seeder
             ]);
         });
 
-        User::with('company')->whereNull('user_code')->get()->each(function (User $u) {
+        User::with(['company', 'role'])->whereNull('user_code')->get()->each(function (User $u) {
             $prefix = $u->company?->company_type === 'owner' ? 'PCS' : ($u->company?->vendor_code ?? 'VND');
-            $u->update(['user_code' => \App\Services\CodeGeneratorService::userCode($prefix)]);
+            $u->update(['user_code' => \App\Services\CodeGeneratorService::userCode($prefix, $u->role?->name)]);
         });
+
+        User::whereIn('email', ['pcsstudent@gmail.com', 'abcstudent@gmail.com', 'xyzstudent@gmail.com'])
+            ->whereNull('course_id')
+            ->update(['course_id' => $pcsFullStackCourse->id]);
 
         // Seed multi-trainer pivot, company course offering, mixed-company batch, discussion & daily task
         $pcsFullStackCourse->trainers()->syncWithoutDetaching([
@@ -368,7 +386,7 @@ class DemoDataSeeder extends Seeder
             ['company_id' => $abc->id, 'course_id' => $pcsFullStackCourse->id],
             [
                 'custom_fee' => 4999.00,
-                'schedule_summary' => 'Tue / Thu · 7:00 PM IST',
+                'schedule_summary' => 'Sat / Sun · 10:00 AM IST',
                 'requires_approval' => true,
                 'is_enabled' => true,
                 'max_seats' => 40,
@@ -382,7 +400,11 @@ class DemoDataSeeder extends Seeder
                 'owner_company_id' => $pcs->id,
                 'name' => 'Full-Stack Enterprise Cohort (Mixed Companies)',
                 'batch_type' => 'cross_company',
-                'schedule_summary' => 'Mon / Wed / Fri · 6:30 PM IST',
+                'class_days' => ['Sat', 'Sun'],
+                'start_time' => '10:00',
+                'end_time' => '11:30',
+                'timezone' => 'Asia/Kolkata',
+                'schedule_summary' => 'Sat / Sun · 10:00 - 11:30 (Asia/Kolkata)',
                 'start_date' => now()->subDays(5)->toDateString(),
                 'end_date' => now()->addDays(45)->toDateString(),
                 'max_capacity' => 60,

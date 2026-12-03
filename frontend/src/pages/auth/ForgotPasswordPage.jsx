@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, KeyRound, Lock, Mail } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { AuthSplitLayout } from '../../components/auth/AuthSplitLayout';
@@ -10,9 +10,13 @@ import { getApiErrorMessage } from '../../utils/formatters';
 
 export function ForgotPasswordPage() {
   const navigate = useNavigate();
-  const [step, setStep] = useState(1);
-  const [email, setEmail] = useState('');
-  const [token, setToken] = useState('');
+  const [searchParams] = useSearchParams();
+  const initialEmail = searchParams.get('email') || '';
+  const initialToken = searchParams.get('token') || '';
+
+  const [step, setStep] = useState(initialEmail && initialToken ? 2 : 1);
+  const [email, setEmail] = useState(initialEmail);
+  const [token, setToken] = useState(initialToken);
   const [password, setPassword] = useState('');
   const [passwordConfirmation, setPasswordConfirmation] = useState('');
   const [loading, setLoading] = useState(false);
@@ -23,9 +27,6 @@ export function ForgotPasswordPage() {
     try {
       const { data } = await api.post('/auth/forgot-password', { email });
       toast.success(data.message);
-      if (data.reset_token_preview) {
-        setToken(data.reset_token_preview);
-      }
       setStep(2);
     } catch (err) {
       toast.error(getApiErrorMessage(err));
@@ -68,17 +69,17 @@ export function ForgotPasswordPage() {
         </h2>
         <p className="mt-1 text-sm text-[#5c638a]">
           {step === 1
-            ? 'Enter your account email to generate a secure reset token.'
-            : 'Enter the verification token and choose a new password.'}
+            ? 'Enter your registered email address (for Student, Trainer, Vendor, or Super Admin) to receive a secure single-use verification token.'
+            : 'Enter the verification token sent to your email and choose a new password.'}
         </p>
 
         {step === 1 ? (
           <form onSubmit={requestReset} className="mt-5 space-y-4">
             <Input
-              label="Account Email"
+              label="Registered Email"
               type="email"
               icon={Mail}
-              placeholder="you@company.com"
+              placeholder="you@organization.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
@@ -90,8 +91,17 @@ export function ForgotPasswordPage() {
         ) : (
           <form onSubmit={handleReset} className="mt-5 space-y-4">
             <Input
+              label="Registered Email"
+              type="email"
+              icon={Mail}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+            />
+            <Input
               label="Verification Token"
               icon={KeyRound}
+              placeholder="Paste token from email"
               value={token}
               onChange={(e) => setToken(e.target.value)}
               required
@@ -100,6 +110,7 @@ export function ForgotPasswordPage() {
               label="New Password"
               type="password"
               icon={Lock}
+              placeholder="Minimum 8 characters"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
@@ -108,13 +119,19 @@ export function ForgotPasswordPage() {
               label="Confirm Password"
               type="password"
               icon={Lock}
+              placeholder="Repeat new password"
               value={passwordConfirmation}
               onChange={(e) => setPasswordConfirmation(e.target.value)}
               required
             />
-            <Button type="submit" loading={loading} className="w-full py-3">
-              Reset Password
-            </Button>
+            <div className="flex items-center justify-between gap-2">
+              <Button type="button" variant="outline" onClick={() => setStep(1)}>
+                Resend Token
+              </Button>
+              <Button type="submit" loading={loading} className="flex-1 py-3">
+                Reset Password
+              </Button>
+            </div>
           </form>
         )}
       </div>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Building2, CheckCircle2, CreditCard, GraduationCap, Share2, Users, XCircle } from 'lucide-react';
+import { Award, BookOpen, Building2, Calendar, CheckCircle2, GraduationCap, Layers, Share2, Star, Users } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import toast from 'react-hot-toast';
 import { Badge } from '../components/ui/Badge';
@@ -12,7 +12,7 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { PageLoader } from '../components/ui/Skeleton';
 import { StatCard } from '../components/ui/StatCard';
 import api from '../services/api';
-import { formatCurrency, formatDate, getApiErrorMessage } from '../utils/formatters';
+import { formatDate, getApiErrorMessage } from '../utils/formatters';
 
 export function SuperAdminDashboard() {
   const [data, setData] = useState(null);
@@ -65,27 +65,22 @@ export function SuperAdminDashboard() {
     };
   }, [companyFilter]);
 
-  const handleQuickCompanyStatus = async (companyId, status) => {
-    try {
-      await api.patch(`/super-admin/companies/${companyId}/status`, { status });
-      toast.success(`Company marked as ${status}.`);
-      loadDashboard();
-    } catch (err) {
-      toast.error(getApiErrorMessage(err));
-    }
-  };
-
   if (loading) return <PageLoader />;
   if (error || !data) return <ErrorState message={error} onRetry={() => loadDashboard()} />;
 
-  const { stats, recent_registrations, revenue_chart, trainer_request_analytics, recent_payments } = data;
+  const {
+    stats,
+    recent_registrations = [],
+    company_chart = [],
+    upcoming_schedules = [],
+  } = data;
 
   return (
     <div className="space-y-6">
       <PageHeader
         breadcrumbs={[{ label: 'Super Admin Dashboard' }]}
         title="PCS Super Admin Command Center"
-        subtitle="Platform-wide analytics across Pavitha Consultancy Services and registered IT vendors."
+        subtitle="Platform-wide analytics across Courses, Vendors, Institutions/Internships, Trainers, Batches, Schedules, and Outcomes."
         actions={
           <div className="w-full sm:w-64">
             <Select
@@ -104,33 +99,56 @@ export function SuperAdminDashboard() {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <StatCard
-          title="Vendor Companies"
-          value={stats.total_companies}
-          subtitle={`${stats.active_vendors} active · ${stats.pending_vendors} pending`}
-          icon={Building2}
+          title="Platform Courses & Batches"
+          value={`${stats.active_courses || 0} / ${stats.active_batches || 0}`}
+          subtitle={`${stats.total_courses || 0} courses · ${stats.total_batches || 0} total batches`}
+          icon={Layers}
           delay={0}
         />
         <StatCard
-          title="Total Trainers"
-          value={stats.total_trainers}
-          subtitle="PCS & company faculty"
-          icon={Users}
+          title="Vendor Companies"
+          value={stats.total_companies}
+          subtitle={`${stats.active_vendors} active · ${stats.suspended_vendors || 0} suspended`}
+          icon={Building2}
           delay={0.05}
         />
         <StatCard
-          title="Total Students"
-          value={stats.total_students}
-          subtitle={`${stats.active_courses || stats.total_courses} active courses · ${stats.active_batches || 0} batches`}
-          icon={GraduationCap}
+          title="Trainers & All Students"
+          value={`${stats.total_trainers} / ${stats.total_students}`}
+          subtitle={`${stats.institution_students || 0} College/Internship across ${stats.institutions_count || 0} groups`}
+          icon={Users}
           delay={0.1}
         />
         <StatCard
-          title="Platform Revenue"
-          value={stats.total_revenue}
-          isCurrency
-          subtitle={`${stats.pending_enrollment_requests || 0} enrollment reqs · ${stats.certificates_issued || 0} certs`}
-          icon={CreditCard}
+          title="Pending Authorizations"
+          value={(stats.pending_vendor_applications || 0) + (stats.pending_class_updates || 0) + (stats.pending_reallocation_requests || 0)}
+          subtitle={`${stats.pending_vendor_applications || 0} vendors · ${stats.pending_class_updates || 0} class updates`}
+          icon={Share2}
           delay={0.15}
+        />
+        <StatCard
+          title="Student Progress"
+          value={`${stats.overall_progress || 0}%`}
+          subtitle={`${stats.completion_rate || 0}% completion · ${stats.completed_students || 0} completed`}
+          icon={BookOpen}
+        />
+        <StatCard
+          title="Attendance & Tasks"
+          value={`${stats.attendance_rate || 0}%`}
+          subtitle={`${stats.completed_task_submissions || 0} tasks done · Avg marks: ${stats.avg_task_marks || 0}`}
+          icon={CheckCircle2}
+        />
+        <StatCard
+          title="Class Schedules"
+          value={stats.active_classes || 0}
+          subtitle={`${upcoming_schedules.length} upcoming sessions`}
+          icon={Calendar}
+        />
+        <StatCard
+          title="Certificates & Feedback"
+          value={`${stats.certificates_issued || 0} / ${stats.feedback_submitted || 0}`}
+          subtitle={`Avg Rating: ${stats.average_course_rating || 0} / 5`}
+          icon={Award}
         />
       </div>
 
@@ -138,24 +156,22 @@ export function SuperAdminDashboard() {
         <Card className="p-6 lg:col-span-2">
           <div className="mb-4 flex items-center justify-between">
             <div>
-              <h2 className="font-display text-base font-bold text-[#11156B]">Revenue & Courses by Company</h2>
-              <p className="text-xs text-slate-500">Completed subscription and course payments per tenant</p>
+              <h2 className="font-display text-base font-bold text-[#11156B]">Learners & Batches by Vendor Company</h2>
+              <p className="text-xs text-slate-500">Active learners, batches, and completions across vendor organizations</p>
             </div>
-            <Link to="/super-admin/payments" className="text-xs font-semibold text-[#2638A8] hover:underline">
-              Full Ledger →
+            <Link to="/super-admin/reports" className="text-xs font-semibold text-[#2638A8] hover:underline">
+              Full Reports →
             </Link>
           </div>
           <div className="h-68">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={revenue_chart || []}>
+              <BarChart data={company_chart || []}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E9EDFF" />
                 <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748B' }} />
-                <YAxis tick={{ fontSize: 12, fill: '#64748B' }} />
-                <Tooltip
-                  contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }}
-                  formatter={(val, name) => [name === 'revenue' ? formatCurrency(val) : val, name === 'revenue' ? 'Revenue' : 'Courses']}
-                />
-                <Bar dataKey="revenue" fill="#2638A8" radius={[8, 8, 0, 0]} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#64748B' }} />
+                <Tooltip contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }} />
+                <Bar dataKey="learners" name="Active Learners" fill="#2638A8" radius={[8, 8, 0, 0]} />
+                <Bar dataKey="batches" name="Batches" fill="#4F6BED" radius={[8, 8, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -164,37 +180,45 @@ export function SuperAdminDashboard() {
         <Card className="p-6 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-base font-bold text-[#11156B]">Trainer Sharing Analytics</h2>
-              <Share2 className="h-5 w-5 text-[#4F6BED]" />
+              <h2 className="font-display text-base font-bold text-[#11156B]">Super Admin Action Queue</h2>
+              <CheckCircle2 className="h-5 w-5 text-[#4F6BED]" />
             </div>
-            <p className="mt-1 text-xs text-slate-500">PCS trainer dispatch requests across vendor companies</p>
+            <p className="mt-1 text-xs text-slate-500">Approvals required across Vendors, Daily Classes, Leaves & Reallocations</p>
             <div className="mt-5 space-y-3">
               {[
-                { label: 'Pending Review', val: trainer_request_analytics.pending, tone: 'warning' },
-                { label: 'Approved', val: trainer_request_analytics.approved, tone: 'blue' },
-                { label: 'Assigned & Active', val: trainer_request_analytics.assigned, tone: 'success' },
-                { label: 'Rejected', val: trainer_request_analytics.rejected, tone: 'danger' },
+                { label: 'Vendor Applications', val: stats.pending_vendor_applications || 0, tone: 'warning', to: '/super-admin/companies' },
+                { label: 'Class Completion Updates', val: stats.pending_class_updates || 0, tone: 'blue', to: '/super-admin/class-updates' },
+                { label: 'Student Reallocations', val: stats.pending_reallocation_requests || 0, tone: 'danger', to: '/super-admin/reallocation-requests' },
+                { label: 'Trainer Leave Requests', val: stats.pending_trainer_leaves || 0, tone: 'slate', to: '/super-admin/batches' },
               ].map((item) => (
-                <div
+                <Link
                   key={item.label}
-                  className="flex items-center justify-between rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-3.5 py-2.5"
+                  to={item.to}
+                  className="flex items-center justify-between rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-3.5 py-2.5 hover:border-[#4F6BED]"
                 >
                   <span className="text-sm font-medium text-[#171A35]">{item.label}</span>
                   <Badge tone={item.tone}>{item.val}</Badge>
-                </div>
+                </Link>
               ))}
             </div>
           </div>
-          <Link to="/super-admin/trainer-sharing" className="mt-5 block">
-            <Button className="w-full" variant="secondary">Manage Trainer Sharing</Button>
-          </Link>
+          <div className="mt-5 grid grid-cols-2 gap-2">
+            <Link to="/super-admin/class-updates">
+              <Button className="w-full" variant="secondary">Class Updates</Button>
+            </Link>
+            <Link to="/super-admin/reallocation-requests">
+              <Button className="w-full" variant="outline">
+                <GraduationCap className="h-4 w-4" /> Reallocations
+              </Button>
+            </Link>
+          </div>
         </Card>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card className="p-6">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-display text-base font-bold text-[#11156B]">Recent Vendor Registrations</h2>
+            <h2 className="font-display text-base font-bold text-[#11156B]">Vendor Organizations</h2>
             <Link to="/super-admin/companies" className="text-xs font-semibold text-[#2638A8] hover:underline">
               View All →
             </Link>
@@ -211,34 +235,10 @@ export function SuperAdminDashboard() {
                   <div>
                     <p className="text-sm font-bold text-[#11156B]">{comp.company_name}</p>
                     <p className="text-xs text-slate-500">
-                      {comp.contact_person} · {comp.company_email}
+                      {comp.vendor_code} · {comp.contact_person} · {comp.company_email}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <Badge status={comp.status}>{comp.status}</Badge>
-                    {comp.status === 'pending' && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => handleQuickCompanyStatus(comp.id, 'active')}
-                          className="rounded-lg bg-emerald-50 p-1.5 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                          title="Approve Vendor"
-                          aria-label={`Approve ${comp.company_name}`}
-                        >
-                          <CheckCircle2 className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleQuickCompanyStatus(comp.id, 'rejected')}
-                          className="rounded-lg bg-rose-50 p-1.5 text-rose-700 hover:bg-rose-100 cursor-pointer"
-                          title="Reject Vendor"
-                          aria-label={`Reject ${comp.company_name}`}
-                        >
-                          <XCircle className="h-4 w-4" />
-                        </button>
-                      </>
-                    )}
-                  </div>
+                  <Badge status={comp.status}>{comp.status}</Badge>
                 </div>
               ))}
             </div>
@@ -247,31 +247,27 @@ export function SuperAdminDashboard() {
 
         <Card className="p-6">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-display text-base font-bold text-[#11156B]">Recent Platform Payments</h2>
-            <Link to="/super-admin/payments" className="text-xs font-semibold text-[#2638A8] hover:underline">
-              All Transactions →
+            <h2 className="font-display text-base font-bold text-[#11156B]">Upcoming Class Schedules</h2>
+            <Link to="/super-admin/batches" className="text-xs font-semibold text-[#2638A8] hover:underline">
+              All Batches →
             </Link>
           </div>
-          {recent_payments.length === 0 ? (
-            <p className="text-xs text-slate-500 py-4">No payments recorded yet.</p>
+          {upcoming_schedules.length === 0 ? (
+            <p className="text-xs text-slate-500 py-4">No upcoming live class sessions scheduled.</p>
           ) : (
             <div className="space-y-3">
-              {recent_payments.map((p) => (
+              {upcoming_schedules.map((lc) => (
                 <div
-                  key={p.id}
+                  key={lc.id}
                   className="flex items-center justify-between gap-3 rounded-xl border border-[#EDF1FE] p-3.5"
                 >
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-[#11156B]">{p.company?.company_name}</p>
+                    <p className="truncate text-sm font-bold text-[#11156B]">{lc.title}</p>
                     <p className="truncate text-xs text-slate-500">
-                      {p.payment_type === 'vendor_subscription' ? 'Vendor Subscription' : p.course?.title || 'Course Enrollment'} ·{' '}
-                      {formatDate(p.paid_at || p.created_at)}
+                      {lc.batch?.name || lc.course?.title} · Trainer: {lc.trainer?.name || 'TBA'} · {formatDate(lc.scheduled_at, true)}
                     </p>
                   </div>
-                  <div className="text-right shrink-0">
-                    <p className="text-sm font-extrabold text-[#11156B]">{formatCurrency(p.amount)}</p>
-                    <Badge status={p.status}>{p.status}</Badge>
-                  </div>
+                  <Badge status={lc.status}>{lc.status}</Badge>
                 </div>
               ))}
             </div>

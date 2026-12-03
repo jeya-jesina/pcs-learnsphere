@@ -16,14 +16,25 @@ class Company extends Model
         'company_email',
         'company_logo',
         'company_type',
+        'organization_type',
         'subscription_status',
         'subscription_expiry',
         'status',
+        'rejection_reason',
+        'reviewed_by',
+        'reviewed_at',
         'contact_person',
+        'designation',
         'phone',
         'address',
+        'state',
+        'district',
+        'website',
         'registration_number',
         'gst_number',
+        'proof_document_path',
+        'proof_document_name',
+        'additional_info',
         'brand_color',
     ];
 
@@ -31,7 +42,13 @@ class Company extends Model
     {
         return [
             'subscription_expiry' => 'datetime',
+            'reviewed_at' => 'datetime',
         ];
+    }
+
+    public function reviewer(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(User::class, 'reviewed_by');
     }
 
     public function users(): HasMany

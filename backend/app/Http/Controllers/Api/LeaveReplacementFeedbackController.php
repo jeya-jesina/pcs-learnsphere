@@ -1,0 +1,993 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Mail\PlatformNotificationMail;
+use App\Models\Attendance;
+use App\Models\Batch;
+use App\Models\BatchNote;
+use App\Models\Course;
+use App\Models\CourseFeedback;
+use App\Models\CourseTrainer;
+use App\Models\Enrollment;
+use App\Models\LiveClass;
+use App\Models\Role;
+use App\Models\StudentLeave;
+use App\Models\StudentReallocationRequest;
+use App\Models\TrainerAssignment;
+use App\Models\TrainerLeave;
+use App\Models\TrainerReplacement;
+use App\Models\User;
+use App\Services\AuditLogService;
+use App\Services\TenantAccessService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+
+class LeaveReplacementFeedbackController extends Controller
+{
+    // --- Batch Notes & Protected Inline Resource Viewer (No Public Download URLs) ---
+
+    public function batchNotes(Request $request): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        $batchId = $request->integer('batch_id') ?: null;
+
+        $query = BatchNote::with(['batch:id,name,batch_code', 'course:id,title', 'lesson:id,title,day_number', 'trainer:id,user_code,name']);
+        if ($batchId) {
+            $batch = Batch::findOrFail($batchId);
+            if (! TenantAccessService::canAccessBatch($user, $batch)) {
+                return response()->json(['message' => 'Forbidden.'], 403);
+            }
+            $query->where('batch_id', $batchId);
+        } elseif ($user->isVendor()) {
+            $batchIds = Batch::where('owner_company_id', $user->company_id)
+                ->orWhereHas('participatingCompanies', fn ($q) => $q->where('companies.id', $user->company_id))
+                ->pluck('id');
+            $query->whereIn('batch_id', $batchIds);
+        } elseif ($user->isTrainer()) {
+            $query->whereIn('batch_id', TenantAccessService::trainerBatchIds($user));
+        } elseif ($user->isStudent()) {
+            $batchIds = Enrollment::where('user_id', $user->id)
+                ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+                ->whereNotNull('batch_id')
+                ->pluck('batch_id');
+            $query->whereIn('batch_id', $batchIds);
+        }
+
+        $notes = $query->latest()->get()->map(fn (BatchNote $n) => [
+            ...$n->toArray(),
+            'has_file' => (bool) $n->file_path,
+            'view_url' => $n->file_path ? url('/api/batch-notes/' . $n->id . '/view') : null,
+        ]);
+
+        return response()->json(['batch_notes' => $notes]);
+    }
+
+    public function storeBatchNote(Request $request): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        $data = $request->validate([
+            'batch_id' => ['required', 'integer', 'exists:batches,id'],
+            'lesson_id' => ['nullable', 'integer', 'exists:lessons,id'],
+            'live_class_id' => ['nullable', 'integer', 'exists:live_classes,id'],
+            'title' => ['required', 'string', 'max:255'],
+            'content' => ['nullable', 'string'],
+            'resource_url' => ['nullable', 'url', 'max:500'],
+            'file' => ['nullable', 'file', 'mimes:pdf,txt,md,png,jpg,jpeg,doc,docx,ppt,pptx', 'max:20480'],
+        ]);
+
+        $batch = Batch::findOrFail($data['batch_id']);
+        if (! TenantAccessService::canManageBatch($user, $batch)) {
+            return response()->json(['message' => 'Forbidden.'], 403);
+        }
+
+        $filePath = null;
+        $fileName = null;
+        $fileMime = null;
+        if ($request->hasFile('file')) {
+            $file = $request->file('file');
+            $filePath = $file->store('batch_notes', 'local');
+            $fileName = $file->getClientOriginalName();
+            $fileMime = $file->getMimeType();
+        }
+
+        $note = BatchNote::create([
+            'company_id' => $batch->owner_company_id,
+            'batch_id' => $batch->id,
+            'course_id' => $batch->course_id,
+            'lesson_id' => $data['lesson_id'] ?? null,
+            'live_class_id' => $data['live_class_id'] ?? null,
+            'trainer_id' => $user->id,
+            'title' => $data['title'],
+            'content' => $data['content'] ?? null,
+            'resource_url' => $data['resource_url'] ?? null,
+            'file_path' => $filePath,
+            'file_name' => $fileName,
+            'file_mime' => $fileMime,
+        ]);
+
+        return response()->json([
+            'message' => 'Batch note shared successfully.',
+            'note' => [
+                ...$note->load(['trainer:id,user_code,name', 'lesson:id,title'])->toArray(),
+                'has_file' => (bool) $note->file_path,
+                'view_url' => $note->file_path ? url('/api/batch-notes/' . $note->id . '/view') : null,
+            ],
+        ], 201);
+    }
+
+    public function viewBatchNoteFile(Request $request, BatchNote $batchNote): BinaryFileResponse|JsonResponse
+    {
+        $user = $request->user()->load('role');
+        if (! TenantAccessService::canAccessBatch($user, $batchNote->batch)) {
+            return response()->json(['message' => 'Forbidden.'], 403);
+        }
+
+        if (! $batchNote->file_path || ! Storage::disk('local')->exists($batchNote->file_path)) {
+            return response()->json(['message' => 'Note resource not found.'], 404);
+        }
+
+        return response()->file(Storage::disk('local')->path($batchNote->file_path), [
+            'Content-Disposition' => 'inline; filename="' . ($batchNote->file_name ?: basename($batchNote->file_path)) . '"',
+            'Cache-Control' => 'private, no-store, max-age=0',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    // --- Student Leave Requests ---
+
+    public function studentLeaves(Request $request): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        $batchId = $request->integer('batch_id') ?: null;
+
+        $query = StudentLeave::with([
+            'student.role:id,name',
+            'student.company:id,company_name,company_type',
+            'company:id,company_name',
+            'batch:id,name,batch_code,course_id',
+            'trainer:id,user_code,name',
+            'reviewer:id,name',
+        ]);
+
+        if ($user->isStudent()) {
+            $query->where('student_id', $user->id);
+        } elseif ($user->isTrainer()) {
+            $batchIds = TenantAccessService::trainerBatchIds($user);
+            $query->where(fn ($q) => $q->where('trainer_id', $user->id)->orWhereIn('batch_id', $batchIds));
+        } elseif ($user->isVendor()) {
+            $query->where('company_id', $user->company_id);
+        }
+
+        if ($batchId) {
+            $query->where('batch_id', $batchId);
+        }
+
+        $leaves = $query->latest()->get()->map(function (StudentLeave $leave) use ($user) {
+            $arr = $leave->toArray();
+            if ($leave->student) {
+                $arr['student'] = TenantAccessService::sanitizeStudentForViewer($leave->student, $user);
+            }
+            return $arr;
+        });
+
+        return response()->json(['student_leaves' => $leaves]);
+    }
+
+    public function storeStudentLeave(Request $request): JsonResponse
+    {
+        $student = $request->user()->load('role');
+        $data = $request->validate([
+            'batch_id' => ['required', 'integer', 'exists:batches,id'],
+            'from_date' => ['required', 'date'],
+            'to_date' => ['required', 'date', 'after_or_equal:from_date'],
+            'reason' => ['required', 'string', 'max:1000'],
+        ]);
+
+        $batch = Batch::with('trainers')->findOrFail($data['batch_id']);
+        $enrolled = Enrollment::where('user_id', $student->id)
+            ->where('batch_id', $batch->id)
+            ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+            ->exists();
+
+        if (! $enrolled) {
+            return response()->json(['message' => 'You are not actively enrolled in this batch.'], 403);
+        }
+
+        $trainer = $batch->trainers->first();
+        $leave = StudentLeave::create([
+            'company_id' => $student->company_id,
+            'batch_id' => $batch->id,
+            'student_id' => $student->id,
+            'trainer_id' => $trainer?->id,
+            'from_date' => $data['from_date'],
+            'to_date' => $data['to_date'],
+            'reason' => $data['reason'],
+            'status' => 'pending',
+        ]);
+
+        if ($trainer) {
+            $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
+            TenantAccessService::notify(
+                $trainer->id,
+                'Student Leave Request',
+                "{$student->name} ({$student->user_code}) applied for leave from {$data['from_date']} to {$data['to_date']} in {$batch->name}.",
+                'student_leave_requested',
+                '/trainer/availability',
+                $trainer->company_id,
+                false
+            );
+            TenantAccessService::sendMailSafe(
+                $trainer->email,
+                new PlatformNotificationMail(
+                    mailSubject: "PCS LearnSphere — Student Leave Request ({$batch->name})",
+                    recipientName: $trainer->name,
+                    heading: 'Student Leave Request Submitted',
+                    lines: [
+                        "{$student->name} ({$student->user_code}) has applied for leave from {$data['from_date']} to {$data['to_date']}.",
+                        "Reason: {$data['reason']}",
+                    ],
+                    actionLabel: 'Review Leave Request',
+                    actionUrl: "{$frontendUrl}/trainer/availability",
+                    highlightBox: "Batch: {$batch->name} ({$batch->batch_code})\nDates: {$data['from_date']} to {$data['to_date']}"
+                ),
+                'student_leave_requested',
+                ['company_id' => $batch->owner_company_id, 'recipient_user_id' => $trainer->id, 'related_type' => StudentLeave::class, 'related_id' => $leave->id]
+            );
+        }
+
+        TenantAccessService::notifySuperAdmins(
+            'Student Leave Request',
+            "{$student->name} ({$student->user_code}) applied for leave ({$data['from_date']} to {$data['to_date']}) in {$batch->name}.",
+            'info',
+            "/super-admin/batches/{$batch->id}"
+        );
+
+        AuditLogService::record('student_leave.requested', "Student {$student->user_code} applied for leave in batch {$batch->batch_code}.", $student->id, $student->company_id, StudentLeave::class, $leave->id, [], $request);
+
+        return response()->json([
+            'message' => 'Leave request submitted to your batch trainer.',
+            'student_leave' => $leave->load(['batch:id,name,batch_code', 'trainer:id,user_code,name']),
+        ], 201);
+    }
+
+    public function reviewStudentLeave(Request $request, StudentLeave $studentLeave): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        $studentLeave->loadMissing(['batch', 'student', 'trainer']);
+
+        $authorized = $user->isSuperAdmin()
+            || ($user->isTrainer() && TenantAccessService::canManageBatch($user, $studentLeave->batch));
+
+        if (! $authorized) {
+            return response()->json(['message' => 'Forbidden.'], 403);
+        }
+
+        $data = $request->validate([
+            'status' => ['required', Rule::in(['approved', 'rejected'])],
+            'response_reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        DB::transaction(function () use ($studentLeave, $data, $user) {
+            $studentLeave->update([
+                'status' => $data['status'],
+                'reviewed_by' => $user->id,
+                'reviewed_at' => now(),
+                'response_reason' => $data['response_reason'] ?? null,
+            ]);
+
+            if ($data['status'] === 'approved') {
+                $matchingClasses = LiveClass::where('batch_id', $studentLeave->batch_id)
+                    ->whereDate('scheduled_at', '>=', $studentLeave->from_date->toDateString())
+                    ->whereDate('scheduled_at', '<=', $studentLeave->to_date->toDateString())
+                    ->whereNotIn('status', ['cancelled', 'holiday'])
+                    ->get();
+
+                foreach ($matchingClasses as $lc) {
+                    Attendance::updateOrCreate(
+                        ['live_class_id' => $lc->id, 'student_id' => $studentLeave->student_id],
+                        [
+                            'company_id' => $studentLeave->company_id,
+                            'course_id' => $lc->course_id,
+                            'batch_id' => $studentLeave->batch_id,
+                            'marked_by' => $user->id,
+                            'status' => 'approved_leave',
+                            'remarks' => 'Approved leave: ' . ($data['response_reason'] ?? $studentLeave->reason),
+                            'attendance_date' => $lc->scheduled_at->toDateString(),
+                        ]
+                    );
+                }
+            }
+        });
+
+        $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
+        $decision = strtoupper($data['status']);
+        $msg = "Your leave request ({$studentLeave->from_date->toDateString()} to {$studentLeave->to_date->toDateString()}) was {$decision}." . (! empty($data['response_reason']) ? " Note: {$data['response_reason']}" : '');
+
+        TenantAccessService::notify($studentLeave->student_id, "Leave Request {$decision}", $msg, 'student_leave_decided', '/student/live-classes', $studentLeave->company_id, false);
+        TenantAccessService::sendMailSafe(
+            $studentLeave->student->email,
+            new PlatformNotificationMail(
+                mailSubject: "PCS LearnSphere — Leave Request {$decision}",
+                recipientName: $studentLeave->student->name,
+                heading: "Student Leave {$decision}",
+                lines: [$msg],
+                actionLabel: 'View Attendance & Schedule',
+                actionUrl: "{$frontendUrl}/student/live-classes"
+            ),
+            'student_leave_decided',
+            ['company_id' => $studentLeave->company_id, 'recipient_user_id' => $studentLeave->student_id, 'related_type' => StudentLeave::class, 'related_id' => $studentLeave->id]
+        );
+
+        AuditLogService::record('student_leave.reviewed', "Student leave #{$studentLeave->id} marked {$data['status']}.", $user->id, $studentLeave->company_id, StudentLeave::class, $studentLeave->id, [], $request);
+
+        return response()->json([
+            'message' => "Leave request {$data['status']}.",
+            'student_leave' => $studentLeave->fresh(['student:id,user_code,name', 'batch:id,name', 'reviewer:id,name']),
+        ]);
+    }
+
+    // --- Trainer Leave Requests & Temporary Trainer Replacement ---
+
+    public function trainerLeaves(Request $request): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        $query = TrainerLeave::with([
+            'trainer:id,user_code,name,email,expertise',
+            'company:id,company_name',
+            'batch:id,name,batch_code',
+            'reviewer:id,name',
+        ]);
+
+        if ($user->isTrainer()) {
+            $query->where('trainer_id', $user->id);
+        } elseif ($user->isVendor()) {
+            $query->where('company_id', $user->company_id);
+        } elseif ($user->isStudent()) {
+            return response()->json(['message' => 'Forbidden.'], 403);
+        }
+
+        return response()->json(['trainer_leaves' => $query->latest()->get()]);
+    }
+
+    public function storeTrainerLeave(Request $request): JsonResponse
+    {
+        $trainer = $request->user()->load('role');
+        $data = $request->validate([
+            'batch_id' => ['nullable', 'integer', 'exists:batches,id'],
+            'from_date' => ['required', 'date'],
+            'to_date' => ['required', 'date', 'after_or_equal:from_date'],
+            'reason' => ['required', 'string', 'max:1000'],
+        ]);
+
+        $leave = TrainerLeave::create([
+            'company_id' => $trainer->company_id,
+            'batch_id' => $data['batch_id'] ?? null,
+            'trainer_id' => $trainer->id,
+            'from_date' => $data['from_date'],
+            'to_date' => $data['to_date'],
+            'reason' => $data['reason'],
+            'status' => 'pending',
+        ]);
+
+        $vendorAdmins = User::where('company_id', $trainer->company_id)
+            ->whereHas('role', fn ($q) => $q->where('name', Role::VENDOR))
+            ->get();
+
+        foreach ($vendorAdmins as $vAdmin) {
+            TenantAccessService::notify(
+                $vAdmin->id,
+                'Trainer Leave Request',
+                "Trainer {$trainer->name} ({$trainer->user_code}) requested leave from {$data['from_date']} to {$data['to_date']}.",
+                'trainer_leave_requested',
+                '/vendor/batches',
+                $trainer->company_id,
+                true
+            );
+        }
+
+        TenantAccessService::notifySuperAdmins(
+            'Trainer Leave Request',
+            "Trainer {$trainer->name} ({$trainer->user_code}) requested leave ({$data['from_date']} to {$data['to_date']}).",
+            'warning',
+            '/super-admin/batches'
+        );
+
+        return response()->json(['message' => 'Trainer leave request submitted.', 'trainer_leave' => $leave], 201);
+    }
+
+    public function reviewTrainerLeave(Request $request, TrainerLeave $trainerLeave): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        if (! $user->isSuperAdmin()) {
+            return response()->json(['message' => 'Only PCS Super Admin can review Trainer leave requests.'], 403);
+        }
+
+        $data = $request->validate([
+            'status' => ['required', Rule::in(['approved', 'rejected'])],
+            'response_reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $trainerLeave->update([
+            'status' => $data['status'],
+            'reviewed_by' => $user->id,
+            'reviewed_at' => now(),
+            'response_reason' => $data['response_reason'] ?? null,
+        ]);
+
+        $trainerLeave->load('trainer');
+        $affectedSessions = collect();
+        if ($data['status'] === 'approved') {
+            $affectedSessions = LiveClass::where('trainer_id', $trainerLeave->trainer_id)
+                ->whereDate('scheduled_at', '>=', $trainerLeave->from_date->toDateString())
+                ->whereDate('scheduled_at', '<=', $trainerLeave->to_date->toDateString())
+                ->whereIn('status', ['scheduled', 'rescheduled'])
+                ->get(['id', 'title', 'batch_id', 'scheduled_at']);
+        }
+
+        if ($trainerLeave->trainer) {
+            TenantAccessService::notify(
+                $trainerLeave->trainer_id,
+                'Trainer Leave ' . ucfirst($data['status']),
+                "Your leave request ({$trainerLeave->from_date->toDateString()} to {$trainerLeave->to_date->toDateString()}) was {$data['status']}.",
+                'trainer_leave_decided',
+                '/trainer/availability',
+                $trainerLeave->company_id,
+                true
+            );
+        }
+
+        AuditLogService::record('trainer_leave.reviewed', "Trainer leave #{$trainerLeave->id} marked {$data['status']}.", $user->id, $trainerLeave->company_id, TrainerLeave::class, $trainerLeave->id, [], $request);
+
+        return response()->json([
+            'message' => "Trainer leave {$data['status']}.",
+            'trainer_leave' => $trainerLeave->fresh(['trainer:id,user_code,name', 'reviewer:id,name']),
+            'affected_sessions' => $affectedSessions,
+        ]);
+    }
+
+    public function trainerReplacements(Request $request): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        $batchId = $request->integer('batch_id') ?: null;
+
+        $query = TrainerReplacement::with([
+            'course:id,title',
+            'batch:id,name,batch_code',
+            'liveClass:id,title,scheduled_at',
+            'originalTrainer:id,user_code,name,email',
+            'replacementTrainer:id,user_code,name,email',
+            'assigner:id,name',
+        ]);
+
+        if ($batchId) {
+            $query->where('batch_id', $batchId);
+        } elseif ($user->isVendor()) {
+            $query->where('company_id', $user->company_id);
+        } elseif ($user->isTrainer()) {
+            $query->where(fn ($q) => $q->where('original_trainer_id', $user->id)->orWhere('replacement_trainer_id', $user->id));
+        }
+
+        return response()->json(['replacements' => $query->latest()->get()]);
+    }
+
+    public function storeTrainerReplacement(Request $request): JsonResponse
+    {
+        $admin = $request->user()->load('role');
+        if (! $admin->isSuperAdmin()) {
+            return response()->json(['message' => 'Only PCS Super Admin can assign a replacement trainer.'], 403);
+        }
+
+        $data = $request->validate([
+            'batch_id' => ['required', 'integer', 'exists:batches,id'],
+            'live_class_id' => ['nullable', 'integer', 'exists:live_classes,id'],
+            'original_trainer_id' => ['required', 'integer', 'exists:users,id'],
+            'replacement_trainer_id' => ['required', 'integer', 'different:original_trainer_id', 'exists:users,id'],
+            'start_date' => ['required_without:live_class_id', 'nullable', 'date'],
+            'end_date' => ['required_without:live_class_id', 'nullable', 'date', 'after_or_equal:start_date'],
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $batch = Batch::with(['course.trainers', 'trainers'])->findOrFail($data['batch_id']);
+        if ($admin->isVendor() && (int) $batch->owner_company_id !== (int) $admin->company_id) {
+            return response()->json(['message' => 'Forbidden.'], 403);
+        }
+
+        $replacementTrainer = User::with('role')->findOrFail($data['replacement_trainer_id']);
+        $originalTrainer = User::findOrFail($data['original_trainer_id']);
+        if ($replacementTrainer->role?->name !== Role::TRAINER) {
+            return response()->json(['message' => 'Replacement user must be a Trainer.'], 422);
+        }
+
+        // Verify replacement trainer is qualified for the same course
+        $mappedTrainerIds = CourseTrainer::where('course_id', $batch->course_id)->pluck('trainer_id');
+        if ($batch->course->instructor_id) {
+            $mappedTrainerIds->push($batch->course->instructor_id);
+        }
+        if ($mappedTrainerIds->isNotEmpty() && ! $mappedTrainerIds->contains($replacementTrainer->id)) {
+            return response()->json([
+                'message' => "Replacement trainer {$replacementTrainer->name} must be mapped as eligible for '{$batch->course->title}'.",
+            ], 422);
+        }
+
+        $replacement = DB::transaction(function () use ($data, $batch, $admin, $replacementTrainer) {
+            $replacement = TrainerReplacement::create([
+                'company_id' => $batch->owner_company_id,
+                'course_id' => $batch->course_id,
+                'batch_id' => $batch->id,
+                'live_class_id' => $data['live_class_id'] ?? null,
+                'original_trainer_id' => $data['original_trainer_id'],
+                'replacement_trainer_id' => $replacementTrainer->id,
+                'start_date' => $data['start_date'] ?? null,
+                'end_date' => $data['end_date'] ?? null,
+                'reason' => $data['reason'] ?? null,
+                'assigned_by' => $admin->id,
+                'status' => 'active',
+            ]);
+
+            if (! empty($data['live_class_id'])) {
+                LiveClass::where('id', $data['live_class_id'])
+                    ->where('batch_id', $batch->id)
+                    ->update(['replacement_trainer_id' => $replacementTrainer->id]);
+            } elseif (! empty($data['start_date']) && ! empty($data['end_date'])) {
+                LiveClass::where('batch_id', $batch->id)
+                    ->whereDate('scheduled_at', '>=', $data['start_date'])
+                    ->whereDate('scheduled_at', '<=', $data['end_date'])
+                    ->whereNotIn('status', ['completed', 'cancelled', 'holiday'])
+                    ->update(['replacement_trainer_id' => $replacementTrainer->id]);
+            }
+
+            return $replacement;
+        });
+
+        $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
+        $scopeDesc = ! empty($data['live_class_id']) ? 'selected session' : "{$data['start_date']} to {$data['end_date']}";
+        $msg = "Temporary Trainer Replacement for Batch {$batch->name} ({$scopeDesc}): {$replacementTrainer->name} will cover for {$originalTrainer->name}.";
+
+        foreach ([$originalTrainer, $replacementTrainer] as $tr) {
+            TenantAccessService::notify($tr->id, 'Trainer Replacement Assigned', $msg, 'trainer_replaced', '/trainer/batches', $tr->company_id, false);
+            TenantAccessService::sendMailSafe(
+                $tr->email,
+                new PlatformNotificationMail(
+                    mailSubject: "PCS LearnSphere — Temporary Trainer Replacement ({$batch->name})",
+                    recipientName: $tr->name,
+                    heading: 'Temporary Trainer Coverage Update',
+                    lines: [$msg],
+                    actionLabel: 'View Schedule',
+                    actionUrl: "{$frontendUrl}/trainer/live-classes"
+                ),
+                'trainer_replaced',
+                ['company_id' => $batch->owner_company_id, 'recipient_user_id' => $tr->id, 'related_type' => TrainerReplacement::class, 'related_id' => $replacement->id]
+            );
+        }
+
+        Enrollment::with('user:id,name,email,company_id')
+            ->where('batch_id', $batch->id)
+            ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+            ->get()
+            ->each(function (Enrollment $en) use ($msg, $frontendUrl, $replacement) {
+                if (! $en->user) {
+                    return;
+                }
+                TenantAccessService::notify($en->user_id, 'Trainer Schedule Update', $msg, 'trainer_replaced', '/student/live-classes', $en->company_id, false);
+                TenantAccessService::sendMailSafe(
+                    $en->user->email,
+                    new PlatformNotificationMail(
+                        mailSubject: 'PCS LearnSphere — Class Trainer Update',
+                        recipientName: $en->user->name,
+                        heading: 'Temporary Substitute Trainer Update',
+                        lines: [$msg],
+                        actionLabel: 'View Live Classes',
+                        actionUrl: "{$frontendUrl}/student/live-classes"
+                    ),
+                    'trainer_replaced',
+                    ['company_id' => $en->company_id, 'recipient_user_id' => $en->user_id, 'related_type' => TrainerReplacement::class, 'related_id' => $replacement->id]
+                );
+            });
+
+        AuditLogService::record(
+            'trainer.replaced',
+            "Assigned temporary replacement {$replacementTrainer->user_code} for {$originalTrainer->user_code} in batch {$batch->batch_code} ({$scopeDesc}).",
+            $admin->id,
+            $batch->owner_company_id,
+            TrainerReplacement::class,
+            $replacement->id,
+            ['original_trainer_id' => $originalTrainer->id, 'replacement_trainer_id' => $replacementTrainer->id],
+            $request
+        );
+
+        return response()->json([
+            'message' => 'Temporary trainer replacement assigned and participants notified.',
+            'replacement' => $replacement->load(['originalTrainer:id,user_code,name', 'replacementTrainer:id,user_code,name', 'batch:id,name,batch_code', 'liveClass:id,title,scheduled_at']),
+        ], 201);
+    }
+
+    // --- Course Feedback ---
+
+    public function feedbackIndex(Request $request): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        $courseId = $request->integer('course_id') ?: null;
+
+        $query = CourseFeedback::with([
+            'course:id,title,course_code',
+            'batch:id,name,batch_code',
+            'trainer:id,user_code,name',
+            'student.role:id,name',
+            'student.company:id,company_name,company_type',
+            'company:id,company_name',
+        ]);
+
+        if ($user->isStudent()) {
+            $query->where('student_id', $user->id);
+        } elseif ($user->isVendor()) {
+            $query->where('company_id', $user->company_id);
+        } elseif ($user->isTrainer()) {
+            $courseIds = TenantAccessService::trainerCourseIds($user);
+            $query->where(fn ($q) => $q->where('trainer_id', $user->id)->orWhereIn('course_id', $courseIds));
+        }
+
+        if ($courseId) {
+            $query->where('course_id', $courseId);
+        }
+
+        $items = $query->latest()->get()->map(function (CourseFeedback $fb) use ($user) {
+            $arr = $fb->toArray();
+            if ($fb->student) {
+                $arr['student'] = TenantAccessService::sanitizeStudentForViewer($fb->student, $user);
+            }
+            return $arr;
+        });
+
+        return response()->json([
+            'feedback' => $items,
+            'averages' => [
+                'course_rating' => round((float) ($items->whereNotNull('submitted_at')->avg('course_rating') ?? 0), 2),
+                'trainer_rating' => round((float) ($items->whereNotNull('submitted_at')->avg('trainer_rating') ?? 0), 2),
+                'experience_rating' => round((float) ($items->whereNotNull('submitted_at')->avg('experience_rating') ?? 0), 2),
+                'submitted_count' => $items->whereNotNull('submitted_at')->count(),
+            ],
+        ]);
+    }
+
+    public function storeFeedback(Request $request): JsonResponse
+    {
+        $student = $request->user();
+        $data = $request->validate([
+            'course_id' => ['required', 'integer', 'exists:courses,id'],
+            'batch_id' => ['nullable', 'integer', 'exists:batches,id'],
+            'course_rating' => ['required', 'integer', 'min:1', 'max:5'],
+            'trainer_rating' => ['required', 'integer', 'min:1', 'max:5'],
+            'experience_rating' => ['required', 'integer', 'min:1', 'max:5'],
+            'comments' => ['nullable', 'string', 'max:2000'],
+            'allow_update' => ['sometimes', 'boolean'],
+        ]);
+
+        $enrollment = Enrollment::with('batch.trainers')
+            ->where('user_id', $student->id)
+            ->where('course_id', $data['course_id'])
+            ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+            ->first();
+
+        if (! $enrollment) {
+            return response()->json(['message' => 'Enrollment required to submit course feedback.'], 403);
+        }
+
+        $existing = CourseFeedback::where('course_id', $data['course_id'])->where('student_id', $student->id)->first();
+        if ($existing && $existing->submitted_at && ! ($data['allow_update'] ?? false)) {
+            return response()->json(['message' => 'You have already submitted feedback for this course.'], 422);
+        }
+
+        $course = Course::findOrFail($data['course_id']);
+        $trainerId = $enrollment->batch?->trainers->first()?->id ?? $course->instructor_id;
+
+        $feedback = CourseFeedback::updateOrCreate(
+            ['course_id' => $course->id, 'student_id' => $student->id],
+            [
+                'company_id' => $student->company_id,
+                'batch_id' => $data['batch_id'] ?? $enrollment->batch_id,
+                'trainer_id' => $trainerId,
+                'course_rating' => $data['course_rating'],
+                'trainer_rating' => $data['trainer_rating'],
+                'experience_rating' => $data['experience_rating'],
+                'comments' => $data['comments'] ?? null,
+                'feedback_requested_at' => $existing?->feedback_requested_at ?? now(),
+                'submitted_at' => now(),
+            ]
+        );
+
+        return response()->json([
+            'message' => 'Thank you! Your course feedback has been recorded.',
+            'feedback' => $feedback->load(['course:id,title', 'trainer:id,name']),
+        ], 201);
+    }
+
+    // --- Student Long Absence & Reallocation / Continuation Requests ---
+
+    public function reallocationRequests(Request $request): JsonResponse
+    {
+        $user = $request->user()->load('role');
+
+        $query = StudentReallocationRequest::with([
+            'student.role:id,name',
+            'student.company:id,company_name,company_type',
+            'company:id,company_name,vendor_code',
+            'currentBatch:id,name,batch_code,course_id,start_date',
+            'targetBatch:id,name,batch_code',
+            'course:id,title,course_code',
+            'assignedTrainer:id,user_code,name,expertise',
+            'reviewer:id,name',
+        ]);
+
+        if ($user->isStudent()) {
+            $query->where('student_id', $user->id);
+        } elseif ($user->isVendor()) {
+            $query->where('company_id', $user->company_id);
+        } elseif ($user->isTrainer()) {
+            $batchIds = TenantAccessService::trainerBatchIds($user);
+            $query->where(fn ($q) => $q->where('assigned_trainer_id', $user->id)->orWhereIn('current_batch_id', $batchIds));
+        }
+
+        $items = $query->latest()->get()->map(function (StudentReallocationRequest $req) use ($user) {
+            $arr = $req->toArray();
+            if ($req->student) {
+                $arr['student'] = TenantAccessService::sanitizeStudentForViewer($req->student, $user);
+            }
+            if ($user->isSuperAdmin()) {
+                $attCounts = Attendance::where('student_id', $req->student_id)
+                    ->where('course_id', $req->course_id)
+                    ->selectRaw('status, count(*) as total')
+                    ->groupBy('status')
+                    ->pluck('total', 'status');
+                $arr['attendance_summary'] = $attCounts;
+                $arr['suitable_batches'] = Batch::where('course_id', $req->course_id)
+                    ->where('id', '!=', $req->current_batch_id)
+                    ->whereIn('status', ['upcoming', 'active'])
+                    ->get(['id', 'name', 'batch_code', 'start_date', 'schedule_summary']);
+
+                $course = Course::with('trainers:id,user_code,name,expertise')->find($req->course_id);
+                $arr['qualified_trainers'] = $course?->trainers ?? collect();
+            }
+            return $arr;
+        });
+
+        return response()->json(['reallocation_requests' => $items]);
+    }
+
+    public function storeReallocationRequest(Request $request): JsonResponse
+    {
+        $student = $request->user()->load(['role', 'company']);
+        $data = $request->validate([
+            'current_batch_id' => ['required', 'integer', 'exists:batches,id'],
+            'reason' => ['required', 'string', 'max:500'],
+            'missed_from_date' => ['required', 'date'],
+            'missed_to_date' => ['required', 'date', 'after_or_equal:missed_from_date'],
+            'request_details' => ['required', 'string', 'max:2000'],
+        ]);
+
+        $batch = Batch::with('course')->findOrFail($data['current_batch_id']);
+        $enrollment = Enrollment::where('user_id', $student->id)
+            ->where('batch_id', $batch->id)
+            ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+            ->first();
+
+        if (! $enrollment) {
+            return response()->json(['message' => 'You must be enrolled in the selected batch to submit a reallocation request.'], 403);
+        }
+
+        $absentDays = Attendance::where('student_id', $student->id)
+            ->where('batch_id', $batch->id)
+            ->where('status', 'absent')
+            ->count();
+
+        $req = StudentReallocationRequest::create([
+            'company_id' => $student->company_id,
+            'student_id' => $student->id,
+            'current_batch_id' => $batch->id,
+            'course_id' => $batch->course_id,
+            'reason' => trim($data['reason']),
+            'missed_from_date' => $data['missed_from_date'],
+            'missed_to_date' => $data['missed_to_date'],
+            'consecutive_absences' => $absentDays,
+            'request_details' => trim($data['request_details']),
+            'status' => 'pending',
+        ]);
+
+        TenantAccessService::notifySuperAdmins(
+            'Long-Absence Reallocation Request',
+            "{$student->name} ({$student->user_code}) submitted a long-absence reallocation/continuation request for {$batch->name} ({$batch->course?->title}).",
+            'warning',
+            '/super-admin/reallocation-requests'
+        );
+
+        $superAdmins = User::whereHas('role', fn ($q) => $q->where('name', Role::SUPER_ADMIN))->where('status', 'active')->get();
+        $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
+        foreach ($superAdmins as $admin) {
+            TenantAccessService::sendMailSafe(
+                $admin->email,
+                new PlatformNotificationMail(
+                    mailSubject: "PCS LearnSphere — Student Reallocation Request ({$student->user_code})",
+                    recipientName: $admin->name,
+                    heading: 'Student Long-Absence Reallocation Request',
+                    lines: [
+                        "Student {$student->name} ({$student->user_code}) missed classes from {$data['missed_from_date']} to {$data['missed_to_date']} in {$batch->name}.",
+                        "Reason: {$data['reason']}",
+                        "Details: {$data['request_details']}",
+                    ],
+                    actionLabel: 'Review Request',
+                    actionUrl: "{$frontendUrl}/super-admin/reallocation-requests",
+                    highlightBox: "Student ID: {$student->user_code}\nCurrent Batch: {$batch->name}\nCourse: {$batch->course?->title}"
+                ),
+                'long_absence_requested',
+                ['company_id' => $student->company_id, 'recipient_user_id' => $admin->id, 'related_type' => StudentReallocationRequest::class, 'related_id' => $req->id]
+            );
+        }
+
+        AuditLogService::record('reallocation_request.created', "Student {$student->user_code} submitted long-absence reallocation request for batch {$batch->batch_code}.", $student->id, $student->company_id, StudentReallocationRequest::class, $req->id, [], $request);
+
+        return response()->json([
+            'message' => 'Your reallocation / continuation request has been submitted to PCS Super Admin.',
+            'reallocation_request' => $req->load(['currentBatch:id,name,batch_code', 'course:id,title']),
+        ], 201);
+    }
+
+    public function resolveReallocationRequest(Request $request, StudentReallocationRequest $reallocationRequest): JsonResponse
+    {
+        $admin = $request->user()->load('role');
+        if (! $admin->isSuperAdmin()) {
+            return response()->json(['message' => 'Only PCS Super Admin can authorize student reallocation or continuation arrangements.'], 403);
+        }
+
+        $data = $request->validate([
+            'action' => ['required', Rule::in(['reallocate_batch', 'assign_trainer', 'reject'])],
+            'target_batch_id' => ['required_if:action,reallocate_batch', 'nullable', 'integer', 'exists:batches,id'],
+            'assigned_trainer_id' => ['required_if:action,assign_trainer', 'nullable', 'integer', 'exists:users,id'],
+            'admin_notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $reallocationRequest->loadMissing(['student.company', 'currentBatch', 'course']);
+        $student = $reallocationRequest->student;
+        $targetBatch = null;
+        $assignedTrainer = null;
+
+        if ($data['action'] === 'reallocate_batch') {
+            $targetBatch = Batch::findOrFail($data['target_batch_id']);
+            if ((int) $targetBatch->course_id !== (int) $reallocationRequest->course_id) {
+                return response()->json(['message' => 'Target batch must belong to the same course.'], 422);
+            }
+            if ((int) $targetBatch->id === (int) $reallocationRequest->current_batch_id) {
+                return response()->json(['message' => 'Target batch must be different from the current batch.'], 422);
+            }
+        }
+
+        if ($data['action'] === 'assign_trainer') {
+            $assignedTrainer = User::with('role')->findOrFail($data['assigned_trainer_id']);
+            if ($assignedTrainer->role?->name !== Role::TRAINER) {
+                return response()->json(['message' => 'Selected user must have the Trainer role.'], 422);
+            }
+            $mappedIds = CourseTrainer::where('course_id', $reallocationRequest->course_id)->pluck('trainer_id');
+            if ($reallocationRequest->course?->instructor_id) {
+                $mappedIds->push($reallocationRequest->course->instructor_id);
+            }
+            if ($mappedIds->isNotEmpty() && ! $mappedIds->contains($assignedTrainer->id)) {
+                return response()->json(['message' => "Trainer {$assignedTrainer->name} is not qualified for {$reallocationRequest->course?->title}."], 422);
+            }
+        }
+
+        DB::transaction(function () use ($data, $reallocationRequest, $admin, $student, $targetBatch, $assignedTrainer) {
+            if ($data['action'] === 'reallocate_batch' && $targetBatch) {
+                // Move enrollment to target batch while preserving all previous attendance, completed lessons, marks, and learning history
+                $enrollment = Enrollment::where('user_id', $student->id)
+                    ->where('course_id', $reallocationRequest->course_id)
+                    ->first();
+                if ($enrollment) {
+                    $enrollment->update([
+                        'batch_id' => $targetBatch->id,
+                        'reviewed_by' => $admin->id,
+                        'reviewed_at' => now(),
+                    ]);
+                }
+                $targetBatch->participatingCompanies()->syncWithoutDetaching([$student->company_id]);
+                $reallocationRequest->update([
+                    'status' => 'reallocated',
+                    'target_batch_id' => $targetBatch->id,
+                    'reviewed_by' => $admin->id,
+                    'reviewed_at' => now(),
+                    'admin_notes' => $data['admin_notes'] ?? null,
+                ]);
+            } elseif ($data['action'] === 'assign_trainer' && $assignedTrainer) {
+                TrainerAssignment::create([
+                    'company_id' => $student->company_id,
+                    'trainer_company_id' => $assignedTrainer->company_id,
+                    'trainer_id' => $assignedTrainer->id,
+                    'course_id' => $reallocationRequest->course_id,
+                    'batch_id' => $reallocationRequest->current_batch_id,
+                    'assigned_by' => $admin->id,
+                    'start_date' => now()->toDateString(),
+                    'end_date' => now()->addDays(21)->toDateString(),
+                    'schedule_notes' => "Continuation / catch-up support for {$student->user_code}" . (! empty($data['admin_notes']) ? " | {$data['admin_notes']}" : ''),
+                    'status' => 'active',
+                ]);
+                $reallocationRequest->update([
+                    'status' => 'continuation_assigned',
+                    'assigned_trainer_id' => $assignedTrainer->id,
+                    'reviewed_by' => $admin->id,
+                    'reviewed_at' => now(),
+                    'admin_notes' => $data['admin_notes'] ?? null,
+                ]);
+            } else {
+                $reallocationRequest->update([
+                    'status' => 'rejected',
+                    'reviewed_by' => $admin->id,
+                    'reviewed_at' => now(),
+                    'admin_notes' => $data['admin_notes'] ?? null,
+                ]);
+            }
+        });
+
+        $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
+        $summaryMsg = match ($data['action']) {
+            'reallocate_batch' => "Your reallocation request was approved. You have been moved to batch {$targetBatch->name} ({$targetBatch->batch_code}) with your previous learning history preserved.",
+            'assign_trainer' => "Continuation trainer {$assignedTrainer->name} ({$assignedTrainer->user_code}) has been assigned to support your catch-up for {$reallocationRequest->course?->title}.",
+            default => "Your reallocation request was reviewed and declined." . (! empty($data['admin_notes']) ? " Note: {$data['admin_notes']}" : ''),
+        };
+
+        // Notify Student
+        TenantAccessService::notify($student->id, 'Reallocation Request Update', $summaryMsg, $data['action'] === 'reject' ? 'warning' : 'success', '/student/batches', $student->company_id, true);
+
+        // Notify Vendor if Vendor Student
+        if ($student->company?->company_type === 'vendor') {
+            User::where('company_id', $student->company_id)
+                ->whereHas('role', fn ($q) => $q->where('name', Role::VENDOR))
+                ->where('status', 'active')
+                ->get()
+                ->each(fn (User $vAdmin) => TenantAccessService::notify(
+                    $vAdmin->id,
+                    'Student Reallocation Update',
+                    "PCS Super Admin processed a reallocation request for {$student->name} ({$student->user_code}): {$summaryMsg}",
+                    'info',
+                    '/vendor/students',
+                    $student->company_id,
+                    true
+                ));
+        }
+
+        // Notify affected Trainers
+        if ($assignedTrainer) {
+            TenantAccessService::notify(
+                $assignedTrainer->id,
+                'Student Continuation Assignment',
+                "PCS Super Admin assigned you to support {$student->name} ({$student->user_code}) for {$reallocationRequest->course?->title}.",
+                'info',
+                '/trainer/batches',
+                $assignedTrainer->company_id,
+                true
+            );
+        }
+        if ($targetBatch) {
+            foreach ($targetBatch->trainers as $t) {
+                TenantAccessService::notify(
+                    $t->id,
+                    'Student Reallocated to Your Batch',
+                    "{$student->name} ({$student->user_code}) was reallocated to {$targetBatch->name} ({$targetBatch->batch_code}).",
+                    'info',
+                    "/trainer/batches/{$targetBatch->id}",
+                    $t->company_id,
+                    false
+                );
+            }
+        }
+
+        AuditLogService::record('reallocation_request.resolved', "Resolved reallocation request #{$reallocationRequest->id} with action {$data['action']}.", $admin->id, $student->company_id, StudentReallocationRequest::class, $reallocationRequest->id, ['action' => $data['action']], $request);
+
+        return response()->json([
+            'message' => $summaryMsg,
+            'reallocation_request' => $reallocationRequest->fresh(['student:id,user_code,name', 'currentBatch:id,name,batch_code', 'targetBatch:id,name,batch_code', 'assignedTrainer:id,user_code,name', 'course:id,title']),
+        ]);
+    }
+}

@@ -21,14 +21,9 @@ export function formatDate(dateString, includeTime = false) {
 
 export function getHomePathForUser(user) {
   if (!user) return '/login';
+  if (user.must_change_password) return '/profile?force_password_change=1';
   if (user.role === 'super_admin') return '/super-admin/dashboard';
   if (user.role === 'vendor') {
-    if (['pending', 'rejected', 'suspended'].includes(user.company?.status)) {
-      return '/vendor/pending-approval';
-    }
-    if (user.company?.subscription_status !== 'active') {
-      return '/vendor/subscription';
-    }
     return '/vendor/dashboard';
   }
   if (user.role === 'trainer') return '/trainer/dashboard';

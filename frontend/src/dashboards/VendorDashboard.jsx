@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BookOpen, CreditCard, GraduationCap, Share2, Users } from 'lucide-react';
+import { Award, BookOpen, Calendar, GraduationCap, Layers, Users } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import toast from 'react-hot-toast';
 import { Badge } from '../components/ui/Badge';
@@ -56,63 +56,65 @@ export function VendorDashboard() {
   if (loading) return <PageLoader />;
   if (error || !data) return <ErrorState message={error} onRetry={loadData} />;
 
-  const { company, stats, active_subscription, trainer_requests, enrollment_chart, recent_students } = data;
+  const { company, stats, available_courses = [], upcoming_classes = [], enrollment_chart = [], recent_students = [] } = data;
 
   return (
     <div className="space-y-6">
       <PageHeader
         breadcrumbs={[{ label: 'Vendor Dashboard' }]}
-        title={`${company.company_name} — Academy Overview`}
-        subtitle="Tenant-isolated workspace for your company trainers, students, courses, and requests."
+        title={`${company.company_name} — Learning Workspace`}
+        subtitle="Manage your Vendor Students, view Super Admin assigned Batches, track attendance and progress, and deliver certificates."
         actions={
-          <>
-            <Badge status={company.subscription_status}>
-              Plan: {active_subscription?.plan?.name || company.subscription_status}
-            </Badge>
-            <Link to="/vendor/trainer-requests">
-              <Button size="sm">
-                <Share2 className="h-4 w-4" />
-                Request PCS Trainer
+          <div className="flex flex-wrap gap-2">
+            <Link to="/vendor/batches">
+              <Button size="sm" variant="outline">
+                <Layers className="h-4 w-4" />
+                View Batches
               </Button>
             </Link>
-          </>
+            <Link to="/vendor/students">
+              <Button size="sm">
+                <Users className="h-4 w-4" />
+                Manage Vendor Students
+              </Button>
+            </Link>
+          </div>
         }
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <StatCard
-          title="Company Trainers"
-          value={stats.total_trainers}
-          subtitle={`${stats.shared_trainers} shared PCS trainer(s)`}
-          icon={Users}
-        />
-        <StatCard
-          title="Company Students"
+          title="Vendor Students"
           value={stats.total_students}
-          subtitle={`${stats.total_enrollments} enrollments · ${stats.pending_enrollment_requests || 0} pending`}
+          subtitle={`${stats.total_enrollments} active batch seats · ${stats.completed_enrollments || 0} completed`}
           icon={GraduationCap}
         />
         <StatCard
-          title="Active Courses & Batches"
-          value={stats.active_courses}
-          subtitle={`${stats.active_batches || 0} batches · ${stats.average_completion || 0}% avg progress`}
+          title="Assigned Batches"
+          value={stats.active_batches || 0}
+          subtitle={`${stats.total_batches || 0} total cohorts managed by PCS`}
+          icon={Layers}
+        />
+        <StatCard
+          title="Catalog Courses & Progress"
+          value={`${stats.average_completion || 0}%`}
+          subtitle={`${stats.active_courses || 0} platform courses available`}
           icon={BookOpen}
         />
         <StatCard
-          title="Total Billing"
-          value={stats.total_payments}
-          isCurrency
-          subtitle={company.subscription_expiry ? `Valid till ${formatDate(company.subscription_expiry)}` : ''}
-          icon={CreditCard}
+          title="Attendance & Certificates"
+          value={`${stats.attendance_rate || 0}%`}
+          subtitle={`${stats.tasks_completed || 0} tasks done · ${stats.certificates_issued || 0} certs`}
+          icon={Award}
         />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card className="p-6 lg:col-span-2">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-display text-base font-bold text-[#11156B]">Student Enrollment Analytics</h2>
+            <h2 className="font-display text-base font-bold text-[#11156B]">Company Learners by Platform Course</h2>
             <Link to="/vendor/courses" className="text-xs font-semibold text-[#2638A8] hover:underline">
-              Manage Courses →
+              Browse Catalog →
             </Link>
           </div>
           <div className="h-64">
@@ -122,54 +124,111 @@ export function VendorDashboard() {
                 <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748B' }} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#64748B' }} />
                 <Tooltip contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }} />
-                <Bar dataKey="enrollments" fill="#4F6BED" radius={[8, 8, 0, 0]} />
+                <Bar dataKey="enrollments" name="Enrolled Students" fill="#4F6BED" radius={[8, 8, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </Card>
 
+        <Card className="p-6 flex flex-col justify-between">
+          <div>
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="font-display text-base font-bold text-[#11156B]">Vendor Delivery & Governance</h2>
+              <Link to="/vendor/reports" className="text-xs font-semibold text-[#2638A8] hover:underline">
+                Reports & Certs →
+              </Link>
+            </div>
+            <div className="space-y-2.5 text-xs">
+              <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3">
+                <p className="font-bold text-[#11156B]">Authorized Batch & Trainer Allocation</p>
+                <p className="mt-1 text-slate-600">Courses, Batches, and PCS Trainers are managed centrally by PCS Super Admin. Enrolled student batches and live schedules appear automatically.</p>
+              </div>
+              <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3 flex items-center justify-between">
+                <span className="font-semibold text-[#11156B]">Certificates Ready / Issued</span>
+                <Badge tone="blue">{stats.certificates_issued || 0}</Badge>
+              </div>
+            </div>
+          </div>
+          <div className="mt-4 flex gap-2">
+            <Link to="/vendor/reports" className="flex-1"><Button size="sm" variant="secondary" className="w-full">View Certificates</Button></Link>
+            <Link to="/vendor/students" className="flex-1"><Button size="sm" variant="outline" className="w-full">Student IDs</Button></Link>
+          </div>
+        </Card>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card className="p-6">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-display text-base font-bold text-[#11156B]">PCS Trainer Requests</h2>
-            <Link to="/vendor/trainer-requests" className="text-xs font-semibold text-[#2638A8] hover:underline">
+            <h2 className="font-display text-base font-bold text-[#11156B]">Available Super Admin Course Catalog</h2>
+            <Link to="/vendor/courses" className="text-xs font-semibold text-[#2638A8] hover:underline">
               View All →
             </Link>
           </div>
-          <div className="space-y-3">
-            {trainer_requests.length === 0 ? (
-              <p className="text-xs text-slate-500">No trainer sharing requests submitted yet.</p>
-            ) : (
-              trainer_requests.map((req) => (
-                <div key={req.id} className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-bold text-[#11156B]">{req.skill_area}</p>
-                    <Badge status={req.status}>{req.status}</Badge>
+          {available_courses.length === 0 ? (
+            <p className="text-xs text-slate-500">No courses published for your company yet.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {available_courses.slice(0, 5).map((course) => (
+                <Link
+                  key={course.id}
+                  to={`/vendor/courses/${course.id}`}
+                  className="flex items-center justify-between rounded-xl border border-[#EDF1FE] p-3 hover:bg-[#F8FAFF]"
+                >
+                  <div>
+                    <p className="text-sm font-bold text-[#11156B]">{course.title}</p>
+                    <p className="text-xs text-slate-500">{course.category?.name} · {course.duration}</p>
                   </div>
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    {req.student_count} learners · {formatDate(req.preferred_start_date)}
-                  </p>
-                </div>
-              ))
-            )}
+                  <Badge tone="blue">{course.trainers?.length || 0} Trainers</Badge>
+                </Link>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        <Card className="p-6">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="font-display text-base font-bold text-[#11156B]">Upcoming Batch Schedules</h2>
+            <Link to="/vendor/batches" className="text-xs font-semibold text-[#2638A8] hover:underline">
+              Batches →
+            </Link>
           </div>
+          {upcoming_classes.length === 0 ? (
+            <p className="text-xs text-slate-500">No upcoming live class sessions for your batches.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {upcoming_classes.map((lc) => (
+                <div key={lc.id} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] p-3">
+                  <div>
+                    <p className="text-sm font-bold text-[#11156B]">{lc.title}</p>
+                    <p className="text-xs text-slate-500">
+                      <Calendar className="inline h-3 w-3 mr-1" />
+                      {lc.batch?.name} · Trainer: {lc.trainer?.name || 'TBA'} · {formatDate(lc.scheduled_at, true)}
+                    </p>
+                  </div>
+                  <Badge status={lc.status}>{lc.status}</Badge>
+                </div>
+              ))}
+            </div>
+          )}
         </Card>
       </div>
 
       <Card className="p-6">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="font-display text-base font-bold text-[#11156B]">Recent Company Students</h2>
-          <Link to="/vendor/users" className="text-xs font-semibold text-[#2638A8] hover:underline">
-            Manage Team →
+          <Link to="/vendor/students" className="text-xs font-semibold text-[#2638A8] hover:underline">
+            Manage Students →
           </Link>
         </div>
         {recent_students.length === 0 ? (
-          <p className="text-xs text-slate-500">No students added yet. Invite team members under Trainers & Students.</p>
+          <p className="text-xs text-slate-500">No students added yet. Invite learners under Students.</p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {recent_students.map((st) => (
               <div key={st.id} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] p-3.5">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-bold text-[#11156B]">{st.name}</p>
+                  <p className="truncate text-xs font-mono text-[#4F6BED]">{st.user_code}</p>
                   <p className="truncate text-xs text-slate-500">{st.email}</p>
                 </div>
                 <Badge status={st.status}>{st.status}</Badge>

@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Lock, Save, ShieldAlert, Upload, UserCheck } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { KeyRound, Save, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -23,13 +24,7 @@ export function ProfilePage() {
   });
   const [avatarFile, setAvatarFile] = useState(null);
   const [avatarPreview, setAvatarPreview] = useState(user?.avatar_url || null);
-  const [passwords, setPasswords] = useState({
-    current_password: '',
-    password: '',
-    password_confirmation: '',
-  });
   const [savingProfile, setSavingProfile] = useState(false);
-  const [savingPassword, setSavingPassword] = useState(false);
 
   const handleProfileSave = async (e) => {
     e.preventDefault();
@@ -54,37 +49,13 @@ export function ProfilePage() {
     }
   };
 
-  const handlePasswordSave = async (e) => {
-    e.preventDefault();
-    setSavingPassword(true);
-    try {
-      const { data } = await api.put('/auth/password', passwords);
-      toast.success(data.message);
-      setPasswords({ current_password: '', password: '', password_confirmation: '' });
-      await refreshMe();
-    } catch (err) {
-      toast.error(getApiErrorMessage(err));
-    } finally {
-      setSavingPassword(false);
-    }
-  };
-
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Dashboard', to: '/' }, { label: 'Profile & Security' }]}
+        breadcrumbs={[{ label: 'Dashboard', to: '/' }, { label: 'My Profile' }]}
         title="Account Profile"
-        subtitle="Manage your personal details, notification preferences, and security credentials."
+        subtitle="Manage your personal details and notification preferences."
       />
-
-      {user?.must_change_password && (
-        <div className="flex items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
-          <ShieldAlert className="h-5 w-5 shrink-0 text-amber-600" />
-          <span>
-            <strong>Security Action Required:</strong> You signed in with a temporary password. Please update your password using the security card below.
-          </span>
-        </div>
-      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card className="p-6 lg:col-span-2">
@@ -132,7 +103,9 @@ export function ProfilePage() {
               <Input label="Full Name" value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} required />
               <Input label="Phone" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} />
               <Input label="Job Title" value={profile.job_title} onChange={(e) => setProfile({ ...profile, job_title: e.target.value })} />
-              <Input label="Expertise / Skills" value={profile.expertise} onChange={(e) => setProfile({ ...profile, expertise: e.target.value })} />
+              {user?.role === 'trainer' && (
+                <Input label="Expertise / Skills" value={profile.expertise} onChange={(e) => setProfile({ ...profile, expertise: e.target.value })} />
+              )}
             </div>
             <Textarea label="Bio" rows={3} value={profile.bio} onChange={(e) => setProfile({ ...profile, bio: e.target.value })} />
             <label className="flex items-center gap-2 text-xs cursor-pointer">
@@ -141,25 +114,28 @@ export function ProfilePage() {
                 checked={profile.email_notifications}
                 onChange={(e) => setProfile({ ...profile, email_notifications: e.target.checked })}
               />
-              <span>Receive email notifications for enrollments, evaluations, and certificates</span>
+              <span>Receive email notifications for classes, updates, and certificates</span>
             </label>
             <Button type="submit" loading={savingProfile}><Save className="h-4 w-4" />Save Profile Changes</Button>
           </form>
         </Card>
 
-        <Card className="p-6">
-          <div className="mb-4 flex items-center gap-2 text-[#11156B]">
-            <Lock className="h-5 w-5 text-[#2638A8]" />
-            <h3 className="font-display text-base font-bold">Update Password</h3>
+        <Card className="p-6 space-y-3 h-fit">
+          <div className="flex items-center gap-2 text-[#11156B]">
+            <KeyRound className="h-5 w-5 text-[#2638A8]" />
+            <h3 className="font-display text-base font-bold">Account Credentials</h3>
           </div>
-          <form onSubmit={handlePasswordSave} className="space-y-3.5">
-            <Input label="Current Password" type="password" value={passwords.current_password} onChange={(e) => setPasswords({ ...passwords, current_password: e.target.value })} required />
-            <Input label="New Password" type="password" value={passwords.password} onChange={(e) => setPasswords({ ...passwords, password: e.target.value })} required />
-            <Input label="Confirm Password" type="password" value={passwords.password_confirmation} onChange={(e) => setPasswords({ ...passwords, password_confirmation: e.target.value })} required />
-            <Button type="submit" variant="secondary" loading={savingPassword} className="w-full">
-              <UserCheck className="h-4 w-4" /> Change Password
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Your Login ID is <span className="font-mono font-bold text-[#11156B]">{user?.user_code || user?.email}</span>.
+          </p>
+          <p className="text-xs text-slate-500 leading-relaxed">
+            For security, password resets are handled exclusively via the email-verified Forgot Password flow rather than inside your profile page.
+          </p>
+          <Link to="/forgot-password" className="inline-block pt-1">
+            <Button size="sm" variant="outline">
+              Go to Forgot Password
             </Button>
-          </form>
+          </Link>
         </Card>
       </div>
     </div>

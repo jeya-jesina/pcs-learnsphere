@@ -14,12 +14,16 @@ class Lesson extends Model
         'title',
         'content',
         'topics',
+        'subtopics',
+        'learning_objectives',
+        'expected_completion',
         'notes_content',
         'external_links',
         'lesson_type',
         'document_path',
         'duration_minutes',
         'sort_order',
+        'day_number',
         'is_preview',
         'is_mandatory',
     ];
@@ -30,6 +34,7 @@ class Lesson extends Model
             'is_preview' => 'boolean',
             'is_mandatory' => 'boolean',
             'topics' => 'array',
+            'subtopics' => 'array',
             'external_links' => 'array',
         ];
     }

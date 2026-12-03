@@ -1,34 +1,34 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CreditCard, Download, Search, TrendingUp } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Award, BarChart3, Download, GraduationCap, Layers } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { ErrorState } from '../../components/ui/ErrorState';
-import { Input, Select } from '../../components/ui/Input';
 import { PageHeader } from '../../components/ui/PageHeader';
-import { Pagination } from '../../components/ui/Pagination';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { StatCard } from '../../components/ui/StatCard';
+import { Tabs } from '../../components/ui/Tabs';
 import api from '../../services/api';
-import { formatCurrency, formatDate, getApiErrorMessage } from '../../utils/formatters';
+import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
 export function PaymentsReportsPage() {
-  const [payments, setPayments] = useState([]);
+  const [tab, setTab] = useState('companies');
   const [reports, setReports] = useState(null);
-  const [search, setSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState('');
-  const [page, setPage] = useState(1);
+  const [feedbackData, setFeedbackData] = useState({ feedback: [], averages: {} });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   const loadData = useCallback(() => {
     setLoading(true);
     setError(null);
-    Promise.all([api.get('/super-admin/payments'), api.get('/super-admin/reports')])
-      .then(([pRes, rRes]) => {
-        setPayments(pRes.data.payments || []);
+    Promise.all([
+      api.get('/super-admin/reports'),
+      api.get('/course-feedback'),
+    ])
+      .then(([rRes, fbRes]) => {
         setReports(rRes.data);
+        setFeedbackData(fbRes.data || { feedback: [], averages: {} });
       })
       .catch((err) => {
         const msg = getApiErrorMessage(err);
@@ -58,27 +58,24 @@ export function PaymentsReportsPage() {
     }
   };
 
-  const filteredPayments = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return payments.filter((p) => {
-      if (typeFilter && p.payment_type !== typeFilter) return false;
-      if (q && !`${p.transaction_reference} ${p.company?.company_name || ''} ${p.user?.email || ''}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
-  }, [payments, search, typeFilter]);
-
-  const pageSize = 8;
-  const pagedPayments = filteredPayments.slice((page - 1) * pageSize, page * pageSize);
-
   if (loading) return <PageLoader />;
   if (error || !reports) return <ErrorState message={error} onRetry={loadData} />;
+
+  const tabs = [
+    { key: 'companies', label: 'Vendors & Institutions' },
+    { key: 'enrollments', label: `Batch Seats (${reports.enrollment_report?.length || 0})` },
+    { key: 'batches', label: `Batches (${reports.batch_report?.length || 0})` },
+    { key: 'attendance_tasks', label: 'Attendance & Tasks' },
+    { key: 'leaves_replacements', label: 'Leaves & Replacements' },
+    { key: 'certificates_feedback', label: 'Certificates & Feedback' },
+  ];
 
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Dashboard', to: '/super-admin/dashboard' }, { label: 'Payments & Revenue' }]}
-        title="Payments & Revenue Reports"
-        subtitle="Consolidated transactions, vendor subscriptions, course sales, and exportable analytics."
+        breadcrumbs={[{ label: 'Dashboard', to: '/super-admin/dashboard' }, { label: 'Reports & Analytics' }]}
+        title="Platform Learning Analytics & Reports"
+        subtitle="Company, institution/internship, batch, attendance, task marks, leave, trainer replacement, certificate, email, and feedback reports."
         actions={
           <Button variant="outline" onClick={exportCsv}>
             <Download className="h-4 w-4" />
@@ -88,92 +85,209 @@ export function PaymentsReportsPage() {
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard title="Total Platform Revenue" value={reports.total_platform_revenue} isCurrency icon={TrendingUp} />
-        <StatCard title="Subscription Revenue" value={reports.subscription_revenue} isCurrency icon={CreditCard} />
-        <StatCard title="Course Sales Revenue" value={reports.course_revenue} isCurrency icon={CreditCard} />
+        <StatCard title="Active Batches" value={reports.active_batches || 0} subtitle={`${reports.trainer_sharing_count || 0} trainer allocations`} icon={Layers} />
+        <StatCard title="Certificates Issued" value={reports.certificates_issued || 0} subtitle="QR-verified valid credentials" icon={Award} />
+        <StatCard title="Tasks Completed & Avg Marks" value={`${reports.task_stats?.completed || 0}`} subtitle={`Average Marks: ${reports.task_stats?.avg_marks ?? 0}`} icon={BarChart3} />
       </div>
 
-      <Card className="p-6">
-        <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Company Performance Breakdown</h2>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-[#F6F8FC] text-xs font-bold uppercase text-slate-500">
-              <tr>
-                <th className="px-4 py-3">Company</th>
-                <th className="px-4 py-3">Trainers</th>
-                <th className="px-4 py-3">Students</th>
-                <th className="px-4 py-3">Courses</th>
-                <th className="px-4 py-3">Enrollments</th>
-                <th className="px-4 py-3 text-right">Revenue</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#EDF1FE]">
-              {reports.company_breakdown.map((c) => (
-                <tr key={c.id} className="hover:bg-[#F8FAFF]">
-                  <td className="px-4 py-3 font-bold text-[#11156B]">{c.company_name}</td>
-                  <td className="px-4 py-3">{c.trainers_count}</td>
-                  <td className="px-4 py-3">{c.students_count}</td>
-                  <td className="px-4 py-3">{c.courses_count}</td>
-                  <td className="px-4 py-3">{c.enrollments_count}</td>
-                  <td className="px-4 py-3 text-right font-bold text-[#2638A8]">{formatCurrency(c.total_revenue)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
+      <Tabs items={tabs} activeKey={tab} onChange={setTab} />
 
-      <Card className="overflow-hidden">
-        <div className="p-6 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h2 className="font-display text-base font-bold text-[#11156B]">Transaction Ledger</h2>
-          <div className="flex flex-col sm:flex-row gap-2.5 sm:w-auto w-full">
-            <Input icon={Search} placeholder="Search reference or company..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
-            <Select value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }}>
-              <option value="">All Types</option>
-              <option value="vendor_subscription">Subscriptions</option>
-              <option value="course_enrollment">Course Sales</option>
-            </Select>
-          </div>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-[#F6F8FC] text-xs font-bold uppercase text-slate-500">
-              <tr>
-                <th className="px-5 py-3">Reference</th>
-                <th className="px-5 py-3">Company / Payer</th>
-                <th className="px-5 py-3">Item</th>
-                <th className="px-5 py-3">Amount</th>
-                <th className="px-5 py-3">Status</th>
-                <th className="px-5 py-3">Date</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#EDF1FE]">
-              {pagedPayments.length === 0 ? (
-                <tr><td colSpan="6" className="px-5 py-8 text-center text-xs text-slate-500">No transactions match your search.</td></tr>
-              ) : (
-                pagedPayments.map((p) => (
-                  <tr key={p.id} className="hover:bg-[#F8FAFF]">
-                    <td className="px-5 py-3.5 font-mono text-xs text-[#11156B]">{p.transaction_reference}</td>
-                    <td className="px-5 py-3.5">
-                      <p className="font-semibold text-[#171A35]">{p.company?.company_name}</p>
-                      <p className="text-xs text-slate-500">{p.user?.email}</p>
-                    </td>
-                    <td className="px-5 py-3.5 text-xs text-slate-600">
-                      {p.payment_type === 'vendor_subscription'
-                        ? `Plan: ${p.subscription?.plan?.name || 'Subscription'}`
-                        : `Course: ${p.course?.title || 'Course'}`}
-                    </td>
-                    <td className="px-5 py-3.5 font-bold text-[#11156B]">{formatCurrency(p.amount)}</td>
-                    <td className="px-5 py-3.5"><Badge status={p.status}>{p.status}</Badge></td>
-                    <td className="px-5 py-3.5 text-xs text-slate-500">{formatDate(p.paid_at || p.created_at)}</td>
+      {tab === 'companies' && (
+        <div className="space-y-6">
+          <Card className="p-6">
+            <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Organization Activity Summary</h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#F6F8FC] font-bold uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Organization</th>
+                    <th className="px-4 py-3">Type</th>
+                    <th className="px-4 py-3">Trainers</th>
+                    <th className="px-4 py-3">Students</th>
+                    <th className="px-4 py-3">Batches</th>
+                    <th className="px-4 py-3">Batch Seats</th>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                </thead>
+                <tbody className="divide-y divide-[#EDF1FE]">
+                  {(reports.company_breakdown || []).map((c) => (
+                    <tr key={c.id} className="hover:bg-[#F8FAFF]">
+                      <td className="px-4 py-3 font-bold text-[#11156B]">{c.company_name}</td>
+                      <td className="px-4 py-3 capitalize">{c.company_type}</td>
+                      <td className="px-4 py-3">{c.trainers_count}</td>
+                      <td className="px-4 py-3">{c.students_count}</td>
+                      <td className="px-4 py-3">{c.batches_count}</td>
+                      <td className="px-4 py-3">{c.enrollments_count}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
+          <Card className="p-6">
+            <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Institutions & Internship Groups</h2>
+            {(reports.institutions_breakdown || []).length === 0 ? (
+              <p className="text-xs text-slate-500">No institution or internship groups created yet.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#F6F8FC] font-bold uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3">Code</th>
+                      <th className="px-4 py-3">Institution / Program</th>
+                      <th className="px-4 py-3">Type</th>
+                      <th className="px-4 py-3">Students</th>
+                      <th className="px-4 py-3">Batches</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EDF1FE]">
+                    {(reports.institutions_breakdown || []).map((inst) => (
+                      <tr key={inst.id}>
+                        <td className="px-4 py-3 font-mono text-[#2638A8]">{inst.institution_code}</td>
+                        <td className="px-4 py-3 font-bold text-[#11156B]">{inst.name}</td>
+                        <td className="px-4 py-3 capitalize">{inst.institution_type}</td>
+                        <td className="px-4 py-3">{inst.students_count}</td>
+                        <td className="px-4 py-3">{inst.batches_count}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
         </div>
-        <Pagination currentPage={page} totalItems={filteredPayments.length} pageSize={pageSize} onPageChange={setPage} />
-      </Card>
+      )}
+
+      {tab === 'enrollments' && (
+        <Card className="p-6">
+          <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Student Batch Allocation Report</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#F6F8FC] text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Student</th>
+                  <th className="px-4 py-2.5">Organization / Ownership</th>
+                  <th className="px-4 py-2.5">Course</th>
+                  <th className="px-4 py-2.5">Batch</th>
+                  <th className="px-4 py-2.5">Progress</th>
+                  <th className="px-4 py-2.5">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EDF1FE]">
+                {(reports.enrollment_report || []).map((e) => (
+                  <tr key={e.id}>
+                    <td className="px-4 py-2.5 font-semibold text-[#11156B]">{e.user?.name} ({e.user?.user_code})</td>
+                    <td className="px-4 py-2.5">{e.company?.company_name}</td>
+                    <td className="px-4 py-2.5">{e.course?.title}</td>
+                    <td className="px-4 py-2.5">{e.batch?.name || 'Unassigned'}</td>
+                    <td className="px-4 py-2.5">{e.progress_percent}%</td>
+                    <td className="px-4 py-2.5"><Badge status={e.status}>{e.status}</Badge></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+
+      {tab === 'batches' && (
+        <Card className="p-6">
+          <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Batch & Trainer Allocation Report</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#F6F8FC] text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">Batch</th>
+                  <th className="px-4 py-2.5">Course</th>
+                  <th className="px-4 py-2.5">Trainers</th>
+                  <th className="px-4 py-2.5">Students / Sessions</th>
+                  <th className="px-4 py-2.5">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EDF1FE]">
+                {(reports.batch_report || []).map((b) => (
+                  <tr key={b.id}>
+                    <td className="px-4 py-2.5 font-semibold text-[#11156B]">{b.name} ({b.batch_code})</td>
+                    <td className="px-4 py-2.5">{b.course?.title}</td>
+                    <td className="px-4 py-2.5">{b.trainers?.map((t) => t.name).join(', ') || 'Unassigned'}</td>
+                    <td className="px-4 py-2.5">{b.enrollments_count} students · {b.live_classes_count} sessions</td>
+                    <td className="px-4 py-2.5"><Badge status={b.status}>{b.status}</Badge></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+
+      {tab === 'attendance_tasks' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <Card className="p-5 space-y-2 text-xs">
+            <h3 className="font-bold text-sm text-[#11156B]">Attendance & Email Delivery Summary</h3>
+            <p>Present: <strong>{reports.attendance_breakdown?.present || 0}</strong> · Late: <strong>{reports.attendance_breakdown?.late || 0}</strong> · Absent: <strong>{reports.attendance_breakdown?.absent || 0}</strong> · On Leave: <strong>{reports.attendance_breakdown?.on_leave || 0}</strong></p>
+            <p>Emails Sent: <strong>{reports.email_delivery_stats?.sent || 0}</strong> · Failed: <strong>{reports.email_delivery_stats?.failed || 0}</strong> · Logged Only: <strong>{reports.email_delivery_stats?.logged_only || 0}</strong></p>
+          </Card>
+          <Card className="p-5 space-y-2 text-xs">
+            <h3 className="font-bold text-sm text-[#11156B]">Task Completion & Marks Summary</h3>
+            <p>Total Daily Tasks: <strong>{reports.task_stats?.total_tasks || 0}</strong></p>
+            <p>Pending Grading: <strong>{reports.task_stats?.submitted || 0}</strong> · Completed/Reviewed: <strong>{reports.task_stats?.completed || 0}</strong> · Average Marks: <strong>{reports.task_stats?.avg_marks ?? 0}</strong></p>
+          </Card>
+        </div>
+      )}
+
+      {tab === 'leaves_replacements' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <Card className="p-5 space-y-2 text-xs">
+            <h3 className="font-bold text-sm text-[#11156B]">Recent Leave Requests</h3>
+            {(reports.leave_report?.student_leaves || []).map((l) => (
+              <div key={`sl-${l.id}`} className="flex justify-between py-1.5 border-b border-[#EDF1FE]">
+                <span>Student: {l.student?.name} ({l.batch?.name}) · {formatDate(l.from_date)}</span>
+                <Badge status={l.status}>{l.status}</Badge>
+              </div>
+            ))}
+            {(reports.leave_report?.trainer_leaves || []).map((l) => (
+              <div key={`tl-${l.id}`} className="flex justify-between py-1.5 border-b border-[#EDF1FE]">
+                <span>Trainer: {l.trainer?.name} · {formatDate(l.from_date)}</span>
+                <Badge status={l.status}>{l.status}</Badge>
+              </div>
+            ))}
+          </Card>
+          <Card className="p-5 space-y-2 text-xs">
+            <h3 className="font-bold text-sm text-[#11156B]">Trainer Replacement Report</h3>
+            {(reports.replacement_report || []).map((r) => (
+              <div key={r.id} className="flex justify-between py-1.5 border-b border-[#EDF1FE]">
+                <span>{r.batch?.name}: {r.replacement_trainer?.name} covering {r.original_trainer?.name}</span>
+                <Badge status={r.status}>{r.status}</Badge>
+              </div>
+            ))}
+          </Card>
+        </div>
+      )}
+
+      {tab === 'certificates_feedback' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <Card className="p-5 space-y-2 text-xs">
+            <h3 className="font-bold text-sm text-[#11156B]">Issued Certificates</h3>
+            {(reports.certificates_report || []).map((c) => (
+              <div key={c.id} className="flex justify-between py-1.5 border-b border-[#EDF1FE]">
+                <span>{c.certificate_number} — {c.user?.name} ({c.course?.title})</span>
+                <Badge status={c.status}>{c.status}</Badge>
+              </div>
+            ))}
+          </Card>
+          <Card className="p-5 space-y-2 text-xs">
+            <h3 className="font-bold text-sm text-[#11156B]">
+              Student Course Feedback (Avg: Course {feedbackData.averages?.course_rating || 0}/5 · Trainer {feedbackData.averages?.trainer_rating || 0}/5)
+            </h3>
+            {(feedbackData.feedback || []).map((f) => (
+              <div key={f.id} className="py-1.5 border-b border-[#EDF1FE]">
+                <p className="font-semibold text-[#11156B]">{f.student?.name} · {f.course?.title} ({f.course_rating}/5)</p>
+                <p className="text-slate-600">{f.comments}</p>
+              </div>
+            ))}
+          </Card>
+        </div>
+      )}
     </div>
   );
 }

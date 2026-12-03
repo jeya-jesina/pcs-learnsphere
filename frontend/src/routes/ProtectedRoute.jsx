@@ -1,10 +1,11 @@
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { PageLoader } from '../components/ui/Skeleton';
 import { useAuth } from '../hooks/useAuth';
 import { getHomePathForUser } from '../utils/formatters';
 
-export function ProtectedRoute({ children, allowedRoles, allowPendingVendor = false }) {
+export function ProtectedRoute({ children, allowedRoles, allowTempPassword = false }) {
   const { user, loading } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return (
@@ -18,15 +19,11 @@ export function ProtectedRoute({ children, allowedRoles, allowPendingVendor = fa
     return <Navigate to="/login" replace />;
   }
 
-  if (allowedRoles && !allowedRoles.includes(user.role)) {
-    return <Navigate to={getHomePathForUser(user)} replace />;
+  if (!allowTempPassword && user.must_change_password && !location.pathname.startsWith('/setup-password')) {
+    return <Navigate to="/setup-password" replace />;
   }
 
-  if (
-    !allowPendingVendor &&
-    user.role === 'vendor' &&
-    (user.company?.status !== 'active' || user.company?.subscription_status !== 'active')
-  ) {
+  if (allowedRoles && !allowedRoles.includes(user.role)) {
     return <Navigate to={getHomePathForUser(user)} replace />;
   }
 

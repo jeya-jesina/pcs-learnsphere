@@ -5,30 +5,57 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Batch;
 use App\Models\Company;
+use App\Models\CompanyCourseOffering;
 use App\Models\Course;
+use App\Models\CourseDiscussion;
+use App\Models\CourseTrainer;
+use App\Models\LiveClass;
 use App\Models\Role;
 use App\Models\TrainerAssignment;
 use App\Models\TrainerAvailability;
 use App\Models\TrainerRequest;
 use App\Models\User;
 use App\Services\AuditLogService;
+use App\Services\CodeGeneratorService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class TrainerSharingController extends Controller
 {
+    private function qualifiedTrainerIdsForCourse(?Course $course): ?array
+    {
+        if (! $course) {
+            return null;
+        }
+        $mapped = CourseTrainer::where('course_id', $course->id)->pluck('trainer_id');
+        if ($course->instructor_id) {
+            $mapped->push($course->instructor_id);
+        }
+
+        return $mapped->unique()->values()->all();
+    }
+
     public function marketplace(Request $request): JsonResponse
     {
         $user = $request->user()->load('role');
         $skill = $request->string('skill')->toString();
         $companyId = $request->integer('company_id') ?: null;
+        $courseId = $request->integer('course_id') ?: null;
         $trainerRoleId = Role::where('name', Role::TRAINER)->value('id');
+
+        $qualifiedIds = null;
+        if ($courseId) {
+            $course = Course::find($courseId);
+            $qualifiedIds = $this->qualifiedTrainerIdsForCourse($course);
+        }
 
         $query = User::with([
             'company:id,company_name,company_type,vendor_code',
+            'taughtCourses:id,title,course_code',
             'trainerAvailabilities' => fn ($q) => $q->where('status', 'available')->orderBy('available_from'),
         ])
             ->withCount([
@@ -38,6 +65,7 @@ class TrainerSharingController extends Controller
             ->where('status', 'active')
             ->whereHas('company', fn ($q) => $q->where('status', 'active'))
             ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
+            ->when($qualifiedIds !== null, fn ($q) => count($qualifiedIds) > 0 ? $q->whereIn('id', $qualifiedIds) : $q->whereRaw('1 = 0'))
             ->when($skill, fn ($q) => $q->where(function ($sub) use ($skill) {
                 $sub->where('expertise', 'like', "%{$skill}%")
                     ->orWhere('name', 'like', "%{$skill}%")
@@ -62,9 +90,10 @@ class TrainerSharingController extends Controller
             'providerCompany:id,company_name,company_email,vendor_code',
             'requester:id,name,email',
             'requestedTrainer:id,user_code,name,email,expertise',
-            'course:id,title',
-            'batch:id,name,batch_code',
-            'assignment.trainer:id,name,email,expertise',
+            'course:id,title,course_code,duration',
+            'batch:id,name,batch_code,start_date,schedule_summary',
+            'assignment.trainer:id,user_code,name,email,expertise',
+            'assignment.batch:id,name,batch_code,schedule_summary',
         ]);
 
         if ($user->isVendor()) {
@@ -91,18 +120,29 @@ class TrainerSharingController extends Controller
             'requested_trainer_id' => ['nullable', 'integer', 'exists:users,id'],
             'course_id' => ['nullable', 'integer', 'exists:courses,id'],
             'batch_id' => ['nullable', 'integer', 'exists:batches,id'],
-            'skill_area' => ['required', 'string', 'max:255'],
+            'skill_area' => ['nullable', 'string', 'max:255'],
             'student_count' => ['required', 'integer', 'min:1', 'max:1000'],
+            'preferred_batch_name' => ['nullable', 'string', 'max:255'],
             'preferred_start_date' => ['required', 'date'],
-            'preferred_end_date' => ['required', 'date', 'after_or_equal:preferred_start_date'],
+            'preferred_end_date' => ['nullable', 'date', 'after_or_equal:preferred_start_date'],
+            'preferred_class_days' => ['nullable', 'array'],
+            'preferred_class_days.*' => ['string', 'max:20'],
+            'preferred_class_time' => ['nullable', 'string', 'max:80'],
+            'expected_duration' => ['nullable', 'string', 'max:80'],
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        if (! empty($data['course_id'])) {
-            $course = Course::findOrFail($data['course_id']);
-            if (! $user->isSuperAdmin() && (int) $course->company_id !== (int) $user->company_id && ! $course->is_public) {
-                return response()->json(['message' => 'Invalid course selected.'], 403);
-            }
+        $course = ! empty($data['course_id']) ? Course::findOrFail($data['course_id']) : null;
+        if ($course && ! TenantAccessService::canAccessCourse($user, $course)) {
+            return response()->json(['message' => 'Invalid or unauthorized course selected.'], 403);
+        }
+
+        $skillArea = trim((string) ($data['skill_area'] ?? ''));
+        if ($skillArea === '' && $course) {
+            $skillArea = $course->title;
+        }
+        if ($skillArea === '') {
+            return response()->json(['message' => 'Please select a Course or specify Required Trainer Skills.'], 422);
         }
 
         $providerCompanyId = $data['provider_company_id'] ?? Company::where('company_type', 'owner')->value('id');
@@ -111,20 +151,30 @@ class TrainerSharingController extends Controller
             if ($reqTrainer->role?->name !== Role::TRAINER) {
                 return response()->json(['message' => 'Requested user is not a trainer.'], 422);
             }
+            $qualifiedIds = $this->qualifiedTrainerIdsForCourse($course);
+            if ($qualifiedIds !== null && count($qualifiedIds) > 0 && ! in_array($reqTrainer->id, $qualifiedIds, true)) {
+                return response()->json(['message' => "Trainer {$reqTrainer->name} is not qualified for '{$course->title}'."], 422);
+            }
             $providerCompanyId = $reqTrainer->company_id;
         }
+
+        $endDate = $data['preferred_end_date'] ?? Carbon::parse($data['preferred_start_date'])->addDays(30)->toDateString();
 
         $trainerRequest = TrainerRequest::create([
             'company_id' => $user->company_id,
             'provider_company_id' => $providerCompanyId,
             'requested_by' => $user->id,
-            'course_id' => $data['course_id'] ?? null,
+            'course_id' => $course?->id,
             'batch_id' => $data['batch_id'] ?? null,
             'requested_trainer_id' => $data['requested_trainer_id'] ?? null,
-            'skill_area' => $data['skill_area'],
+            'skill_area' => $skillArea,
             'student_count' => $data['student_count'],
+            'preferred_batch_name' => $data['preferred_batch_name'] ?? null,
             'preferred_start_date' => $data['preferred_start_date'],
-            'preferred_end_date' => $data['preferred_end_date'],
+            'preferred_end_date' => $endDate,
+            'preferred_class_days' => $data['preferred_class_days'] ?? [],
+            'preferred_class_time' => $data['preferred_class_time'] ?? null,
+            'expected_duration' => $data['expected_duration'] ?? ($course?->duration ?? null),
             'notes' => $data['notes'] ?? null,
             'status' => 'pending',
         ]);
@@ -133,8 +183,8 @@ class TrainerSharingController extends Controller
         $provider = Company::find($providerCompanyId);
         if ($provider && $provider->isOwner()) {
             TenantAccessService::notifySuperAdmins(
-                'New Trainer Sharing Request',
-                "{$user->company->company_name} requested a PCS trainer for {$data['skill_area']} ({$data['student_count']} students).",
+                'New Trainer Request',
+                "{$user->company->company_name} requested a qualified Trainer for {$skillArea} ({$data['student_count']} students).",
                 'trainer_request',
                 '/super-admin/trainer-sharing'
             );
@@ -142,11 +192,11 @@ class TrainerSharingController extends Controller
             User::where('company_id', $provider->id)
                 ->whereHas('role', fn ($q) => $q->where('name', Role::VENDOR))
                 ->get()
-                ->each(function (User $providerAdmin) use ($user, $data, $provider) {
+                ->each(function (User $providerAdmin) use ($user, $skillArea, $provider) {
                     TenantAccessService::notify(
                         $providerAdmin->id,
                         'Incoming Trainer Allocation Request',
-                        "{$user->company->company_name} requested a trainer from your organization for {$data['skill_area']}.",
+                        "{$user->company->company_name} requested a trainer from your organization for {$skillArea}.",
                         'trainer_request',
                         '/vendor/trainer-requests',
                         $provider->id,
@@ -155,11 +205,11 @@ class TrainerSharingController extends Controller
                 });
         }
 
-        AuditLogService::record('trainer_request.created', "Trainer sharing request created for {$data['skill_area']}.", $user->id, $user->company_id, TrainerRequest::class, $trainerRequest->id, [], $request);
+        AuditLogService::record('trainer_request.created', "Trainer request created for {$skillArea}.", $user->id, $user->company_id, TrainerRequest::class, $trainerRequest->id, [], $request);
 
         return response()->json([
             'message' => 'Trainer allocation request submitted.',
-            'request' => $trainerRequest->load(['company:id,company_name', 'providerCompany:id,company_name', 'course:id,title', 'requestedTrainer:id,name']),
+            'request' => $trainerRequest->load(['company:id,company_name', 'providerCompany:id,company_name', 'course:id,title,course_code', 'batch:id,name,batch_code', 'requestedTrainer:id,user_code,name']),
         ], 201);
     }
 
@@ -174,53 +224,161 @@ class TrainerSharingController extends Controller
         }
 
         $data = $request->validate([
-            'status' => ['required', Rule::in(['approved', 'rejected'])],
+            'status' => ['required', Rule::in(['approved', 'rejected', 'assigned'])],
             'review_notes' => ['nullable', 'string', 'max:1000'],
             'trainer_id' => ['nullable', 'integer', 'exists:users,id'],
+            'batch_id' => ['nullable', 'integer', 'exists:batches,id'],
+            'batch_name' => ['nullable', 'string', 'max:255'],
+            'start_date' => ['nullable', 'date'],
+            'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
+            'class_days' => ['nullable', 'array'],
+            'start_time' => ['nullable', 'string', 'max:10'],
+            'end_time' => ['nullable', 'string', 'max:10'],
+            'timezone' => ['nullable', 'string', 'max:64'],
+            'platform' => ['nullable', Rule::in(['zoom', 'google_meet'])],
+            'meeting_url' => ['nullable', 'url', 'max:500'],
         ]);
 
-        $assignment = null;
+        $trainerRequest->loadMissing(['course', 'company']);
+        $trainerId = $data['trainer_id'] ?? $trainerRequest->requested_trainer_id;
 
-        DB::transaction(function () use ($data, $reviewer, $trainerRequest, &$assignment) {
-            $trainerId = $data['trainer_id'] ?? $trainerRequest->requested_trainer_id;
-            $nextStatus = ($data['status'] === 'approved' && $trainerId) ? 'assigned' : $data['status'];
+        if ($data['status'] !== 'rejected' && $trainerId) {
+            $trainer = User::with('role')->findOrFail($trainerId);
+            if ($trainer->role?->name !== Role::TRAINER) {
+                return response()->json(['message' => 'Selected user is not a Trainer.'], 422);
+            }
+            $qualifiedIds = $this->qualifiedTrainerIdsForCourse($trainerRequest->course);
+            if ($qualifiedIds !== null && count($qualifiedIds) > 0 && ! in_array($trainer->id, $qualifiedIds, true)) {
+                return response()->json([
+                    'message' => "Trainer {$trainer->name} is not qualified for '{$trainerRequest->course->title}'. Only course-eligible trainers may be assigned.",
+                ], 422);
+            }
+        }
+
+        $assignment = null;
+        $batch = null;
+
+        DB::transaction(function () use ($data, $reviewer, $trainerRequest, $trainerId, &$assignment, &$batch) {
+            $isAssigning = in_array($data['status'], ['approved', 'assigned'], true) && $trainerId;
+            $nextStatus = $isAssigning ? 'assigned' : $data['status'];
+
+            $startDate = $data['start_date'] ?? ($trainerRequest->preferred_start_date?->toDateString() ?? now()->toDateString());
+            $endDate = $data['end_date'] ?? ($trainerRequest->preferred_end_date?->toDateString() ?? now()->addDays(30)->toDateString());
+            $timezone = $data['timezone'] ?? 'Asia/Kolkata';
+            $classDays = $data['class_days'] ?? ($trainerRequest->preferred_class_days ?? []);
+            $daysText = ! empty($classDays) ? implode(' / ', $classDays) : 'Scheduled Days';
+            $timeText = ! empty($data['start_time'])
+                ? ($data['start_time'] . (! empty($data['end_time']) ? ' - ' . $data['end_time'] : ''))
+                : ($trainerRequest->preferred_class_time ?? 'TBA');
+            $scheduleSummary = "{$daysText} · {$timeText} ({$timezone})";
+
+            $targetBatchId = $data['batch_id'] ?? $trainerRequest->batch_id;
+            if ($isAssigning && ! $targetBatchId && $trainerRequest->course_id && (! empty($data['batch_name']) || ! empty($trainerRequest->preferred_batch_name))) {
+                $batch = Batch::create([
+                    'course_id' => $trainerRequest->course_id,
+                    'owner_company_id' => $trainerRequest->company_id,
+                    'batch_code' => CodeGeneratorService::batchCode(),
+                    'name' => $data['batch_name'] ?: $trainerRequest->preferred_batch_name,
+                    'batch_type' => 'single_company',
+                    'schedule_summary' => $scheduleSummary,
+                    'class_days' => $classDays,
+                    'start_time' => $data['start_time'] ?? null,
+                    'end_time' => $data['end_time'] ?? null,
+                    'timezone' => $timezone,
+                    'platform' => $data['platform'] ?? 'zoom',
+                    'meeting_url' => $data['meeting_url'] ?? null,
+                    'start_date' => $startDate,
+                    'end_date' => $endDate,
+                    'max_capacity' => max(10, (int) $trainerRequest->student_count),
+                    'status' => 'active',
+                ]);
+                $batch->participatingCompanies()->sync([$trainerRequest->company_id]);
+                CourseDiscussion::firstOrCreate(
+                    ['course_id' => $trainerRequest->course_id, 'batch_id' => $batch->id],
+                    ['company_id' => $batch->owner_company_id, 'title' => "{$trainerRequest->course->title} · {$batch->name}", 'is_locked' => false]
+                );
+                $targetBatchId = $batch->id;
+            } elseif ($targetBatchId) {
+                $batch = Batch::find($targetBatchId);
+                if ($batch && (! empty($data['start_time']) || ! empty($data['class_days']) || ! empty($data['meeting_url']))) {
+                    $batch->update([
+                        'schedule_summary' => $scheduleSummary,
+                        'class_days' => ! empty($classDays) ? $classDays : $batch->class_days,
+                        'start_time' => $data['start_time'] ?? $batch->start_time,
+                        'end_time' => $data['end_time'] ?? $batch->end_time,
+                        'timezone' => $timezone,
+                        'platform' => $data['platform'] ?? $batch->platform,
+                        'meeting_url' => $data['meeting_url'] ?? $batch->meeting_url,
+                        'start_date' => $startDate,
+                        'end_date' => $endDate,
+                    ]);
+                }
+            }
 
             $trainerRequest->update([
+                'batch_id' => $targetBatchId,
                 'status' => $nextStatus,
                 'reviewed_by' => $reviewer->id,
                 'review_notes' => $data['review_notes'] ?? null,
                 'reviewed_at' => now(),
             ]);
 
-            if ($data['status'] === 'approved' && $trainerId) {
+            if ($isAssigning) {
                 $trainer = User::findOrFail($trainerId);
                 $assignment = TrainerAssignment::create([
                     'company_id' => $trainerRequest->company_id,
                     'trainer_company_id' => $trainer->company_id,
                     'trainer_id' => $trainer->id,
                     'course_id' => $trainerRequest->course_id,
-                    'batch_id' => $trainerRequest->batch_id,
+                    'batch_id' => $targetBatchId,
                     'trainer_request_id' => $trainerRequest->id,
                     'assigned_by' => $reviewer->id,
-                    'start_date' => $trainerRequest->preferred_start_date,
-                    'end_date' => $trainerRequest->preferred_end_date,
-                    'expires_at' => $trainerRequest->preferred_end_date,
+                    'start_date' => $startDate,
+                    'end_date' => $endDate,
+                    'expires_at' => $endDate,
+                    'schedule_notes' => $scheduleSummary . (! empty($data['review_notes']) ? " | {$data['review_notes']}" : ''),
                     'agreement_notes' => $data['review_notes'] ?? null,
                     'status' => 'active',
                 ]);
 
-                if ($trainerRequest->batch_id) {
-                    Batch::find($trainerRequest->batch_id)?->trainers()->syncWithoutDetaching([
-                        $trainer->id => ['is_primary' => false, 'assigned_by' => $reviewer->id],
+                if ($batch) {
+                    $batch->trainers()->syncWithoutDetaching([
+                        $trainer->id => ['is_primary' => $batch->trainers()->count() === 0, 'assigned_by' => $reviewer->id],
                     ]);
+
+                    if (! empty($data['meeting_url'])) {
+                        $startTimeStr = $data['start_time'] ?? '10:00';
+                        $scheduledAt = Carbon::parse($startDate . ' ' . $startTimeStr, $timezone)->utc();
+                        $endAt = ! empty($data['end_time'])
+                            ? Carbon::parse($startDate . ' ' . $data['end_time'], $timezone)->utc()
+                            : $scheduledAt->copy()->addMinutes(60);
+
+                        LiveClass::firstOrCreate(
+                            ['batch_id' => $batch->id, 'scheduled_at' => $scheduledAt],
+                            [
+                                'company_id' => $batch->owner_company_id,
+                                'course_id' => $batch->course_id,
+                                'trainer_id' => $trainer->id,
+                                'title' => ($trainerRequest->course?->title ?? $trainerRequest->skill_area) . ' — Session 1',
+                                'platform' => $data['platform'] ?? 'zoom',
+                                'meeting_url' => $data['meeting_url'],
+                                'end_time' => $endAt,
+                                'timezone' => $timezone,
+                                'duration_minutes' => max(15, (int) $scheduledAt->diffInMinutes($endAt)),
+                                'attendance_required' => true,
+                                'reminder_minutes_before' => 15,
+                                'status' => 'scheduled',
+                            ]
+                        );
+                    }
                 }
 
                 TenantAccessService::notify(
                     $trainer->id,
-                    'Cross-Company Training Allocation',
-                    "You have been allocated to teach {$trainerRequest->company->company_name} ({$trainerRequest->skill_area}).",
+                    'Assigned to Training Request',
+                    "You are assigned to {$trainerRequest->company->company_name} for {$trainerRequest->skill_area}" . ($batch ? " (Batch: {$batch->name}, {$scheduleSummary})" : '') . '.',
                     'success',
-                    '/trainer/companies',
+                    $batch ? "/trainer/batches/{$batch->id}" : '/trainer/companies',
                     $trainer->company_id,
                     true
                 );
@@ -229,9 +387,9 @@ class TrainerSharingController extends Controller
 
         TenantAccessService::notify(
             $trainerRequest->requested_by,
-            'Trainer Request ' . ucfirst($data['status']),
-            "Your request for {$trainerRequest->skill_area} was {$data['status']}.",
-            $data['status'] === 'approved' ? 'success' : 'warning',
+            'Trainer Request ' . ($assignment ? 'Confirmed & Assigned' : ucfirst($data['status'])),
+            "Your request for {$trainerRequest->skill_area} was " . ($assignment ? "assigned to {$assignment->trainer->name}" : $data['status']) . '.',
+            $data['status'] === 'rejected' ? 'warning' : 'success',
             '/vendor/trainer-requests',
             $trainerRequest->company_id,
             true
@@ -240,9 +398,10 @@ class TrainerSharingController extends Controller
         AuditLogService::record('trainer_request.reviewed', "Trainer request #{$trainerRequest->id} {$data['status']}.", $reviewer->id, $reviewer->company_id, TrainerRequest::class, $trainerRequest->id, [], $request);
 
         return response()->json([
-            'message' => "Trainer request marked as {$data['status']}.",
-            'request' => $trainerRequest->fresh(['assignment.trainer:id,name,email']),
+            'message' => $assignment ? 'Qualified trainer assigned and batch schedule confirmed.' : "Trainer request marked as {$data['status']}.",
+            'request' => $trainerRequest->fresh(['assignment.trainer:id,user_code,name,email', 'batch:id,name,batch_code,schedule_summary', 'course:id,title']),
             'assignment' => $assignment,
+            'batch' => $batch,
         ]);
     }
 
@@ -313,6 +472,16 @@ class TrainerSharingController extends Controller
             return response()->json(['message' => 'Selected user is not a trainer.'], 422);
         }
 
+        if (! empty($data['course_id'])) {
+            $course = Course::findOrFail($data['course_id']);
+            $qualifiedIds = $this->qualifiedTrainerIdsForCourse($course);
+            if ($qualifiedIds !== null && count($qualifiedIds) > 0 && ! in_array($trainer->id, $qualifiedIds, true)) {
+                return response()->json([
+                    'message' => "Trainer {$trainer->name} is not qualified for '{$course->title}'.",
+                ], 422);
+            }
+        }
+
         if (! $admin->isSuperAdmin() && (int) $trainer->company_id !== (int) $admin->company_id) {
             return response()->json(['message' => 'Forbidden: vendor admins can only allocate their own trainers.'], 403);
         }
@@ -321,13 +490,37 @@ class TrainerSharingController extends Controller
 
         $assignment = DB::transaction(function () use ($data, $trainer, $admin, $targetCompany) {
             $endDate = $data['end_date'] ?? now()->addDays(30)->toDateString();
+            $req = ! empty($data['trainer_request_id']) ? TrainerRequest::find($data['trainer_request_id']) : null;
+            $batchId = $data['batch_id'] ?? $req?->batch_id;
+
+            if (! $batchId && $req && $req->course_id && $req->preferred_batch_name) {
+                $batch = Batch::create([
+                    'course_id' => $req->course_id,
+                    'owner_company_id' => $targetCompany->id,
+                    'batch_code' => CodeGeneratorService::batchCode(),
+                    'name' => $req->preferred_batch_name,
+                    'batch_type' => 'single_company',
+                    'schedule_summary' => $data['schedule_notes'] ?? ($req->preferred_class_time ?: 'Scheduled Cohort'),
+                    'class_days' => $req->preferred_class_days ?? [],
+                    'start_date' => $data['start_date'] ?? ($req->preferred_start_date?->toDateString() ?? now()->toDateString()),
+                    'end_date' => $endDate,
+                    'max_capacity' => max(10, (int) $req->student_count),
+                    'status' => 'active',
+                ]);
+                $batch->participatingCompanies()->sync([$targetCompany->id]);
+                CourseDiscussion::firstOrCreate(
+                    ['course_id' => $req->course_id, 'batch_id' => $batch->id],
+                    ['company_id' => $batch->owner_company_id, 'title' => ($req->course?->title ?? 'Course') . " · {$batch->name}", 'is_locked' => false]
+                );
+                $batchId = $batch->id;
+            }
 
             $assignment = TrainerAssignment::create([
                 'company_id' => $targetCompany->id,
                 'trainer_company_id' => $trainer->company_id,
                 'trainer_id' => $trainer->id,
-                'course_id' => $data['course_id'] ?? null,
-                'batch_id' => $data['batch_id'] ?? null,
+                'course_id' => $data['course_id'] ?? $req?->course_id,
+                'batch_id' => $batchId,
                 'trainer_request_id' => $data['trainer_request_id'] ?? null,
                 'assigned_by' => $admin->id,
                 'start_date' => $data['start_date'] ?? now()->toDateString(),
@@ -338,18 +531,31 @@ class TrainerSharingController extends Controller
                 'status' => 'active',
             ]);
 
-            if (! empty($data['batch_id'])) {
-                Batch::find($data['batch_id'])?->trainers()->syncWithoutDetaching([
-                    $trainer->id => ['is_primary' => false, 'assigned_by' => $admin->id],
-                ]);
+            if ($batchId) {
+                $targetBatch = Batch::find($batchId);
+                if ($targetBatch) {
+                    $targetBatch->trainers()->syncWithoutDetaching([
+                        $trainer->id => ['is_primary' => $targetBatch->trainers()->count() === 0, 'assigned_by' => $admin->id],
+                    ]);
+                }
             }
 
-            if (! empty($data['trainer_request_id'])) {
-                TrainerRequest::where('id', $data['trainer_request_id'])->update([
+            if ($req) {
+                $req->update([
+                    'batch_id' => $batchId,
                     'status' => 'assigned',
                     'reviewed_by' => $admin->id,
                     'reviewed_at' => now(),
                 ]);
+                TenantAccessService::notify(
+                    $req->requested_by,
+                    'Trainer Request Confirmed & Assigned',
+                    "Trainer {$trainer->name} ({$trainer->user_code}) has been assigned for {$req->skill_area}.",
+                    'success',
+                    '/vendor/trainer-requests',
+                    $targetCompany->id,
+                    true
+                );
             }
 
             return $assignment;

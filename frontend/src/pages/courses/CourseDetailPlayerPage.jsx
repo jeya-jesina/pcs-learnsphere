@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Clock,
-  CreditCard,
   ExternalLink,
   FileText,
   Layers,
@@ -33,7 +32,7 @@ import { PageLoader } from '../../components/ui/Skeleton';
 import { Tabs } from '../../components/ui/Tabs';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
-import { formatCurrency, formatDate, getApiErrorMessage } from '../../utils/formatters';
+import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
 export function CourseDetailPlayerPage() {
   const { courseId } = useParams();
@@ -52,16 +51,19 @@ export function CourseDetailPlayerPage() {
 
   const [moduleModal, setModuleModal] = useState(false);
   const [lessonModalModule, setLessonModalModule] = useState(null);
-  const [checkoutOrder, setCheckoutOrder] = useState(null);
   const [monitorData, setMonitorData] = useState(null);
+  const [viewerDoc, setViewerDoc] = useState(null);
   const [processing, setProcessing] = useState(false);
 
   const [moduleForm, setModuleForm] = useState({ title: '', description: '', unlock_rule: 'always' });
   const [lessonForm, setLessonForm] = useState({
     title: '',
+    day_number: '',
     lesson_type: 'notes',
     content: '',
     notes_content: '',
+    learning_objectives: '',
+    expected_completion: '',
     topics_text: '',
     external_links_text: '',
     duration_minutes: '20',
@@ -110,7 +112,7 @@ export function CourseDetailPlayerPage() {
   const prevLesson = currentIndex > 0 ? flatLessons[currentIndex - 1] : null;
   const nextLesson = currentIndex >= 0 && currentIndex < flatLessons.length - 1 ? flatLessons[currentIndex + 1] : null;
 
-  const canManage = user?.role !== 'student';
+  const canManage = user?.role === 'super_admin';
 
   const switchMode = (mode) => {
     setViewMode(mode);
@@ -140,9 +142,12 @@ export function CourseDetailPlayerPage() {
     try {
       const fd = new FormData();
       fd.append('title', lessonForm.title);
+      if (lessonForm.day_number) fd.append('day_number', lessonForm.day_number);
       fd.append('lesson_type', lessonForm.lesson_type);
       fd.append('content', lessonForm.content);
       fd.append('notes_content', lessonForm.notes_content || lessonForm.content);
+      if (lessonForm.learning_objectives) fd.append('learning_objectives', lessonForm.learning_objectives);
+      if (lessonForm.expected_completion) fd.append('expected_completion', lessonForm.expected_completion);
       fd.append('duration_minutes', lessonForm.duration_minutes);
       fd.append('is_preview', lessonForm.is_preview ? '1' : '0');
       fd.append('is_mandatory', lessonForm.is_mandatory ? '1' : '0');
@@ -166,9 +171,12 @@ export function CourseDetailPlayerPage() {
       setLessonModalModule(null);
       setLessonForm({
         title: '',
+        day_number: '',
         lesson_type: 'notes',
         content: '',
         notes_content: '',
+        learning_objectives: '',
+        expected_completion: '',
         topics_text: '',
         external_links_text: '',
         duration_minutes: '20',
@@ -207,39 +215,15 @@ export function CourseDetailPlayerPage() {
     }
   };
 
-  const requestOrPayEnrollment = async () => {
+  const requestBatchEnrollment = async () => {
     setProcessing(true);
     try {
-      if (enrollment?.status === 'awaiting_payment') {
-        const { data } = await api.post('/payments/course-order', { course_id: course.id });
-        setCheckoutOrder(data.order);
-      } else {
-        const { data } = await api.post('/enrollments/request', {
-          course_id: course.id,
-          offering_id: course.offering?.id || null,
-        });
-        toast.success(data.message);
-        await loadCourse();
-        if (['active', 'enrolled'].includes(data.enrollment?.status)) {
-          switchMode('player');
-        }
-      }
-    } catch (err) {
-      toast.error(getApiErrorMessage(err));
-    } finally {
-      setProcessing(false);
-    }
-  };
-
-  const completeCoursePayment = async () => {
-    if (!checkoutOrder) return;
-    setProcessing(true);
-    try {
-      await api.post('/payments/course-verify', { payment_id: checkoutOrder.payment_id });
-      toast.success('Payment verified! Full course unlocked.');
-      setCheckoutOrder(null);
+      const { data } = await api.post('/enrollments/request', {
+        course_id: course.id,
+        offering_id: course.offering?.id || null,
+      });
+      toast.success(data.message);
       await loadCourse();
-      switchMode('player');
     } catch (err) {
       toast.error(getApiErrorMessage(err));
     } finally {
@@ -247,14 +231,20 @@ export function CourseDetailPlayerPage() {
     }
   };
 
-  const openProtectedDocument = async (lessonId) => {
+  const openProtectedDocument = async (lessonId, title = 'Protected Lesson Material') => {
     try {
       const res = await api.get(`/lessons/${lessonId}/resource`, { responseType: 'blob' });
+      const mime = res.headers?.['content-type'] || res.data?.type || 'application/pdf';
       const url = URL.createObjectURL(res.data);
-      window.open(url, '_blank', 'noopener,noreferrer');
+      setViewerDoc({ url, mime, title });
     } catch (err) {
       toast.error(getApiErrorMessage(err, 'Unable to open protected document.'));
     }
+  };
+
+  const closeViewerDoc = () => {
+    if (viewerDoc?.url) URL.revokeObjectURL(viewerDoc.url);
+    setViewerDoc(null);
   };
 
   const loadMonitor = async () => {
@@ -286,8 +276,6 @@ export function CourseDetailPlayerPage() {
       : user?.role === 'trainer'
       ? '/trainer/discussions'
       : '/student/discussions';
-
-  const effectivePrice = Number(course.effective_price ?? course.price ?? 0);
 
   return (
     <div className="space-y-6">
@@ -339,18 +327,7 @@ export function CourseDetailPlayerPage() {
             </Button>
           )}
           {user?.role === 'student' && !hasFullAccess && (
-            <Button
-              onClick={requestOrPayEnrollment}
-              loading={processing}
-              disabled={enrollment && ['pending', 'under_review', 'trainer_required', 'trainer_confirmed'].includes(enrollment.status)}
-            >
-              <CreditCard className="h-4 w-4" />
-              {enrollment?.status === 'awaiting_payment'
-                ? `Pay ${formatCurrency(effectivePrice)}`
-                : enrollment
-                ? `Status: ${enrollment.status.replace('_', ' ')}`
-                : 'Request Enrollment'}
-            </Button>
+            <Badge tone="blue">Allocated via Super Admin Batch</Badge>
           )}
         </div>
       </div>
@@ -481,10 +458,8 @@ export function CourseDetailPlayerPage() {
           <div className="lg:col-span-4 space-y-6">
             <Card className="p-6 space-y-4">
               <div className="flex items-baseline justify-between">
-                <span className="text-xs font-semibold uppercase text-slate-500">Course Fee</span>
-                <span className="font-display text-2xl font-extrabold text-[#11156B]">
-                  {effectivePrice > 0 ? formatCurrency(effectivePrice) : 'Free'}
-                </span>
+                <span className="text-xs font-semibold uppercase text-slate-500">Batch Access</span>
+                <Badge tone="blue">Batch Allocation</Badge>
               </div>
               <div className="space-y-2.5 rounded-xl bg-[#F6F8FC] p-4 text-xs text-slate-600">
                 <div className="flex items-center justify-between">
@@ -506,20 +481,9 @@ export function CourseDetailPlayerPage() {
                   {user?.role === 'student' ? 'Continue Learning' : 'Open Study Workspace'}
                 </Button>
               ) : (
-                <Button
-                  className="w-full"
-                  size="lg"
-                  onClick={requestOrPayEnrollment}
-                  loading={processing}
-                  disabled={enrollment && ['pending', 'under_review', 'trainer_required', 'trainer_confirmed'].includes(enrollment.status)}
-                >
-                  <CreditCard className="h-5 w-5" />
-                  {enrollment?.status === 'awaiting_payment'
-                    ? `Pay ${formatCurrency(effectivePrice)} to Unlock`
-                    : enrollment
-                    ? `Enrollment: ${enrollment.status.replace('_', ' ')}`
-                    : 'Request Course Enrollment'}
-                </Button>
+                <div className="rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] p-3 text-center text-xs text-slate-600">
+                  Batch seat allocation is managed by PCS Super Admin.
+                </div>
               )}
             </Card>
 
@@ -554,13 +518,8 @@ export function CourseDetailPlayerPage() {
                   <Lock className="mx-auto h-10 w-10 text-[#4F6BED]" />
                   <h3 className="font-display text-lg font-bold text-[#11156B]">Lesson Locked</h3>
                   <p className="text-sm text-slate-500">
-                    Enrollment approval (and sequential module completion if enabled) is required to unlock this lesson.
+                    Lessons unlock sequentially after the Trainer submits the Daily Class Completion Update and Super Admin confirms it.
                   </p>
-                  {user?.role === 'student' && !hasFullAccess && (
-                    <Button onClick={requestOrPayEnrollment} loading={processing}>
-                      {enrollment?.status === 'awaiting_payment' ? `Pay ${formatCurrency(effectivePrice)}` : 'Request Enrollment'}
-                    </Button>
-                  )}
                 </div>
               ) : (
                 <>
@@ -568,22 +527,24 @@ export function CourseDetailPlayerPage() {
                     <div>
                       <div className="flex items-center gap-2">
                         <Badge tone="blue">{activeLesson.lesson_type}</Badge>
+                        {activeLesson.day_number && <Badge tone="navy">Day {activeLesson.day_number}</Badge>}
                         <span className="text-xs text-slate-500">{activeLesson.duration_minutes} mins</span>
                       </div>
                       <h2 className="mt-1.5 font-display text-xl font-extrabold text-[#11156B]">
                         {activeLesson.title}
                       </h2>
                     </div>
-                    {user?.role === 'student' && hasFullAccess && (
-                      <Button
-                        size="sm"
-                        variant={activeLesson.is_completed ? 'secondary' : 'primary'}
-                        onClick={() => handleCompleteLesson(activeLesson.id)}
-                      >
-                        <CheckCircle2 className="h-4 w-4" />
-                        {activeLesson.is_completed ? 'Completed' : 'Mark Lesson Complete'}
-                      </Button>
-                    )}
+                    <Badge
+                      tone={
+                        activeLesson.lesson_status === 'completed'
+                          ? 'green'
+                          : activeLesson.lesson_status === 'in_progress'
+                          ? 'blue'
+                          : 'amber'
+                      }
+                    >
+                      {(activeLesson.lesson_status || (activeLesson.is_completed ? 'completed' : 'in_progress')).replace('_', ' ')}
+                    </Badge>
                   </div>
 
                   {/* Lesson Topics Checklist */}
@@ -640,9 +601,9 @@ export function CourseDetailPlayerPage() {
                   {playerTab === 'resources' && (
                     <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-5 space-y-3">
                       {activeLesson.has_document ? (
-                        <Button size="sm" variant="outline" onClick={() => openProtectedDocument(activeLesson.id)}>
+                        <Button size="sm" variant="outline" onClick={() => openProtectedDocument(activeLesson.id, activeLesson.title)}>
                           <FileText className="h-4 w-4" />
-                          Open Protected Material in Viewer
+                          Preview Material (View Only)
                         </Button>
                       ) : (
                         <p className="text-xs text-slate-500">No document attached to this lesson.</p>
@@ -774,9 +735,14 @@ export function CourseDetailPlayerPage() {
                               ) : (
                                 <FileText className="h-3.5 w-3.5 shrink-0" />
                               )}
-                              <span className="truncate font-medium">{lesson.title}</span>
+                              <span className="truncate font-medium">
+                                {lesson.day_number ? `Day ${lesson.day_number}: ` : ''}
+                                {lesson.title}
+                              </span>
                             </div>
-                            <span className="text-[10px] opacity-80 shrink-0">{lesson.duration_minutes}m</span>
+                            <span className="text-[10px] opacity-80 shrink-0 capitalize">
+                              {(lesson.lesson_status || (lesson.locked ? 'locked' : lesson.is_completed ? 'completed' : 'in_progress')).replace('_', ' ')}
+                            </span>
                           </button>
                         );
                       })}
@@ -814,7 +780,12 @@ export function CourseDetailPlayerPage() {
         maxWidth="max-w-xl"
       >
         <form onSubmit={handleAddLesson} className="space-y-3.5">
-          <Input label="Lesson Title" value={lessonForm.title} onChange={(e) => setLessonForm({ ...lessonForm, title: e.target.value })} required />
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <Input label="Day #" type="number" min="1" placeholder="1" value={lessonForm.day_number} onChange={(e) => setLessonForm({ ...lessonForm, day_number: e.target.value })} />
+            <div className="sm:col-span-3">
+              <Input label="Lesson Title" value={lessonForm.title} onChange={(e) => setLessonForm({ ...lessonForm, title: e.target.value })} required />
+            </div>
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <Select label="Lesson Type" value={lessonForm.lesson_type} onChange={(e) => setLessonForm({ ...lessonForm, lesson_type: e.target.value })}>
               <option value="notes">Structured Notes</option>
@@ -824,6 +795,10 @@ export function CourseDetailPlayerPage() {
               <option value="task">Practice Exercise</option>
             </Select>
             <Input label="Duration (minutes)" type="number" value={lessonForm.duration_minutes} onChange={(e) => setLessonForm({ ...lessonForm, duration_minutes: e.target.value })} />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input label="Learning Objectives" value={lessonForm.learning_objectives} onChange={(e) => setLessonForm({ ...lessonForm, learning_objectives: e.target.value })} />
+            <Input label="Expected Completion" value={lessonForm.expected_completion} onChange={(e) => setLessonForm({ ...lessonForm, expected_completion: e.target.value })} />
           </div>
           <Textarea label="Lesson Summary / Notes Content (In-App Viewer)" rows={4} value={lessonForm.notes_content} onChange={(e) => setLessonForm({ ...lessonForm, notes_content: e.target.value, content: e.target.value })} required />
           <Textarea label="Sub-Topics (One per line)" rows={2} placeholder="Topic 1&#10;Topic 2" value={lessonForm.topics_text} onChange={(e) => setLessonForm({ ...lessonForm, topics_text: e.target.value })} />
@@ -849,28 +824,23 @@ export function CourseDetailPlayerPage() {
         </form>
       </Modal>
 
-      {/* Course Payment Checkout */}
-      <Modal
-        open={Boolean(checkoutOrder)}
-        onClose={() => setCheckoutOrder(null)}
-        title="Course Fee Checkout"
-        subtitle="Complete enrollment payment to unlock full access"
-      >
-        {checkoutOrder && (
-          <div className="space-y-4">
-            <div className="rounded-xl bg-[#F6F8FC] p-4 border border-[#E2E7FB]">
-              <p className="text-xs font-semibold uppercase text-[#4F6BED]">Order {checkoutOrder.gateway_order_id}</p>
-              <p className="mt-1 font-display text-lg font-extrabold text-[#11156B]">{checkoutOrder.course_title}</p>
-              <p className="mt-1 text-base font-bold text-[#2638A8]">{formatCurrency(checkoutOrder.amount)}</p>
+      {/* In-App Protected Material Preview Modal (No Download Button) */}
+      <Modal open={Boolean(viewerDoc)} onClose={closeViewerDoc} title={viewerDoc?.title || 'Protected Material'} subtitle="View-only document preview" maxWidth="max-w-4xl">
+        {viewerDoc && (
+          <div onContextMenu={(e) => e.preventDefault()} className="select-none space-y-3">
+            <div className="flex items-center justify-between text-xs text-slate-500 border-b border-[#EDF1FE] pb-2">
+              <span>Protected In-App Viewer · Viewing as {user?.user_code || user?.email}</span>
+              <span>View Only</span>
             </div>
-            <div className="flex items-center gap-2 text-xs text-slate-600">
-              <ShieldCheck className="h-4 w-4 text-emerald-600" />
-              <span>Mode: {checkoutOrder.mode}. Ref: {checkoutOrder.transaction_reference}</span>
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setCheckoutOrder(null)}>Cancel</Button>
-              <Button onClick={completeCoursePayment} loading={processing}>Confirm Payment</Button>
-            </div>
+            {viewerDoc.mime?.startsWith('image/') ? (
+              <img src={viewerDoc.url} alt={viewerDoc.title} className="max-h-[70vh] mx-auto rounded-xl border border-[#E2E7FB]" />
+            ) : (
+              <iframe
+                title={viewerDoc.title}
+                src={`${viewerDoc.url}#toolbar=0&navpanes=0`}
+                className="w-full h-[70vh] rounded-xl border border-[#E2E7FB] bg-slate-50"
+              />
+            )}
           </div>
         )}
       </Modal>

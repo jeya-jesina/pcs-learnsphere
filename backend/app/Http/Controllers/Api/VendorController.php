@@ -11,15 +11,22 @@ use App\Models\Batch;
 use App\Models\Certificate;
 use App\Models\CompanyCourseOffering;
 use App\Models\Course;
+use App\Models\CourseTrainer;
+use App\Models\DailyTaskSubmission;
+use App\Models\EmailLog;
 use App\Models\Enrollment;
+use App\Models\LiveClass;
 use App\Models\Payment;
 use App\Models\QuizAttempt;
 use App\Models\Role;
+use App\Models\StudentLeave;
 use App\Models\SubscriptionPlan;
+use App\Models\TrainerLeave;
 use App\Models\User;
 use App\Models\VendorSubscription;
 use App\Services\AuditLogService;
 use App\Services\CodeGeneratorService;
+use App\Services\EmailDeliveryService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -36,11 +43,20 @@ class VendorController extends Controller
     {
         $company = $request->user()->company()->firstOrFail();
 
+        $usage = [
+            'trainers' => User::where('company_id', $company->id)->whereHas('role', fn ($q) => $q->where('name', Role::TRAINER))->count(),
+            'students' => User::where('company_id', $company->id)->whereHas('role', fn ($q) => $q->where('name', Role::STUDENT))->count(),
+            'batches' => Batch::where(fn ($q) => $q->where('owner_company_id', $company->id)->orWhereHas('participatingCompanies', fn ($sub) => $sub->where('companies.id', $company->id)))
+                ->whereIn('status', ['upcoming', 'active'])
+                ->count(),
+        ];
+
         return response()->json([
             'company' => [
                 ...$company->toArray(),
                 'company_logo_url' => $company->company_logo ? url('/api/storage/' . ltrim($company->company_logo, '/')) : null,
             ],
+            'usage' => $usage,
         ]);
     }
 
@@ -90,7 +106,14 @@ class VendorController extends Controller
         $companyId = $request->user()->company_id;
         $role = $request->string('role')->toString();
 
-        $users = User::with('role:id,name,display_name')
+        $users = User::with([
+            'role:id,name,display_name',
+            'course:id,title,course_code',
+            'enrollments:id,user_id,course_id,batch_id,status,progress_percent',
+            'enrollments.course:id,title,course_code',
+            'enrollments.batch:id,name,batch_code,schedule_summary',
+        ])
+            ->withCount(['enrollments'])
             ->where('company_id', $companyId)
             ->when($role, fn ($q) => $q->whereHas('role', fn ($r) => $r->where('name', $role)))
             ->latest()
@@ -104,72 +127,315 @@ class VendorController extends Controller
         $vendor = $request->user()->load('company');
         $company = $vendor->company;
 
-        $data = $request->validate([
-            'role' => ['required', Rule::in([Role::TRAINER, Role::STUDENT])],
-            'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-            'phone' => ['nullable', 'string', 'max:40'],
-            'job_title' => ['nullable', 'string', 'max:120'],
-            'expertise' => ['nullable', 'string', 'max:255'],
-            'password' => ['nullable', Password::min(8)],
-        ]);
-
-        if ($quotaError = TenantAccessService::checkVendorQuota($company, $data['role'])) {
-            return response()->json(['message' => $quotaError], 422);
+        if ($request->input('role') === Role::TRAINER) {
+            return response()->json([
+                'message' => 'Vendors cannot create Trainers. Only PCS Super Admin creates and allocates Trainers.',
+            ], 403);
         }
 
-        $role = Role::where('name', $data['role'])->firstOrFail();
+        $data = $request->validate([
+            'role' => ['required', Rule::in([Role::STUDENT])],
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'email', 'max:255', 'unique:users,email'],
+            ...User::studentFieldValidationRules(true, true),
+            'job_title' => ['nullable', 'string', 'max:120'],
+            'status' => ['sometimes', Rule::in(['active', 'inactive'])],
+            'password' => ['nullable', Password::min(8)],
+        ], User::studentFieldValidationMessages());
+
+        $course = Course::where('id', $data['course_id'])->where('status', 'published')->first();
+        if (! $course) {
+            return response()->json(['message' => 'Selected course must be an active published course created by PCS Super Admin.'], 422);
+        }
+
+        $role = Role::where('name', Role::STUDENT)->firstOrFail();
         $plainPassword = ! empty($data['password']) ? $data['password'] : (Str::random(10) . '@9A');
         $prefix = $company->vendor_code ?? 'VND';
 
-        $user = User::create([
-            'user_code' => CodeGeneratorService::userCode($prefix),
-            'company_id' => $vendor->company_id,
-            'role_id' => $role->id,
-            'name' => $data['name'],
-            'email' => $data['email'],
-            'phone' => $data['phone'] ?? null,
-            'job_title' => $data['job_title'] ?? null,
-            'expertise' => $data['expertise'] ?? null,
-            'password' => Hash::make($plainPassword),
-            'status' => 'active',
-            'must_change_password' => empty($data['password']),
-            'email_verified_at' => now(),
-        ]);
+        $user = DB::transaction(function () use ($data, $vendor, $company, $role, $plainPassword, $prefix, $course) {
+            $user = User::create([
+                'user_code' => CodeGeneratorService::userCode($prefix, Role::STUDENT),
+                'company_id' => $vendor->company_id,
+                'management_type' => 'vendor',
+                'role_id' => $role->id,
+                'name' => $data['name'],
+                'email' => strtolower(trim($data['email'])),
+                'phone' => $data['phone'],
+                'college_name' => $data['college_name'],
+                'degree' => $data['degree'],
+                'purpose_of_joining' => $data['purpose_of_joining'],
+                'course_id' => $course->id,
+                'job_title' => $data['job_title'] ?? 'Learner',
+                'password' => Hash::make($plainPassword),
+                'status' => $data['status'] ?? 'active',
+                'must_change_password' => true,
+                'email_verified_at' => now(),
+            ]);
 
-        TenantAccessService::sendMailSafe(
+            Enrollment::firstOrCreate(
+                ['user_id' => $user->id, 'course_id' => $course->id],
+                [
+                    'company_id' => $company->id,
+                    'status' => 'pending',
+                    'requested_at' => now(),
+                ]
+            );
+
+            return $user;
+        });
+
+        $setupToken = Str::random(48);
+        DB::table('password_reset_tokens')->updateOrInsert(
+            ['email' => $user->email],
+            ['token' => Hash::make($setupToken), 'created_at' => now()]
+        );
+        $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
+        $setupUrl = "{$frontendUrl}/forgot-password?email=" . urlencode($user->email) . '&token=' . urlencode($setupToken);
+
+        $emailResult = TenantAccessService::sendMailSafe(
             $user->email,
             new PlatformNotificationMail(
-                mailSubject: "PCS LearnSphere — {$company->company_name} Account Credentials",
+                mailSubject: "PCS LearnSphere — {$company->company_name} Student ID & Credentials",
                 recipientName: $user->name,
-                heading: 'Your Learning Account is Active',
+                heading: 'Your Student Account is Active',
                 lines: [
-                    "You have been added to {$company->company_name} on PCS LearnSphere as a {$role->display_name}.",
-                    $data['role'] === Role::STUDENT
-                        ? 'Log in and visit the Course Catalog to browse offerings and request course enrollment.'
-                        : 'Log in using the credentials below and update your temporary password.',
+                    "You have been registered under {$company->company_name} on PCS LearnSphere for Course: {$course->title}.",
+                    "Sign in using your Student ID ({$user->user_code}) and the temporary password below (or use the secure setup link to set your own password first). Do NOT use email as your login username.",
                 ],
-                actionLabel: 'Sign In to Portal',
-                actionUrl: rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/') . '/login',
-                highlightBox: "User ID: {$user->user_code}\nEmail: {$user->email}\nTemporary Password: {$plainPassword}"
-            )
+                actionLabel: 'Set Password / Sign In',
+                actionUrl: $setupUrl,
+                highlightBox: "Student ID: {$user->user_code}\nOrganization: {$company->company_name}\nCourse: {$course->title}\nTemporary Password: {$plainPassword}\nSetup Link: {$setupUrl}"
+            ),
+            'student_created',
+            [
+                'company_id' => $company->id,
+                'recipient_user_id' => $user->id,
+                'related_type' => User::class,
+                'related_id' => $user->id,
+            ]
+        );
+
+        TenantAccessService::notifySuperAdmins(
+            'New Vendor Student Ready for Batch Allocation',
+            "{$company->company_name} registered student {$user->name} ({$user->user_code}) for {$course->title}.",
+            'info',
+            '/super-admin/batches'
         );
 
         AuditLogService::record(
-            'vendor.user_created',
-            "Vendor created {$data['role']} {$user->email} ({$user->user_code}).",
+            'vendor.student_created',
+            "Vendor created student {$user->user_code} for course {$course->title}.",
             $vendor->id,
             $company->id,
             User::class,
             $user->id,
-            ['role' => $data['role']],
+            ['role' => Role::STUDENT, 'course_id' => $course->id, 'email_status' => $emailResult['status']],
             $request
         );
 
+        $msg = $emailResult['sent']
+            ? "Student added (ID: {$user->user_code}) and credentials emailed."
+            : "Student added (ID: {$user->user_code}), but email delivery needs attention: " . ($emailResult['message'] ?? 'Check Email Logs.');
+
         return response()->json([
-            'message' => ucfirst($data['role']) . ' added to your company and credentials emailed.',
-            'user' => $user->load('role'),
+            'message' => $msg,
+            'email_delivery' => $emailResult,
+            'user' => $user->load(['role', 'course:id,title,course_code']),
         ], 201);
+    }
+
+    public function updateUser(Request $request, User $user): JsonResponse
+    {
+        $vendor = $request->user();
+        if ((int) $user->company_id !== (int) $vendor->company_id) {
+            return response()->json(['message' => 'Forbidden: user belongs to another company.'], 403);
+        }
+
+        $user->load('role');
+        if ($user->role?->name !== Role::STUDENT) {
+            return response()->json(['message' => 'Vendors can only manage their own Students.'], 403);
+        }
+
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
+            ...User::studentFieldValidationRules(true, false),
+            'job_title' => ['nullable', 'string', 'max:120'],
+            'status' => ['sometimes', Rule::in(['active', 'inactive'])],
+        ], User::studentFieldValidationMessages());
+
+        $user->update([
+            'name' => $data['name'],
+            'email' => strtolower(trim($data['email'])),
+            'phone' => $data['phone'] ?? $user->phone,
+            'college_name' => $data['college_name'] ?? $user->college_name,
+            'degree' => $data['degree'] ?? $user->degree,
+            'purpose_of_joining' => $data['purpose_of_joining'] ?? $user->purpose_of_joining,
+            'course_id' => array_key_exists('course_id', $data) && $data['course_id'] ? (int) $data['course_id'] : $user->course_id,
+            'job_title' => $data['job_title'] ?? $user->job_title,
+            'status' => $data['status'] ?? $user->status,
+        ]);
+
+        if (($data['status'] ?? $user->status) !== 'active') {
+            $user->tokens()->delete();
+        }
+
+        AuditLogService::record('vendor.user_updated', "Vendor updated student {$user->user_code}.", $vendor->id, $vendor->company_id, User::class, $user->id, [], $request);
+
+        return response()->json([
+            'message' => 'Student details updated.',
+            'user' => $user->fresh(['role', 'course:id,title,course_code']),
+        ]);
+    }
+
+    public function resendCredentials(Request $request, User $user): JsonResponse
+    {
+        $vendor = $request->user()->load('company');
+        if ((int) $user->company_id !== (int) $vendor->company_id || $user->role?->name !== Role::STUDENT) {
+            return response()->json(['message' => 'Forbidden: you can only reset/resend credentials for your own Students.'], 403);
+        }
+
+        $tempPassword = Str::random(10) . '@9A';
+        $user->update([
+            'password' => Hash::make($tempPassword),
+            'must_change_password' => true,
+        ]);
+
+        $setupToken = Str::random(48);
+        DB::table('password_reset_tokens')->updateOrInsert(
+            ['email' => $user->email],
+            ['token' => Hash::make($setupToken), 'created_at' => now()]
+        );
+
+        $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
+        $setupUrl = "{$frontendUrl}/forgot-password?email=" . urlencode($user->email) . '&token=' . urlencode($setupToken);
+
+        $emailResult = TenantAccessService::sendMailSafe(
+            $user->email,
+            new PlatformNotificationMail(
+                mailSubject: "PCS LearnSphere — Student Login ID & Password Setup ({$user->user_code})",
+                recipientName: $user->name,
+                heading: 'Student Access Reset / Credential Delivery',
+                lines: [
+                    "{$vendor->company->company_name} has issued fresh login setup instructions for your PCS LearnSphere Student account.",
+                    "Sign in using your Student ID ({$user->user_code}) and the fresh temporary password below, or use the secure password setup link.",
+                ],
+                actionLabel: 'Set New Password / Sign In',
+                actionUrl: $setupUrl,
+                highlightBox: "Student ID: {$user->user_code}\nTemporary Password: {$tempPassword}\nSetup Link: {$setupUrl}"
+            ),
+            'student_credentials_resent',
+            ['company_id' => $vendor->company_id, 'recipient_user_id' => $user->id, 'related_type' => User::class, 'related_id' => $user->id]
+        );
+
+        AuditLogService::record('vendor.student_credentials_resent', "Vendor triggered credential reset email for {$user->user_code}.", $vendor->id, $vendor->company_id, User::class, $user->id, ['email_status' => $emailResult['status']], $request);
+
+        return response()->json([
+            'message' => $emailResult['sent']
+                ? "Fresh password setup credentials emailed to {$user->name} ({$user->user_code})."
+                : 'Credential reset failed to send via SMTP: ' . ($emailResult['message'] ?? 'Check Email Logs.'),
+            'email_delivery' => $emailResult,
+            'student_code' => $user->user_code,
+        ], $emailResult['sent'] ? 200 : 422);
+    }
+
+    public function shareCertificate(Request $request, Certificate $certificate): JsonResponse
+    {
+        $vendor = $request->user()->load('company');
+        if ((int) $certificate->company_id !== (int) $vendor->company_id) {
+            return response()->json(['message' => 'Forbidden: certificate belongs to another organization.'], 403);
+        }
+
+        if ($certificate->status !== 'valid') {
+            return response()->json(['message' => 'Only valid certificates can be shared with students.'], 422);
+        }
+
+        $certificate->loadMissing(['user', 'course']);
+        $certificate->update([
+            'released_to_student' => true,
+            'released_at' => $certificate->released_at ?? now(),
+            'shared_by_vendor_id' => $vendor->id,
+            'shared_by_vendor_at' => now(),
+        ]);
+
+        if ($certificate->user) {
+            TenantAccessService::notify(
+                $certificate->user_id,
+                'Certificate Shared by Your Organization',
+                "Your certificate ({$certificate->certificate_number}) for {$certificate->course?->title} has been shared by {$vendor->company->company_name}.",
+                'certificate_issued',
+                '/student/certificates',
+                $vendor->company_id,
+                false
+            );
+            $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
+            TenantAccessService::sendMailSafe(
+                $certificate->user->email,
+                new PlatformNotificationMail(
+                    mailSubject: "PCS LearnSphere — Your Certificate for {$certificate->course?->title}",
+                    recipientName: $certificate->user->name,
+                    heading: 'Your Course Certificate is Available',
+                    lines: [
+                        "{$vendor->company->company_name} has shared your verified PCS LearnSphere completion certificate.",
+                        "Certificate ID: {$certificate->certificate_number}",
+                    ],
+                    actionLabel: 'View Certificate',
+                    actionUrl: "{$frontendUrl}/student/certificates",
+                    highlightBox: "Certificate ID: {$certificate->certificate_number}\nCourse: {$certificate->course?->title}\nStart Date: " . ($certificate->start_date?->format('d M Y') ?? '—') . "\nEnd Date: " . ($certificate->end_date?->format('d M Y') ?? '—')
+                ),
+                'certificate_shared_to_student',
+                ['company_id' => $vendor->company_id, 'recipient_user_id' => $certificate->user_id, 'related_type' => Certificate::class, 'related_id' => $certificate->id]
+            );
+        }
+
+        AuditLogService::record('certificate.vendor_shared', "Vendor shared certificate {$certificate->certificate_number} with student.", $vendor->id, $vendor->company_id, Certificate::class, $certificate->id, [], $request);
+
+        return response()->json([
+            'message' => 'Certificate shared with student and email notification sent.',
+            'certificate' => $certificate->fresh(['user:id,user_code,name', 'course:id,title']),
+        ]);
+    }
+
+    public function userDetails(Request $request, User $user): JsonResponse
+    {
+        $vendor = $request->user();
+        if ((int) $user->company_id !== (int) $vendor->company_id) {
+            return response()->json(['message' => 'Forbidden: user belongs to another company.'], 403);
+        }
+
+        return app(SuperAdminController::class)->userDetails($request, $user);
+    }
+
+    public function emailLogs(Request $request): JsonResponse
+    {
+        $companyId = $request->user()->company_id;
+        $logs = EmailLog::with(['recipient:id,user_code,name,email'])
+            ->where('company_id', $companyId)
+            ->latest()
+            ->take(100)
+            ->get();
+
+        return response()->json([
+            'email_logs' => $logs,
+            'diagnostics' => EmailDeliveryService::diagnostics(),
+        ]);
+    }
+
+    public function resendEmailLog(Request $request, EmailLog $emailLog): JsonResponse
+    {
+        if ((int) $emailLog->company_id !== (int) $request->user()->company_id) {
+            return response()->json(['message' => 'Forbidden.'], 403);
+        }
+
+        $result = EmailDeliveryService::resend($emailLog, $request->user());
+
+        return response()->json([
+            'message' => $result['sent']
+                ? 'Email resent successfully.'
+                : 'Email resend did not complete via SMTP: ' . ($result['message'] ?? 'Check SMTP settings.'),
+            'email_delivery' => $result,
+            'email_log' => $result['email_log'],
+        ], $result['sent'] ? 200 : 422);
     }
 
     public function bulkImportUsers(Request $request): JsonResponse
@@ -179,15 +445,18 @@ class VendorController extends Controller
 
         $data = $request->validate([
             'members' => ['required', 'array', 'min:1', 'max:100'],
-            'members.*.role' => ['required', Rule::in([Role::TRAINER, Role::STUDENT])],
+            'members.*.role' => ['sometimes', Rule::in([Role::STUDENT])],
             'members.*.name' => ['required', 'string', 'max:255'],
             'members.*.email' => ['required', 'email', 'max:255'],
-            'members.*.phone' => ['nullable', 'string', 'max:40'],
+            'members.*.phone' => ['required', 'string', 'max:40'],
+            'members.*.college_name' => ['nullable', 'string', 'max:255'],
+            'members.*.degree' => ['nullable', 'string', 'max:120'],
+            'members.*.purpose_of_joining' => ['nullable', Rule::in(User::PURPOSES_OF_JOINING)],
+            'members.*.course_id' => ['nullable', 'integer', 'exists:courses,id'],
             'members.*.job_title' => ['nullable', 'string', 'max:120'],
-            'members.*.expertise' => ['nullable', 'string', 'max:255'],
         ]);
 
-        $roles = Role::whereIn('name', [Role::TRAINER, Role::STUDENT])->get()->keyBy('name');
+        $studentRole = Role::where('name', Role::STUDENT)->firstOrFail();
         $created = [];
         $skipped = [];
 
@@ -196,21 +465,21 @@ class VendorController extends Controller
                 $skipped[] = ['email' => $row['email'], 'reason' => 'Email already exists'];
                 continue;
             }
-            if ($quotaError = TenantAccessService::checkVendorQuota($company, $row['role'])) {
-                $skipped[] = ['email' => $row['email'], 'reason' => $quotaError];
-                continue;
-            }
 
             $tempPassword = Str::random(10) . '@9A';
             $user = User::create([
-                'user_code' => CodeGeneratorService::userCode($company->vendor_code ?? 'VND'),
+                'user_code' => CodeGeneratorService::studentCode(),
                 'company_id' => $company->id,
-                'role_id' => $roles[$row['role']]->id,
+                'management_type' => 'vendor',
+                'role_id' => $studentRole->id,
                 'name' => $row['name'],
-                'email' => $row['email'],
+                'email' => strtolower(trim($row['email'])),
                 'phone' => $row['phone'] ?? null,
-                'job_title' => $row['job_title'] ?? null,
-                'expertise' => $row['expertise'] ?? null,
+                'college_name' => $row['college_name'] ?? null,
+                'degree' => $row['degree'] ?? null,
+                'purpose_of_joining' => $row['purpose_of_joining'] ?? 'Internship',
+                'course_id' => $row['course_id'] ?? null,
+                'job_title' => $row['job_title'] ?? 'Learner',
                 'password' => Hash::make($tempPassword),
                 'status' => 'active',
                 'must_change_password' => true,
@@ -220,23 +489,28 @@ class VendorController extends Controller
             TenantAccessService::sendMailSafe(
                 $user->email,
                 new PlatformNotificationMail(
-                    mailSubject: "PCS LearnSphere — {$company->company_name} Account Credentials",
+                    mailSubject: "PCS LearnSphere — {$company->company_name} Student Credentials",
                     recipientName: $user->name,
-                    heading: 'Your Account Has Been Created',
-                    lines: ["Welcome to {$company->company_name} on PCS LearnSphere."],
+                    heading: 'Your Student Account Has Been Created',
+                    lines: [
+                        "Welcome to {$company->company_name} on PCS LearnSphere.",
+                        "Sign in using your Student ID ({$user->user_code}) and temporary password below.",
+                    ],
                     actionLabel: 'Sign In',
                     actionUrl: rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/') . '/login',
-                    highlightBox: "User ID: {$user->user_code}\nEmail: {$user->email}\nTemporary Password: {$tempPassword}"
-                )
+                    highlightBox: "Student ID: {$user->user_code}\nTemporary Password: {$tempPassword}"
+                ),
+                'student_created',
+                ['company_id' => $company->id, 'recipient_user_id' => $user->id, 'related_type' => User::class, 'related_id' => $user->id]
             );
 
             $created[] = $user;
         }
 
-        AuditLogService::record('vendor.bulk_import', 'Bulk imported ' . count($created) . ' users.', $vendor->id, $company->id, null, null, ['skipped' => count($skipped)], $request);
+        AuditLogService::record('vendor.bulk_import', 'Bulk imported ' . count($created) . ' students.', $vendor->id, $company->id, null, null, ['skipped' => count($skipped)], $request);
 
         return response()->json([
-            'message' => count($created) . ' member(s) imported, ' . count($skipped) . ' skipped.',
+            'message' => count($created) . ' student(s) imported, ' . count($skipped) . ' skipped.',
             'created_count' => count($created),
             'skipped' => $skipped,
         ], 201);
@@ -284,65 +558,27 @@ class VendorController extends Controller
 
     public function enrollStudent(Request $request): JsonResponse
     {
-        $vendor = $request->user();
-
-        $data = $request->validate([
-            'user_id' => ['required', 'integer', 'exists:users,id'],
-            'course_id' => ['required', 'integer', 'exists:courses,id'],
-            'batch_id' => ['nullable', 'integer', 'exists:batches,id'],
-        ]);
-
-        $student = User::with('role')->findOrFail($data['user_id']);
-        $course = Course::findOrFail($data['course_id']);
-
-        if ((int) $student->company_id !== (int) $vendor->company_id || $student->role?->name !== Role::STUDENT) {
-            return response()->json(['message' => 'Forbidden: student must belong to your company.'], 403);
-        }
-
-        if ((int) $course->company_id !== (int) $vendor->company_id && ! $course->is_public) {
-            return response()->json(['message' => 'Forbidden: cannot enroll in another company private course.'], 403);
-        }
-
-        $enrollment = Enrollment::updateOrCreate(
-            ['user_id' => $student->id, 'course_id' => $course->id],
-            [
-                'company_id' => $vendor->company_id,
-                'batch_id' => $data['batch_id'] ?? null,
-                'status' => 'active',
-                'reviewed_by' => $vendor->id,
-                'reviewed_at' => now(),
-                'enrolled_at' => now(),
-            ]
-        );
-
-        TenantAccessService::notify(
-            $student->id,
-            'Course Enrollment Assigned',
-            "You have been enrolled in {$course->title}.",
-            'success',
-            "/student/courses/{$course->id}",
-            $vendor->company_id,
-            true
-        );
-
         return response()->json([
-            'message' => 'Student enrolled successfully.',
-            'enrollment' => $enrollment->load(['user:id,name,email', 'course:id,title', 'batch:id,name,batch_code']),
-        ], 201);
+            'message' => 'Batch allocation is managed exclusively by PCS Super Admin.',
+        ], 403);
     }
 
     public function courseOfferings(Request $request): JsonResponse
     {
         $companyId = $request->user()->company_id;
 
-        $offerings = CompanyCourseOffering::with(['course.category:id,name', 'course.company:id,company_name'])
+        $offerings = CompanyCourseOffering::with(['course.category:id,name', 'course.company:id,company_name', 'course.trainers:id,user_code,name'])
             ->where('company_id', $companyId)
             ->latest()
             ->get();
 
-        $catalogCourses = Course::with(['category:id,name', 'company:id,company_name'])
+        $offeredIds = $offerings->where('is_enabled', true)->pluck('course_id');
+
+        $catalogCourses = Course::with(['category:id,name', 'company:id,company_name', 'trainers:id,user_code,name'])
+            ->withCount(['modules', 'lessons', 'batches'])
             ->where('status', 'published')
-            ->where(fn ($q) => $q->where('is_public', true)->orWhere('company_id', $companyId))
+            ->where(fn ($q) => $q->where('is_public', true)->orWhereIn('id', $offeredIds)->orWhere('company_id', $companyId))
+            ->latest()
             ->get();
 
         return response()->json([
@@ -354,13 +590,13 @@ class VendorController extends Controller
     public function upsertCourseOffering(Request $request): JsonResponse
     {
         $user = $request->user()->load('role');
-        $targetCompanyId = $user->isSuperAdmin() && $request->filled('company_id')
-            ? (int) $request->integer('company_id')
-            : (int) $user->company_id;
+        if (! $user->isSuperAdmin()) {
+            return response()->json(['message' => 'Only PCS Super Admin manages courses and course availability.'], 403);
+        }
+        $targetCompanyId = (int) $request->integer('company_id');
 
         $data = $request->validate([
             'course_id' => ['required', 'integer', 'exists:courses,id'],
-            'custom_fee' => ['nullable', 'numeric', 'min:0'],
             'schedule_summary' => ['nullable', 'string', 'max:255'],
             'requires_approval' => ['sometimes', 'boolean'],
             'is_enabled' => ['sometimes', 'boolean'],
@@ -371,13 +607,12 @@ class VendorController extends Controller
 
         $course = Course::findOrFail($data['course_id']);
         if (! $user->isSuperAdmin() && ! $course->is_public && (int) $course->company_id !== $targetCompanyId) {
-            return response()->json(['message' => 'Forbidden: cannot offer another company private course.'], 403);
+            return response()->json(['message' => 'Forbidden: cannot enable another company private course.'], 403);
         }
 
         $offering = CompanyCourseOffering::updateOrCreate(
             ['company_id' => $targetCompanyId, 'course_id' => $course->id],
             [
-                'custom_fee' => $data['custom_fee'] ?? null,
                 'schedule_summary' => $data['schedule_summary'] ?? null,
                 'requires_approval' => $data['requires_approval'] ?? true,
                 'is_enabled' => $data['is_enabled'] ?? true,
@@ -387,151 +622,33 @@ class VendorController extends Controller
             ]
         );
 
-        AuditLogService::record('offering.saved', "Course offering saved for {$course->title}.", $user->id, $targetCompanyId, CompanyCourseOffering::class, $offering->id, [], $request);
+        AuditLogService::record('offering.saved', "Course availability saved for {$course->title}.", $user->id, $targetCompanyId, CompanyCourseOffering::class, $offering->id, [], $request);
 
         return response()->json([
-            'message' => 'Company course offering saved.',
-            'offering' => $offering->load(['course:id,title,price', 'company:id,company_name']),
+            'message' => 'Company course availability saved.',
+            'offering' => $offering->load(['course:id,title', 'company:id,company_name']),
         ], 201);
-    }
-
-    public function subscriptions(Request $request): JsonResponse
-    {
-        $company = $request->user()->company()->firstOrFail();
-
-        $subscriptions = VendorSubscription::with('plan')
-            ->where('company_id', $company->id)
-            ->latest()
-            ->get();
-
-        $plans = SubscriptionPlan::where('is_active', true)->orderBy('price')->get();
-
-        return response()->json([
-            'company' => $company,
-            'subscriptions' => $subscriptions,
-            'plans' => $plans,
-        ]);
-    }
-
-    public function checkoutSubscription(Request $request): JsonResponse
-    {
-        $user = $request->user()->load('company');
-        $company = $user->company;
-
-        if ($company->status !== 'active') {
-            return response()->json([
-                'message' => 'Company must be approved by PCS Super Admin before activating a subscription.',
-            ], 422);
-        }
-
-        $data = $request->validate([
-            'subscription_plan_id' => ['required', 'integer', 'exists:subscription_plans,id'],
-            'gateway_order_id' => ['nullable', 'string', 'max:120'],
-            'gateway_payment_id' => ['nullable', 'string', 'max:120'],
-            'gateway_signature' => ['nullable', 'string', 'max:256'],
-        ]);
-
-        $razorpaySecret = config('services.razorpay.secret', env('RAZORPAY_KEY_SECRET'));
-        if ($razorpaySecret && ! app()->environment('testing')) {
-            if (empty($data['gateway_order_id']) || empty($data['gateway_payment_id']) || empty($data['gateway_signature'])) {
-                return response()->json(['message' => 'Payment gateway verification parameters are required.'], 422);
-            }
-            $expected = hash_hmac('sha256', $data['gateway_order_id'] . '|' . $data['gateway_payment_id'], $razorpaySecret);
-            if (! hash_equals($expected, $data['gateway_signature'])) {
-                return response()->json(['message' => 'Invalid payment signature.'], 422);
-            }
-        } elseif (! app()->environment('local', 'testing')) {
-            return response()->json(['message' => 'Payment gateway is not configured in this environment.'], 503);
-        }
-
-        $plan = SubscriptionPlan::where('id', $data['subscription_plan_id'])->where('is_active', true)->firstOrFail();
-
-        [$subscription, $payment] = DB::transaction(function () use ($company, $user, $plan, $data, $razorpaySecret) {
-            VendorSubscription::where('company_id', $company->id)
-                ->where('status', 'active')
-                ->update(['status' => 'expired']);
-
-            $startsAt = now();
-            $endsAt = now()->addDays($plan->duration_days);
-            $txRef = $data['gateway_payment_id'] ?? ('RZP_SUB_' . strtoupper(Str::random(10)));
-
-            $subscription = VendorSubscription::create([
-                'company_id' => $company->id,
-                'subscription_plan_id' => $plan->id,
-                'amount' => $plan->price,
-                'status' => 'active',
-                'starts_at' => $startsAt,
-                'ends_at' => $endsAt,
-                'payment_reference' => $txRef,
-            ]);
-
-            $payment = Payment::create([
-                'company_id' => $company->id,
-                'user_id' => $user->id,
-                'subscription_id' => $subscription->id,
-                'payment_type' => 'vendor_subscription',
-                'gateway' => 'razorpay',
-                'gateway_order_id' => $data['gateway_order_id'] ?? ('order_' . Str::random(10)),
-                'transaction_reference' => $txRef,
-                'amount' => $plan->price,
-                'currency' => 'INR',
-                'status' => 'completed',
-                'payment_meta' => [
-                    'mode' => $razorpaySecret ? 'razorpay_verified' : 'razorpay_sandbox',
-                    'plan' => $plan->name,
-                ],
-                'paid_at' => now(),
-            ]);
-
-            $company->update([
-                'subscription_status' => 'active',
-                'subscription_expiry' => $endsAt,
-            ]);
-
-            return [$subscription, $payment];
-        });
-
-        TenantAccessService::notifySuperAdmins(
-            'Vendor Subscription Activated',
-            "{$company->company_name} activated the {$plan->name} plan (INR {$plan->price}).",
-            'success',
-            '/super-admin/payments'
-        );
-
-        AuditLogService::record('vendor.subscription_activated', "Subscription activated on {$plan->name}.", $user->id, $company->id, VendorSubscription::class, $subscription->id, [], $request);
-
-        return response()->json([
-            'message' => 'Subscription activated successfully.',
-            'subscription' => $subscription->load('plan'),
-            'payment' => $payment,
-            'company' => $company->fresh(),
-        ], 201);
-    }
-
-    public function payments(Request $request): JsonResponse
-    {
-        $payments = Payment::with(['user:id,name,email', 'course:id,title', 'subscription.plan:id,name'])
-            ->where('company_id', $request->user()->company_id)
-            ->latest()
-            ->get();
-
-        return response()->json(['payments' => $payments]);
     }
 
     public function reports(Request $request): JsonResponse
     {
         $companyId = $request->user()->company_id;
+        $companyBatchIds = Batch::where('owner_company_id', $companyId)
+            ->orWhereHas('participatingCompanies', fn ($sub) => $sub->where('companies.id', $companyId))
+            ->pluck('id');
 
-        $courses = Course::where('company_id', $companyId)
-            ->withCount('enrollments')
+        $courses = Course::whereHas('enrollments', fn ($q) => $q->where('company_id', $companyId))
+            ->orWhereIn('id', CompanyCourseOffering::where('company_id', $companyId)->where('is_enabled', true)->pluck('course_id'))
             ->get()
-            ->map(function (Course $course) {
-                $avgProgress = (int) round(Enrollment::where('course_id', $course->id)->avg('progress_percent') ?? 0);
+            ->map(function (Course $course) use ($companyId) {
+                $compEnrollments = Enrollment::where('course_id', $course->id)->where('company_id', $companyId);
+                $avgProgress = (int) round((clone $compEnrollments)->avg('progress_percent') ?? 0);
                 return [
                     'id' => $course->id,
                     'title' => $course->title,
+                    'course_code' => $course->course_code,
                     'status' => $course->status,
-                    'enrollments_count' => $course->enrollments_count,
+                    'enrollments_count' => (clone $compEnrollments)->count(),
                     'average_progress' => $avgProgress,
                 ];
             });
@@ -552,9 +669,8 @@ class VendorController extends Controller
             'total_enrollments' => Enrollment::where('company_id', $companyId)->count(),
             'completed_enrollments' => Enrollment::where('company_id', $companyId)->where('status', 'completed')->count(),
             'pending_enrollments' => Enrollment::where('company_id', $companyId)->where('status', 'pending')->count(),
-            'total_spend' => (float) Payment::where('company_id', $companyId)->where('status', 'completed')->sum('amount'),
             'certificates_count' => Certificate::where('company_id', $companyId)->where('status', 'valid')->count(),
-            'active_batches' => Batch::where(fn ($q) => $q->where('owner_company_id', $companyId)->orWhereHas('participatingCompanies', fn ($sub) => $sub->where('companies.id', $companyId)))->count(),
+            'active_batches' => Batch::whereIn('id', $companyBatchIds)->count(),
             'attendance_summary' => $attendanceSummary,
             'average_quiz_score' => $quizAvg,
             'pending_assignments_count' => AssignmentSubmission::whereIn('student_id', $companyStudentIds)->where('status', 'submitted')->count(),

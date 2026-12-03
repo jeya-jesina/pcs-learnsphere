@@ -20,6 +20,8 @@ class DiscussionMessage extends Model
         'message_type',
         'body',
         'resource_url',
+        'attachment_path',
+        'attachment_name',
         'reactions',
         'is_pinned',
         'edited_at',
