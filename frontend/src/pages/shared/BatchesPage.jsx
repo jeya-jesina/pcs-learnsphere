@@ -16,7 +16,15 @@ import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
-const WEEK_DAYS = ['Sat', 'Sun'];
+const WEEK_DAYS = [
+  { value: 'Mon', label: 'Monday (Mon)' },
+  { value: 'Tue', label: 'Tuesday (Tue)' },
+  { value: 'Wed', label: 'Wednesday (Wed)' },
+  { value: 'Thu', label: 'Thursday (Thu)' },
+  { value: 'Fri', label: 'Friday (Fri)' },
+  { value: 'Sat', label: 'Saturday (Sat)' },
+  { value: 'Sun', label: 'Sunday (Sun)' },
+];
 
 export function BatchesPage() {
   const { user } = useAuth();
@@ -31,11 +39,9 @@ export function BatchesPage() {
       : '/student';
 
   const [batches, setBatches] = useState([]);
-  const [courses, setCourses] = useState([]);
+  const [categoryGroups, setCategoryGroups] = useState([]);
   const [eligibleTrainers, setEligibleTrainers] = useState([]);
   const [eligibleStudents, setEligibleStudents] = useState([]);
-  const [companies, setCompanies] = useState([]);
-  const [institutions, setInstitutions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -44,13 +50,12 @@ export function BatchesPage() {
   const [saving, setSaving] = useState(false);
 
   const [form, setForm] = useState({
+    category_id: '',
     course_id: '',
     name: '',
-    batch_type: 'single_company',
-    institution_id: '',
     start_date: new Date().toISOString().slice(0, 10),
     end_date: '',
-    class_days: ['Sat', 'Sun'],
+    class_days: ['Mon', 'Wed', 'Fri'],
     start_time: '10:00',
     end_time: '11:30',
     timezone: 'Asia/Kolkata',
@@ -58,7 +63,6 @@ export function BatchesPage() {
     meeting_url: '',
     max_capacity: '50',
     trainer_ids: [],
-    company_ids: [],
     student_ids: [],
   });
 
@@ -66,18 +70,26 @@ export function BatchesPage() {
     setLoading(true);
     setError(null);
     try {
-      const reqs = [api.get('/batches'), api.get('/courses', { params: user?.role === 'vendor' ? { catalog: 1 } : {} })];
-      if (user?.role === 'super_admin') {
-        reqs.push(api.get('/super-admin/companies'));
-        reqs.push(api.get('/super-admin/institutions'));
-      }
-      const res = await Promise.all(reqs);
-      setBatches(res[0].data.batches || []);
-      const courseList = res[1].data.courses || [];
-      setCourses(courseList);
-      setForm((p) => (!p.course_id && courseList.length ? { ...p, course_id: String(courseList[0].id) } : p));
-      if (user?.role === 'super_admin' && res[2]) setCompanies(res[2].data.companies || []);
-      if (user?.role === 'super_admin' && res[3]) setInstitutions(res[3].data.institutions || []);
+      const [batchRes, courseRes] = await Promise.all([
+        api.get('/batches'),
+        api.get('/courses', { params: user?.role === 'vendor' ? { catalog: 1 } : {} }),
+      ]);
+      setBatches(batchRes.data.batches || []);
+      const groups = courseRes.data.category_groups || [];
+      setCategoryGroups(groups);
+      setForm((p) => {
+        if (p.category_id && groups.some((g) => String(g.id) === String(p.category_id))) {
+          return p;
+        }
+        const defaultCat = groups.find((g) => (g.courses || []).length > 0) || groups[0];
+        if (!defaultCat) return p;
+        const firstCourse = (defaultCat.courses || [])[0];
+        return {
+          ...p,
+          category_id: String(defaultCat.id),
+          course_id: firstCourse ? String(firstCourse.id) : '',
+        };
+      });
     } catch (err) {
       const msg = getApiErrorMessage(err);
       setError(msg);
@@ -92,10 +104,14 @@ export function BatchesPage() {
   }, [loadData]);
 
   useEffect(() => {
-    if (!isAdmin || !form.course_id) return;
+    if (!isAdmin || (!form.category_id && !form.course_id)) {
+      setEligibleTrainers([]);
+      setEligibleStudents([]);
+      return;
+    }
     Promise.all([
-      api.get('/instructors', { params: { course_id: form.course_id } }),
-      api.get('/batches/eligible-students', { params: { course_id: form.course_id } }),
+      api.get('/instructors', { params: { category_id: form.category_id || undefined, course_id: form.course_id || undefined } }),
+      api.get('/batches/eligible-students', { params: { category_id: form.category_id || undefined, course_id: form.course_id || undefined } }),
     ])
       .then(([instRes, studRes]) => {
         setEligibleTrainers(instRes.data.instructors || []);
@@ -105,7 +121,7 @@ export function BatchesPage() {
         setEligibleTrainers([]);
         setEligibleStudents([]);
       });
-  }, [form.course_id, isAdmin]);
+  }, [form.category_id, form.course_id, isAdmin]);
 
   const toggleArr = (field, val) => {
     setForm((p) => ({
@@ -114,22 +130,37 @@ export function BatchesPage() {
     }));
   };
 
+  const handleCategoryChange = (nextCategoryId) => {
+    const cat = categoryGroups.find((g) => String(g.id) === String(nextCategoryId));
+    const firstCourse = (cat?.courses || [])[0];
+    setForm((p) => ({
+      ...p,
+      category_id: nextCategoryId,
+      course_id: firstCourse ? String(firstCourse.id) : '',
+      trainer_ids: [],
+      student_ids: [],
+    }));
+  };
+
   const handleCreateBatch = async (e) => {
     e.preventDefault();
+    if (!form.category_id || !form.course_id) {
+      toast.error('Please select a category that has at least one course.');
+      return;
+    }
     setSaving(true);
     try {
       const { data } = await api.post('/batches', {
         ...form,
+        category_id: Number(form.category_id),
         course_id: Number(form.course_id),
-        institution_id: form.institution_id ? Number(form.institution_id) : null,
         max_capacity: Number(form.max_capacity),
         trainer_ids: form.trainer_ids.map(Number),
-        company_ids: form.company_ids.map(Number),
         student_ids: form.student_ids.map(Number),
       });
       toast.success(data.message);
       setCreateOpen(false);
-      setForm((p) => ({ ...p, name: '', institution_id: '', trainer_ids: [], company_ids: [], student_ids: [], meeting_url: '' }));
+      setForm((p) => ({ ...p, name: '', trainer_ids: [], student_ids: [], meeting_url: '' }));
       loadData();
     } catch (err) {
       toast.error(getApiErrorMessage(err));
@@ -139,7 +170,7 @@ export function BatchesPage() {
   };
 
   const visibleStudentsForForm = eligibleStudents.filter((s) => {
-    if (form.batch_type === 'single_company' && user?.role === 'vendor' && Number(s.company_id) !== Number(user.company_id)) {
+    if (user?.role === 'vendor' && Number(s.company_id) !== Number(user.company_id)) {
       return false;
     }
     const q = studentSearch.trim().toLowerCase();
@@ -190,7 +221,14 @@ export function BatchesPage() {
                     <Link to={`${basePath}/batches/${batch.id}`} className="block mt-2 font-display text-lg font-extrabold text-[#11156B] hover:text-[#2638A8] hover:underline">
                       {batch.name}
                     </Link>
-                    <p className="text-xs font-mono text-[#4F6BED]">{batch.batch_code} · {batch.course?.title}</p>
+                    <p className="text-xs font-mono text-[#4F6BED]">
+                      {batch.batch_code} · {batch.course?.category?.name || batch.course?.title}
+                    </p>
+                    {batch.category_courses?.length > 0 && (
+                      <p className="text-[11px] font-medium text-slate-600 mt-0.5 line-clamp-1" title={batch.category_courses.map((c) => c.title).join(', ')}>
+                        Courses: {batch.category_courses.map((c) => c.title).join(', ')}
+                      </p>
+                    )}
                   </div>
                   <Badge status={batch.status}>{batch.status}</Badge>
                 </div>
@@ -232,23 +270,17 @@ export function BatchesPage() {
         <form onSubmit={handleCreateBatch} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input label="Batch Name" placeholder="e.g. Python Enterprise Batch A" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-            <Select label="Course" value={form.course_id} onChange={(e) => setForm({ ...form, course_id: e.target.value, trainer_ids: [], student_ids: [] })} required>
-              {courses.map((c) => <option key={c.id} value={c.id}>{c.title} ({c.course_code || ''})</option>)}
+            <Select label="Category" value={form.category_id} onChange={(e) => handleCategoryChange(e.target.value)} required>
+              {categoryGroups.length === 0 && <option value="">No categories available</option>}
+              {categoryGroups.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name} ({cat.modules_count} {cat.modules_count === 1 ? 'Course' : 'Courses'})
+                </option>
+              ))}
             </Select>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-            <Select label="Batch Type" value={form.batch_type} onChange={(e) => setForm({ ...form, batch_type: e.target.value })}>
-              <option value="single_company">Single Company</option>
-              <option value="cross_company">Cross-Company Mixed Batch</option>
-              {user?.role === 'super_admin' && <option value="institution">College / Internship Batch</option>}
-            </Select>
-            {user?.role === 'super_admin' && form.batch_type === 'institution' && (
-              <Select label="Institution / Program" value={form.institution_id} onChange={(e) => setForm({ ...form, institution_id: e.target.value })}>
-                <option value="">Direct PCS Program</option>
-                {institutions.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.institution_code})</option>)}
-              </Select>
-            )}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Input label="Start Date" type="date" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })} required />
             <Input label="Planned End Date" type="date" value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })} />
             <Input label="Max Capacity" type="number" min="1" value={form.max_capacity} onChange={(e) => setForm({ ...form, max_capacity: e.target.value })} />
@@ -272,62 +304,42 @@ export function BatchesPage() {
           <Input label="Class Meeting Link (Optional)" placeholder="https://zoom.us/j/... or https://meet.google.com/..." value={form.meeting_url} onChange={(e) => setForm({ ...form, meeting_url: e.target.value })} />
 
           <div>
-            <label className="block text-xs font-semibold text-[#171A35] mb-1.5">Class Days (Saturday & Sunday Only)</label>
+            <label className="block text-xs font-semibold text-[#171A35] mb-1.5">Class Days (Monday to Sunday)</label>
             <div className="flex flex-wrap gap-2">
               {WEEK_DAYS.map((day) => (
                 <button
-                  key={day}
+                  key={day.value}
                   type="button"
-                  onClick={() => toggleArr('class_days', day)}
+                  onClick={() => toggleArr('class_days', day.value)}
                   className={`rounded-lg px-3 py-1 text-xs font-semibold border cursor-pointer ${
-                    form.class_days.includes(day) ? 'bg-[#2638A8] text-white border-[#2638A8]' : 'bg-white text-slate-600 border-[#d8dff8]'
+                    form.class_days.includes(day.value) ? 'bg-[#2638A8] text-white border-[#2638A8]' : 'bg-white text-slate-600 border-[#d8dff8]'
                   }`}
                 >
-                  {day === 'Sat' ? 'Saturday (Sat)' : 'Sunday (Sun)'}
+                  {day.label}
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-[#171A35] mb-1">Course-Eligible Trainers</label>
-              <div className="max-h-32 overflow-y-auto rounded-xl border border-[#d8dff8] bg-[#F8FAFF] p-2.5 space-y-1">
-                {eligibleTrainers.length === 0 ? (
-                  <p className="text-xs text-rose-600">No trainers mapped to this course yet.</p>
-                ) : (
-                  eligibleTrainers.map((t) => (
-                    <label key={t.id} className="flex items-center gap-2 text-xs cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={form.trainer_ids.includes(String(t.id))}
-                        onChange={() => toggleArr('trainer_ids', String(t.id))}
-                      />
-                      <span className="font-semibold text-[#11156B]">{t.name}</span>
-                      <span className="text-slate-400">({t.user_code})</span>
-                    </label>
-                  ))
-                )}
-              </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#171A35] mb-1">Course-Eligible Trainers</label>
+            <div className="max-h-32 overflow-y-auto rounded-xl border border-[#d8dff8] bg-[#F8FAFF] p-2.5 space-y-1">
+              {eligibleTrainers.length === 0 ? (
+                <p className="text-xs text-rose-600">No trainers mapped to this course yet.</p>
+              ) : (
+                eligibleTrainers.map((t) => (
+                  <label key={t.id} className="flex items-center gap-2 text-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.trainer_ids.includes(String(t.id))}
+                      onChange={() => toggleArr('trainer_ids', String(t.id))}
+                    />
+                    <span className="font-semibold text-[#11156B]">{t.name}</span>
+                    <span className="text-slate-400">({t.user_code})</span>
+                  </label>
+                ))
+              )}
             </div>
-
-            {user?.role === 'super_admin' && form.batch_type === 'cross_company' && (
-              <div>
-                <label className="block text-xs font-semibold text-[#171A35] mb-1">Participating Companies</label>
-                <div className="max-h-32 overflow-y-auto rounded-xl border border-[#d8dff8] bg-[#F8FAFF] p-2.5 space-y-1">
-                  {companies.map((c) => (
-                    <label key={c.id} className="flex items-center gap-2 text-xs cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={form.company_ids.includes(String(c.id))}
-                        onChange={() => toggleArr('company_ids', String(c.id))}
-                      />
-                      <span>{c.company_name}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
 
           <div>

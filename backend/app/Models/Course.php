@@ -76,7 +76,10 @@ class Course extends Model
 
     public function lessons(): HasMany
     {
-        return $this->hasMany(Lesson::class)->orderBy('sort_order');
+        return $this->hasMany(Lesson::class)
+            ->orderByRaw('COALESCE(day_number, sort_order, id) ASC')
+            ->orderBy('sort_order')
+            ->orderBy('id');
     }
 
     public function enrollments(): HasMany

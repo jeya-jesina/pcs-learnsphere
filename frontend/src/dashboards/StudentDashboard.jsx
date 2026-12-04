@@ -9,6 +9,7 @@ import {
   ClipboardList,
   Clock,
   Compass,
+  Layers,
   PlayCircle,
   Sparkles,
   TrendingUp,
@@ -90,13 +91,14 @@ export function StudentDashboard() {
   if (error || !data) return <ErrorState message={error} onRetry={loadDashboard} />;
 
   const {
-    stats,
+    stats = {},
     continue_learning,
-    enrollments,
-    upcoming_classes,
-    pending_assignments,
-    certificates,
-    recent_quiz_attempts,
+    enrollments = [],
+    category_groups = [],
+    upcoming_classes = [],
+    pending_assignments = [],
+    certificates = [],
+    recent_quiz_attempts = [],
     recent_lessons = [],
   } = data;
 
@@ -126,8 +128,15 @@ export function StudentDashboard() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              {continue_learning ? (
-                <Link to={`/student/courses/${continue_learning.course_id}`}>
+              {category_groups.length > 0 ? (
+                <Link to={`/student/categories/${category_groups[0].id}?mode=learn`}>
+                  <Button className="bg-white text-[#11156B] hover:bg-[#E9EDFF]">
+                    <PlayCircle className="h-4 w-4" />
+                    Resume: {category_groups[0].name}
+                  </Button>
+                </Link>
+              ) : continue_learning ? (
+                <Link to={continue_learning.course?.category_id ? `/student/categories/${continue_learning.course.category_id}?mode=learn` : `/student/courses/${continue_learning.course_id}`}>
                   <Button className="bg-white text-[#11156B] hover:bg-[#E9EDFF]">
                     <PlayCircle className="h-4 w-4" />
                     Resume: {continue_learning.course?.title?.slice(0, 28)}
@@ -174,7 +183,7 @@ export function StudentDashboard() {
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-slate-500">Overall Completion</span>
-                <span className="font-bold text-[#11156B]">{stats.average_progress}%</span>
+                <span className="font-bold text-[#11156B]">{stats.average_progress ?? 0}%</span>
               </div>
             </div>
           </div>
@@ -189,55 +198,70 @@ export function StudentDashboard() {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <StatCard
           title="My Batches & Courses"
-          value={stats.my_batches || stats.enrolled_courses}
-          subtitle={`${stats.enrolled_courses} course(s) · ${stats.completed_courses} completed`}
+          value={(stats.my_batches ?? 0) || (stats.enrolled_courses ?? 0)}
+          subtitle={`${stats.enrolled_courses ?? 0} course(s) · ${stats.completed_courses ?? 0} completed`}
           icon={BookOpen}
         />
         <StatCard
           title="Progress & Attendance"
-          value={`${stats.average_progress}%`}
-          subtitle={`Attendance: ${stats.attendance_rate ?? 0}% · ${stats.notes_count || 0} notes`}
+          value={stats.average_progress ?? 0}
+          suffix="%"
+          subtitle={`Attendance: ${stats.attendance_rate ?? 0}% · ${stats.notes_count ?? 0} notes`}
           icon={TrendingUp}
         />
         <StatCard
           title="Tasks & Live Classes"
-          value={stats.pending_assignments}
-          subtitle={`${stats.upcoming_classes} live class(es) ahead`}
+          value={stats.pending_assignments ?? 0}
+          subtitle={`${stats.upcoming_classes ?? 0} live class(es) ahead`}
           icon={ClipboardList}
         />
         <StatCard
           title="Earned Certificates"
-          value={stats.certificates_count}
+          value={stats.certificates_count ?? 0}
           subtitle="Verified QR credentials"
           icon={Award}
         />
       </div>
 
-      {/* Continue Learning Spotlight */}
-      {continue_learning && (
+          {/* Continue Learning Spotlight */}
+      {(category_groups.length > 0 || continue_learning) && (
         <Card className="p-6 border-[#C7D2FE]">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
             <div className="space-y-2 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone="blue">Continue Learning</Badge>
                 <span className="text-xs text-slate-500">
-                  {continue_learning.course?.category?.name} · {continue_learning.course?.duration}
+                  {category_groups[0]
+                    ? `${category_groups[0].courses_count} Courses · ${category_groups[0].total_duration_days} Days`
+                    : `${continue_learning.course?.category?.name} · ${continue_learning.course?.duration}`}
                 </span>
               </div>
               <h2 className="font-display text-xl font-extrabold text-[#11156B]">
-                {continue_learning.course?.title}
+                {category_groups[0]?.name || continue_learning.course?.title}
               </h2>
               <p className="text-xs text-slate-500">
-                Instructor: <span className="font-semibold text-slate-700">{continue_learning.course?.instructor?.name}</span>
+                {category_groups[0]
+                  ? `Courses: ${category_groups[0].course_names}`
+                  : `Instructor: ${continue_learning.course?.instructor?.name || ''}`}
               </p>
               <div className="max-w-lg pt-1">
-                <ProgressBar value={continue_learning.progress_percent} label="Course Progress" />
+                <ProgressBar
+                  value={category_groups[0]?.progress_percent ?? continue_learning?.progress_percent ?? 0}
+                  label="Category Curriculum Progress"
+                />
               </div>
             </div>
-            <Link to={`/student/courses/${continue_learning.course_id}`} className="shrink-0">
+            <Link
+              to={
+                category_groups[0]
+                  ? `/student/categories/${category_groups[0].id}`
+                  : `/student/courses/${continue_learning.course_id}`
+              }
+              className="shrink-0"
+            >
               <Button size="lg" className="w-full md:w-auto">
                 <PlayCircle className="h-5 w-5" />
-                Continue Lesson
+                Curriculum & Daily Plan
               </Button>
             </Link>
           </div>
@@ -251,14 +275,14 @@ export function StudentDashboard() {
           <Card className="p-6">
             <div className="mb-4 flex items-center justify-between">
               <div>
-                <h2 className="font-display text-lg font-bold text-[#11156B]">Enrolled Courses Overview</h2>
-                <p className="text-xs text-slate-500">Track module progress and jump back into lessons</p>
+                <h2 className="font-display text-lg font-bold text-[#11156B]">My Batch Categories & Courses</h2>
+                <p className="text-xs text-slate-500">All courses included in your assigned batch curriculum</p>
               </div>
               <Link to="/student/courses" className="text-xs font-semibold text-[#2638A8] hover:underline">
                 View All →
               </Link>
             </div>
-            {enrollments.length === 0 ? (
+            {category_groups.length === 0 && enrollments.length === 0 ? (
               <EmptyState
                 title="No batch courses assigned yet"
                 description="Once Super Admin allocates you to a Batch, your scheduled sessions, lessons, and tasks will appear here."
@@ -270,28 +294,55 @@ export function StudentDashboard() {
               />
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {enrollments.map((en) => (
-                  <Link
-                    key={en.id}
-                    to={`/student/courses/${en.course_id}`}
-                    className="group flex flex-col justify-between rounded-2xl border border-[#E2E7FB] bg-[#F8FAFF] p-4 transition hover:border-[#4F6BED] hover:bg-white hover:shadow-md"
-                  >
+                {(category_groups.length > 0 ? category_groups : enrollments.map((en) => ({
+                  id: en.course?.category_id || en.course_id,
+                  name: en.course?.category?.name || 'Course',
+                  description: en.course?.description,
+                  course_names: en.course?.title,
+                  courses_count: 1,
+                  total_lessons: 0,
+                  total_duration_days: 0,
+                  progress_percent: en.progress_percent,
+                  status: en.status,
+                  is_fallback_course: !en.course?.category_id,
+                  course_id: en.course_id,
+                }))).map((group) => (
+                  <Card key={group.id} hover className="overflow-hidden flex flex-col justify-between">
                     <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <Badge tone="blue">{en.course?.category?.name || 'Course'}</Badge>
-                        <Badge status={en.status}>{en.status}</Badge>
+                      <div className="h-32 bg-gradient-to-br from-[#11156B] via-[#2638A8] to-[#4F6BED] p-4 flex flex-col justify-between text-white">
+                        <div className="flex items-center justify-between gap-2">
+                          <Badge tone="blue">{group.name}</Badge>
+                          <Badge status={group.status || 'active'}>{group.status || 'active'}</Badge>
+                        </div>
+                        <h3 className="font-display text-base font-extrabold line-clamp-2" title={group.course_names}>
+                          {group.course_names}
+                        </h3>
                       </div>
-                      <h3 className="mt-2.5 font-display text-sm font-bold text-[#11156B] group-hover:text-[#2638A8] line-clamp-2">
-                        {en.course?.title}
-                      </h3>
-                      <p className="mt-1 text-xs text-slate-500">
-                        {en.course?.instructor?.name} · {en.course?.duration}
-                      </p>
+                      <div className="p-4 space-y-2 text-xs">
+                        <p className="text-slate-600 line-clamp-2">
+                          {group.description || `Includes ${group.course_names}.`}
+                        </p>
+                        <div className="flex items-center justify-between text-slate-500">
+                          <span>
+                            {group.courses_count} {group.courses_count === 1 ? 'Course' : 'Courses'}
+                            {group.total_lessons > 0 ? ` · ${group.total_lessons} Lessons` : ''}
+                          </span>
+                          <span className="font-semibold text-[#11156B]">
+                            {group.total_duration_days} {group.total_duration_days === 1 ? 'Day' : 'Days'}
+                          </span>
+                        </div>
+                        <ProgressBar value={group.progress_percent || 0} size="sm" />
+                      </div>
                     </div>
-                    <div className="mt-4">
-                      <ProgressBar value={en.progress_percent} size="sm" />
+                    <div className="border-t border-[#EDF1FE] p-3.5 bg-[#F8FAFF]">
+                      <Link to={group.is_fallback_course ? `/student/courses/${group.course_id}` : `/student/categories/${group.id}`} className="block">
+                        <Button size="sm" variant="primary" className="w-full">
+                          <Layers className="h-3.5 w-3.5" />
+                          Curriculum & Daily Plan
+                        </Button>
+                      </Link>
                     </div>
-                  </Link>
+                  </Card>
                 ))}
               </div>
             )}
@@ -344,7 +395,7 @@ export function StudentDashboard() {
                       <div className="min-w-0">
                         <p className="truncate text-xs font-bold text-[#11156B]">{att.quiz?.title}</p>
                         <p className="text-[11px] text-slate-500">
-                          Score: {att.score}/{att.total_points} ({att.percentage}%)
+                          Score: {att.score ?? 0}/{att.total_points ?? 0} ({att.percentage ?? 0}%)
                         </p>
                       </div>
                       <Badge status={att.passed ? 'approved' : 'rejected'}>

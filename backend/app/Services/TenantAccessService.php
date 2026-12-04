@@ -105,8 +105,8 @@ class TenantAccessService
 
         $coAssigned = CourseTrainer::where('trainer_id', $trainer->id)->pluck('course_id');
 
-        $batchCourses = Batch::whereHas('trainers', fn ($q) => $q->where('users.id', $trainer->id))
-            ->pluck('course_id');
+        $batchIds = self::trainerBatchIds($trainer);
+        $batchCourseIds = Batch::whereIn('id', $batchIds)->pluck('course_id')->filter();
 
         $shared = TrainerAssignment::where('trainer_id', $trainer->id)
             ->whereIn('status', ['assigned', 'active', 'completed'])
@@ -114,7 +114,35 @@ class TenantAccessService
             ->whereNotNull('course_id')
             ->pluck('course_id');
 
-        return $direct->merge($coAssigned)->merge($batchCourses)->merge($shared)->unique()->values();
+        $baseCourseIds = $direct->merge($coAssigned)->merge($batchCourseIds)->merge($shared)->unique()->values();
+        $categoryIds = Course::whereIn('id', $batchCourseIds->merge($shared)->unique())->whereNotNull('category_id')->pluck('category_id')->unique();
+        $categoryCourses = $categoryIds->isNotEmpty()
+            ? Course::whereIn('category_id', $categoryIds)->pluck('id')
+            : collect();
+
+        return $baseCourseIds->merge($categoryCourses)->unique()->values();
+    }
+
+    /**
+     * IDs of courses a student can access via active batch enrollments (including all courses in each enrolled category).
+     */
+    public static function studentCourseIds(User $student): Collection
+    {
+        $enrolledIds = Enrollment::where('user_id', $student->id)
+            ->whereIn('status', self::ACTIVE_ENROLLMENT_STATUSES)
+            ->whereNotNull('batch_id')
+            ->pluck('course_id');
+
+        $categoryIds = Course::whereIn('id', $enrolledIds)
+            ->whereNotNull('category_id')
+            ->pluck('category_id')
+            ->unique();
+
+        $categoryCourses = $categoryIds->isNotEmpty()
+            ? Course::whereIn('category_id', $categoryIds)->where('status', 'published')->pluck('id')
+            : collect();
+
+        return $enrolledIds->merge($categoryCourses)->unique()->values();
     }
 
     /**
@@ -185,12 +213,8 @@ class TenantAccessService
                 return false;
             }
 
-            $enrolled = Enrollment::where('user_id', $user->id)
-                ->where('course_id', $course->id)
-                ->whereIn('status', self::ACTIVE_ENROLLMENT_STATUSES)
-                ->exists();
-
-            return $enrolled || (int) $user->course_id === (int) $course->id;
+            return self::studentCourseIds($user)->contains($course->id)
+                || (int) $user->course_id === (int) $course->id;
         }
 
         return false;
@@ -293,6 +317,7 @@ class TenantAccessService
         }
 
         $data = $student->toArray();
+        $data['has_resume'] = (bool) $student->resume_path;
 
         if ($viewer->isSuperAdmin() && $student->role?->name === Role::STUDENT && self::isVendorCompany($student->company, $student->company_id)) {
             unset($data['email'], $data['phone']);

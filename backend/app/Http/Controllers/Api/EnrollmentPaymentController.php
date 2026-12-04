@@ -150,21 +150,11 @@ class EnrollmentPaymentController extends Controller
 
         $timezone = $data['timezone'] ?? 'Asia/Kolkata';
         $rawDays = ! empty($data['class_days']) ? $data['class_days'] : ['Sat', 'Sun'];
-        $normalizedDays = [];
-        foreach ($rawDays as $day) {
-            $d = strtolower(trim((string) $day));
-            if (in_array($d, ['sat', 'saturday'], true)) {
-                $normalizedDays[] = 'Sat';
-            } elseif (in_array($d, ['sun', 'sunday'], true)) {
-                $normalizedDays[] = 'Sun';
-            } else {
-                return response()->json(['message' => 'Regular classes can only be scheduled on Saturday and Sunday.'], 422);
-            }
+        $normalizedDays = Batch::normalizeClassDays($rawDays);
+        if ($normalizedDays === null) {
+            return response()->json(['message' => 'Class days must contain valid weekdays between Monday and Sunday.'], 422);
         }
-        $data['class_days'] = array_values(array_unique($normalizedDays));
-        if (! empty($data['meeting_url']) && ! LiveClass::isWeekendInTimezone($data['start_date'] . ' ' . ($data['start_time'] ?? '10:00'), $timezone)) {
-            return response()->json(['message' => 'Class session date must fall on Saturday or Sunday.'], 422);
-        }
+        $data['class_days'] = $normalizedDays;
 
         $daysText = implode(' / ', $data['class_days']);
         $timeText = ! empty($data['start_time']) ? ($data['start_time'] . (! empty($data['end_time']) ? ' - ' . $data['end_time'] : '')) : 'TBA';

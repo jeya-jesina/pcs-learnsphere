@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Edit3, Eye, MailWarning, Plus, RefreshCw, Search, UserCheck } from 'lucide-react';
+import { Edit3, Eye, FileText, MailWarning, Plus, RefreshCw, Search, UserCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
-import { Input, Select, Textarea } from '../../components/ui/Input';
+import { Input, Select } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Pagination } from '../../components/ui/Pagination';
@@ -15,6 +15,21 @@ import { PageLoader } from '../../components/ui/Skeleton';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { getApiErrorMessage } from '../../utils/formatters';
+
+const EMPTY_FORM = {
+  name: '',
+  email: '',
+  phone: '',
+  employment_type: 'full_time',
+  expertise: '',
+  resume: null,
+};
+
+function formatEmploymentType(type) {
+  if (type === 'part_time') return 'Part-Time';
+  if (type === 'full_time') return 'Full-Time';
+  return '—';
+}
 
 export function TrainersManagementPage({ initialMode = 'list' }) {
   const { user } = useAuth();
@@ -25,65 +40,38 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
   const basePath = isSuperAdmin ? '/super-admin' : '/vendor';
 
   const [trainers, setTrainers] = useState([]);
-  const [companies, setCompanies] = useState([]);
-  const [courses, setCourses] = useState([]);
-  const [companyFilter, setCompanyFilter] = useState('');
+  const [employmentFilter, setEmploymentFilter] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [modalOpen, setModalOpen] = useState(initialMode === 'create' || initialMode === 'edit');
   const [editingTrainer, setEditingTrainer] = useState(null);
+  const [resumeViewer, setResumeViewer] = useState(null);
   const [emailAlert, setEmailAlert] = useState(null);
   const [resending, setResending] = useState(false);
   const [saving, setSaving] = useState(false);
-
-  const emptyForm = {
-    company_id: '',
-    name: '',
-    email: '',
-    phone: '',
-    job_title: 'Technical Trainer',
-    expertise: '',
-    availability_notes: 'Sat - Sun · 10:00 AM - 1:00 PM IST',
-    status: 'active',
-    eligible_course_ids: [],
-    password: '',
-  };
-  const [form, setForm] = useState(emptyForm);
+  const [form, setForm] = useState(EMPTY_FORM);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const reqs = [
-        api.get(`${baseApi}/users`, { params: { role: 'trainer' } }),
-        api.get('/courses', { params: isSuperAdmin ? {} : { catalog: 1 } }),
-      ];
-      if (isSuperAdmin) reqs.push(api.get('/super-admin/companies'));
-      const res = await Promise.all(reqs);
-      const list = (res[0].data.users || []).filter((u) => u.role?.name === 'trainer');
+      const res = await api.get(`${baseApi}/users`, { params: { role: 'trainer' } });
+      const list = (res.data.users || []).filter((u) => u.role?.name === 'trainer');
       setTrainers(list);
-      setCourses(res[1].data.courses || []);
-      const compList = isSuperAdmin && res[2] ? (res[2].data.companies || []) : [];
-      setCompanies(compList);
-      setForm((p) => (!p.company_id && compList.length ? { ...p, company_id: String(compList[0].id) } : p));
 
       if (initialMode === 'edit' && editRouteUserId) {
         const target = list.find((t) => String(t.id) === String(editRouteUserId));
         if (target) {
           setEditingTrainer(target);
           setForm({
-            company_id: String(target.company_id || ''),
             name: target.name || '',
             email: target.email || '',
             phone: target.phone || '',
-            job_title: target.job_title || 'Technical Trainer',
+            employment_type: target.employment_type || 'full_time',
             expertise: target.expertise || '',
-            availability_notes: target.availability_notes || '',
-            status: target.status || 'active',
-            eligible_course_ids: (target.taught_courses || []).map((c) => String(c.id)),
-            password: '',
+            resume: null,
           });
           setModalOpen(true);
         }
@@ -95,7 +83,7 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
     } finally {
       setLoading(false);
     }
-  }, [baseApi, isSuperAdmin, initialMode, editRouteUserId]);
+  }, [baseApi, initialMode, editRouteUserId]);
 
   useEffect(() => {
     loadData();
@@ -104,71 +92,52 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return trainers.filter((t) => {
-      if (isSuperAdmin && companyFilter && String(t.company_id) !== String(companyFilter)) return false;
+      if (employmentFilter && t.employment_type !== employmentFilter) return false;
       if (q && !`${t.name} ${t.email} ${t.user_code || ''} ${t.expertise || ''}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [trainers, isSuperAdmin, companyFilter, search]);
+  }, [trainers, employmentFilter, search]);
 
   const pageSize = 10;
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
 
   const openCreate = () => {
     setEditingTrainer(null);
-    setForm({ ...emptyForm, company_id: companies[0]?.id ? String(companies[0].id) : '' });
+    setForm(EMPTY_FORM);
     setModalOpen(true);
   };
 
   const openEdit = (t) => {
     setEditingTrainer(t);
     setForm({
-      company_id: String(t.company_id || ''),
       name: t.name || '',
       email: t.email || '',
       phone: t.phone || '',
-      job_title: t.job_title || 'Technical Trainer',
+      employment_type: t.employment_type || 'full_time',
       expertise: t.expertise || '',
-      availability_notes: t.availability_notes || '',
-      status: t.status || 'active',
-      eligible_course_ids: (t.taught_courses || []).map((c) => String(c.id)),
-      password: '',
+      resume: null,
     });
     setModalOpen(true);
-  };
-
-  const toggleCourse = (cid) => {
-    const idStr = String(cid);
-    setForm((p) => ({
-      ...p,
-      eligible_course_ids: p.eligible_course_ids.includes(idStr)
-        ? p.eligible_course_ids.filter((id) => id !== idStr)
-        : [...p.eligible_course_ids, idStr],
-    }));
   };
 
   const handleSaveTrainer = async (e) => {
     e.preventDefault();
     setSaving(true);
     try {
-      const payload = {
-        role: 'trainer',
-        name: form.name,
-        email: form.email,
-        phone: form.phone,
-        job_title: form.job_title,
-        expertise: form.expertise,
-        availability_notes: form.availability_notes,
-        status: form.status,
-        eligible_course_ids: form.eligible_course_ids.map(Number),
-      };
-      if (isSuperAdmin && form.company_id) payload.company_id = Number(form.company_id);
-      if (!editingTrainer && form.password) payload.password = form.password;
+      const fd = new FormData();
+      fd.append('role', 'trainer');
+      fd.append('name', form.name);
+      fd.append('email', form.email);
+      if (form.phone) fd.append('phone', form.phone);
+      fd.append('employment_type', form.employment_type);
+      if (form.expertise) fd.append('expertise', form.expertise);
+      if (form.resume) fd.append('resume', form.resume);
 
       if (editingTrainer) {
-        const { data } = await api.put(`${baseApi}/users/${editingTrainer.id}`, payload);
+        const { data } = await api.post(`${baseApi}/users/${editingTrainer.id}`, fd);
         toast.success(data.message);
       } else {
-        const { data } = await api.post(`${baseApi}/users`, payload);
+        const { data } = await api.post(`${baseApi}/users`, fd);
         if (data.email_delivery?.sent) {
           toast.success(data.message);
           setEmailAlert(null);
@@ -208,6 +177,36 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
     }
   };
 
+  const openResume = async (trainer) => {
+    try {
+      const res = await api.get(`/super-admin/users/${trainer.id}/resume`, { responseType: 'blob' });
+      const mime = res.headers?.['content-type'] || res.data?.type || 'application/pdf';
+      const url = URL.createObjectURL(res.data);
+      if (mime.startsWith('image/') || mime === 'application/pdf') {
+        setResumeViewer({
+          url,
+          mime,
+          title: `${trainer.name} — ${trainer.resume_name || 'Resume'}`,
+        });
+      } else {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = trainer.resume_name || `${trainer.user_code || 'trainer'}-resume`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to open trainer resume.'));
+    }
+  };
+
+  const closeResumeViewer = () => {
+    if (resumeViewer?.url) URL.revokeObjectURL(resumeViewer.url);
+    setResumeViewer(null);
+  };
+
   const toggleStatus = async (t) => {
     const nextStatus = t.status === 'active' ? 'inactive' : 'active';
     try {
@@ -227,7 +226,7 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
       <PageHeader
         breadcrumbs={[{ label: 'Dashboard', to: `${basePath}/dashboard` }, { label: 'Trainer Management' }]}
         title="Trainer Management"
-        subtitle="Manage qualified trainers, course eligibility mappings, availability, and trainer portal IDs."
+        subtitle="Manage trainers, employment type, resumes, and auto-emailed portal credentials."
         actions={
           <Button onClick={openCreate}>
             <Plus className="h-4 w-4" /> Add Trainer
@@ -258,7 +257,7 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
 
       <Card className="p-4">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div className={isSuperAdmin ? 'md:col-span-2' : 'md:col-span-3'}>
+          <div className="md:col-span-2">
             <Input
               icon={Search}
               placeholder="Search trainer name, Trainer ID (TRN-...), email, or skills..."
@@ -266,17 +265,16 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
               onChange={(e) => { setSearch(e.target.value); setPage(1); }}
             />
           </div>
-          {isSuperAdmin && (
-            <Select value={companyFilter} onChange={(e) => { setCompanyFilter(e.target.value); setPage(1); }}>
-              <option value="">All Companies</option>
-              {companies.map((c) => <option key={c.id} value={c.id}>{c.company_name}</option>)}
-            </Select>
-          )}
+          <Select value={employmentFilter} onChange={(e) => { setEmploymentFilter(e.target.value); setPage(1); }}>
+            <option value="">All Employment Types</option>
+            <option value="full_time">Full-Time</option>
+            <option value="part_time">Part-Time</option>
+          </Select>
         </div>
       </Card>
 
       {filtered.length === 0 ? (
-        <EmptyState icon={UserCheck} title="No trainers found" description="Add your first trainer and assign eligible courses." />
+        <EmptyState icon={UserCheck} title="No trainers found" description="Add your first trainer to send their User ID and Password automatically." />
       ) : (
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
@@ -284,9 +282,9 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
               <thead className="bg-[#F6F8FC] text-[#5c638a] border-b border-[#E2E7FB]">
                 <tr>
                   <th className="px-4 py-3 font-semibold">Trainer & ID</th>
-                  {isSuperAdmin && <th className="px-4 py-3 font-semibold">Company</th>}
+                  <th className="px-4 py-3 font-semibold">Employment Type</th>
                   <th className="px-4 py-3 font-semibold">Skills & Expertise</th>
-                  <th className="px-4 py-3 font-semibold">Eligible Courses</th>
+                  <th className="px-4 py-3 font-semibold">Resume</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold text-right">Actions</th>
                 </tr>
@@ -299,19 +297,22 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
                       <p className="font-mono text-[11px] text-[#2638A8]">{t.user_code}</p>
                       <p className="text-[11px] text-slate-500">{t.email} {t.phone ? `· ${t.phone}` : ''}</p>
                     </td>
-                    {isSuperAdmin && <td className="px-4 py-3 text-slate-700">{t.company?.company_name}</td>}
                     <td className="px-4 py-3">
-                      <p className="font-medium text-[#171A35]">{t.expertise || 'General Faculty'}</p>
-                      <p className="text-[11px] text-slate-500">{t.availability_notes || 'Flexible schedule'}</p>
+                      <Badge tone={t.employment_type === 'part_time' ? 'warning' : 'blue'}>
+                        {formatEmploymentType(t.employment_type)}
+                      </Badge>
                     </td>
                     <td className="px-4 py-3">
-                      <div className="flex flex-wrap gap-1">
-                        {(t.taught_courses || []).length === 0 ? (
-                          <span className="text-slate-400">None mapped</span>
-                        ) : (
-                          t.taught_courses.map((c) => <Badge key={c.id} tone="blue">{c.title}</Badge>)
-                        )}
-                      </div>
+                      <p className="font-medium text-[#171A35]">{t.expertise || 'General Faculty'}</p>
+                    </td>
+                    <td className="px-4 py-3">
+                      {t.has_resume ? (
+                        <Button size="sm" variant="outline" onClick={() => openResume(t)}>
+                          <FileText className="h-3.5 w-3.5" /> View Resume
+                        </Button>
+                      ) : (
+                        <span className="text-slate-400">Not uploaded</span>
+                      )}
                     </td>
                     <td className="px-4 py-3"><Badge status={t.status}>{t.status}</Badge></td>
                     <td className="px-4 py-3 text-right">
@@ -340,54 +341,44 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
         open={modalOpen}
         onClose={() => { setModalOpen(false); if (initialMode !== 'list') navigate(`${basePath}/trainers`); }}
         title={editingTrainer ? `Edit Trainer — ${editingTrainer.name}` : 'Add New Trainer'}
-        subtitle={editingTrainer ? `Trainer ID: ${editingTrainer.user_code}` : 'Auto-generates Trainer ID (TRN-...) and emails temporary login credentials.'}
+        subtitle={editingTrainer ? `Trainer ID: ${editingTrainer.user_code}` : 'Auto-generates Trainer User ID & proper Password and emails them directly.'}
         maxWidth="max-w-xl"
       >
         <form onSubmit={handleSaveTrainer} className="space-y-3.5">
-          {isSuperAdmin && (
-            <Select label="Company / Vendor" value={form.company_id} onChange={(e) => setForm({ ...form, company_id: e.target.value })} required>
-              {companies.map((c) => <option key={c.id} value={c.id}>{c.company_name} ({c.vendor_code})</option>)}
-            </Select>
-          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input label="Full Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
             <Input label="Email Address" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
             <Input label="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-            <Input label="Job Title" value={form.job_title} onChange={(e) => setForm({ ...form, job_title: e.target.value })} />
-            <Input label="Skills & Expertise" placeholder="Python, React, Cloud" value={form.expertise} onChange={(e) => setForm({ ...form, expertise: e.target.value })} />
-            <Select label="Account Status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
+            <Select
+              label="Employment Type"
+              value={form.employment_type}
+              onChange={(e) => setForm({ ...form, employment_type: e.target.value })}
+              required
+            >
+              <option value="full_time">Full-Time</option>
+              <option value="part_time">Part-Time</option>
             </Select>
           </div>
-          <Textarea label="Availability" rows={2} value={form.availability_notes} onChange={(e) => setForm({ ...form, availability_notes: e.target.value })} />
+          <Input
+            label="Skills & Expertise"
+            placeholder="Python, React, Cloud"
+            value={form.expertise}
+            onChange={(e) => setForm({ ...form, expertise: e.target.value })}
+          />
           <div>
-            <label className="block text-xs font-semibold text-[#171A35] mb-1.5">Eligible Courses (Trainer Mapping)</label>
-            <div className="max-h-36 overflow-y-auto rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-              {courses.length === 0 ? (
-                <p className="text-xs text-slate-500">No courses available yet.</p>
-              ) : (
-                courses.map((c) => (
-                  <label key={c.id} className="flex items-center gap-2 text-xs text-[#171A35] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={form.eligible_course_ids.includes(String(c.id))}
-                      onChange={() => toggleCourse(c.id)}
-                    />
-                    <span className="truncate">{c.title}</span>
-                  </label>
-                ))
-              )}
-            </div>
-          </div>
-          {!editingTrainer && (
-            <Input
-              label="Temporary Password (Optional — auto-generated if empty)"
-              type="password"
-              value={form.password}
-              onChange={(e) => setForm({ ...form, password: e.target.value })}
+            <label className="block text-xs font-medium text-[#171A35] mb-1">
+              Upload Resume (PDF, DOC, DOCX, JPG, PNG)
+            </label>
+            <input
+              type="file"
+              accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
+              onChange={(e) => setForm({ ...form, resume: e.target.files?.[0] || null })}
+              className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#EEF2FF] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#2638A8] hover:file:bg-[#E2E7FB]"
             />
-          )}
+            {editingTrainer?.resume_name && !form.resume && (
+              <p className="mt-1 text-[11px] text-slate-500">Current file: {editingTrainer.resume_name}</p>
+            )}
+          </div>
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="outline" onClick={() => setModalOpen(false)}>Cancel</Button>
             <Button type="submit" loading={saving}>
@@ -395,6 +386,26 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(resumeViewer)}
+        onClose={closeResumeViewer}
+        title={resumeViewer?.title || 'Trainer Resume'}
+        maxWidth="max-w-4xl"
+      >
+        {resumeViewer && (
+          <div className="space-y-3">
+            {resumeViewer.mime?.startsWith('image/') ? (
+              <img src={resumeViewer.url} alt={resumeViewer.title} className="max-h-[70vh] mx-auto rounded-xl border border-[#E2E7FB]" />
+            ) : (
+              <iframe title={resumeViewer.title} src={resumeViewer.url} className="h-[70vh] w-full rounded-xl border border-[#E2E7FB]" />
+            )}
+            <div className="flex justify-end">
+              <Button variant="outline" onClick={closeResumeViewer}>Close Preview</Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

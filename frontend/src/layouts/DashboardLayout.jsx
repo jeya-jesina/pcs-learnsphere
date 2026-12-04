@@ -44,8 +44,7 @@ import { formatDate } from '../utils/formatters';
 const NAV_BY_ROLE = {
   super_admin: [
     { label: 'Dashboard', to: '/super-admin/dashboard', icon: LayoutDashboard },
-    { label: 'Vendor Companies', to: '/super-admin/companies', icon: Building2 },
-    { label: 'Institutions & Internships', to: '/super-admin/institutions', icon: Shield },
+    { label: 'Institutions & Colleges', to: '/super-admin/institutions', icon: Shield },
     { label: 'Trainers', to: '/super-admin/trainers', icon: UserCheck },
     { label: 'Students', to: '/super-admin/students', icon: GraduationCap },
     { label: 'Courses & Curriculum', to: '/super-admin/courses', icon: BookOpen },

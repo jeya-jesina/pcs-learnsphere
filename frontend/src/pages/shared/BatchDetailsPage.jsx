@@ -3,14 +3,17 @@ import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Award,
+  BarChart3,
   Bell,
   BookOpen,
   Calendar,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   Eye,
   FileText,
   Layers,
+  Lock,
   MessageSquare,
   Plus,
   RefreshCw,
@@ -31,6 +34,7 @@ import { PageHeader } from '../../components/ui/PageHeader';
 import { ProgressBar } from '../../components/ui/ProgressBar';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { Tabs } from '../../components/ui/Tabs';
+import { PollComposer, PollMessageCard } from '../../components/chat/PollCard';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
@@ -114,11 +118,13 @@ export function BatchDetailsPage() {
   const [noteModalOpen, setNoteModalOpen] = useState(false);
   const [noteForm, setNoteForm] = useState({ title: '', content: '', resource_url: '', lesson_id: '', file: null });
   const [noteViewer, setNoteViewer] = useState(null);
+  const [activeCurriculumLesson, setActiveCurriculumLesson] = useState(null);
 
   const [chatMessages, setChatMessages] = useState([]);
   const [chatText, setChatText] = useState('');
   const [chatType, setChatType] = useState('message');
   const [chatFile, setChatFile] = useState(null);
+  const [showPollComposer, setShowPollComposer] = useState(false);
 
   const [leaveModalOpen, setLeaveModalOpen] = useState(false);
   const [leaveForm, setLeaveForm] = useState({ from_date: '', to_date: '', reason: '' });
@@ -369,16 +375,25 @@ export function BatchDetailsPage() {
     }
   };
 
-  const previewNoteFile = async (note) => {
+  const previewBlobViewOnly = async (urlPath, title, fallbackMime = 'application/pdf', fallbackContent = '') => {
     try {
-      const res = await api.get(`/batch-notes/${note.id}/view`, { responseType: 'blob' });
-      const mime = res.headers?.['content-type'] || note.file_mime || 'application/pdf';
+      const res = await api.get(urlPath, { responseType: 'blob' });
+      const mime = res.headers?.['content-type'] || res.data?.type || fallbackMime;
+      if (mime.startsWith('text/')) {
+        const textContent = await res.data.text();
+        setNoteViewer({ title, url: null, mime, textContent });
+        return;
+      }
       const url = URL.createObjectURL(res.data);
-      setNoteViewer({ title: note.title, url, mime, content: note.content });
+      setNoteViewer({ title, url, mime, content: fallbackContent });
     } catch (err) {
-      toast.error(getApiErrorMessage(err));
+      toast.error(getApiErrorMessage(err, 'Unable to open document in view-only mode.'));
     }
   };
+
+  const previewNoteFile = (note) => previewBlobViewOnly(`/batch-notes/${note.id}/view`, note.title, note.file_mime || 'application/pdf', note.content);
+  const previewLessonDoc = (lesson) => previewBlobViewOnly(`/lessons/${lesson.id}/resource`, lesson.title, 'application/pdf');
+  const previewChatAttachment = (msg) => previewBlobViewOnly(`/discussion-messages/${msg.id}/attachment`, msg.attachment_name || 'Shared Summary Document', 'text/plain');
 
   const sendChat = async (e) => {
     e.preventDefault();
@@ -392,6 +407,33 @@ export function BatchDetailsPage() {
       setChatMessages((p) => [...p, res.message]);
       setChatText('');
       setChatFile(null);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    }
+  };
+
+  const handleCreateChatPoll = async (pollPayload) => {
+    if (!data?.discussion?.id) return;
+    setSaving(true);
+    try {
+      const { data: res } = await api.post(`/discussions/${data.discussion.id}/messages`, {
+        message_type: 'poll',
+        ...pollPayload,
+      });
+      setChatMessages((p) => [...p, res.message]);
+      setShowPollComposer(false);
+      toast.success('Poll posted to batch group chat.');
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleVoteChatPoll = async (messageId, optionId) => {
+    try {
+      const { data: res } = await api.post(`/discussion-messages/${messageId}/vote`, { option_id: optionId });
+      setChatMessages((p) => p.map((m) => (m.id === messageId ? res.message : m)));
     } catch (err) {
       toast.error(getApiErrorMessage(err));
     }
@@ -514,8 +556,29 @@ export function BatchDetailsPage() {
   if (loading) return <PageLoader />;
   if (error || !data) return <ErrorState message={error || 'Batch not found'} onRetry={loadBatch} />;
 
-  const { batch, progress_summary: summary, enrollments, student_breakdown: breakdown } = data;
-  const allLessons = (batch.course?.modules || []).flatMap((m) => m.lessons || []);
+  const { batch, category_curriculum: catCurriculum, progress_summary: summary, enrollments, student_breakdown: breakdown } = data;
+  const curriculumModules = catCurriculum?.modules?.length
+    ? catCurriculum.modules
+    : (batch.course?.modules || []).map((m, idx) => ({
+        module_number: idx + 1,
+        id: m.id,
+        title: m.title,
+        description: m.description,
+        duration_days: 0,
+        lessons: m.lessons || [],
+      }));
+  const allLessons = curriculumModules.flatMap((m) =>
+    (m.lessons || []).map((l) => ({
+      ...l,
+      moduleTitle: `Module ${m.module_number} — ${m.title}`,
+    }))
+  );
+  const selectedLesson =
+    (activeCurriculumLesson && allLessons.find((l) => Number(l.id) === Number(activeCurriculumLesson.id)))
+    || allLessons.find((l) => !l.locked && !l.is_completed)
+    || allLessons.find((l) => !l.locked)
+    || allLessons[0]
+    || null;
 
   const tabs = [
     { key: 'overview', label: 'Overview' },
@@ -541,7 +604,7 @@ export function BatchDetailsPage() {
       <PageHeader
         breadcrumbs={[{ label: 'Batches', to: `${basePath}/batches` }, { label: batch.name }]}
         title={`${batch.name} (${batch.batch_code})`}
-        subtitle={`${batch.course?.title || ''} · ${batch.schedule_summary || ''} · ${batch.batch_type === 'cross_company' ? 'Cross-Company Cohort' : 'Single Company'}`}
+        subtitle={`${catCurriculum?.category?.name || batch.course?.title || ''}${curriculumModules.length > 0 ? ` · ${curriculumModules.map((m) => m.title).join(', ')}` : ''} · ${batch.schedule_summary || ''}`}
         actions={
           <div className="flex flex-wrap gap-2">
             <Link to={`${basePath}/batches`}><Button variant="outline" size="sm"><ArrowLeft className="h-4 w-4" /> All Batches</Button></Link>
@@ -646,27 +709,167 @@ export function BatchDetailsPage() {
         </Card>
       )}
 
-      {/* 4. COURSE CURRICULUM */}
+      {/* 4. COURSE CURRICULUM (CATEGORY SIDEBAR + SEQUENTIAL TOPICS + VIEW-ONLY MATERIALS) */}
       {tab === 'curriculum' && (
-        <Card className="p-5 space-y-3">
-          <h3 className="font-bold text-[#11156B] flex items-center gap-2"><BookOpen className="h-4 w-4 text-[#2638A8]" /> Course Topics & Daily Lesson Plan</h3>
-          <div className="space-y-2">
-            {allLessons.map((lesson) => {
-              const sessionDone = (data.live_classes || []).some((lc) => lc.lesson_id === lesson.id && lc.topic_completed);
-              return (
-                <div key={lesson.id} className="rounded-xl border border-[#E2E7FB] p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div>
-                    <p className="font-bold text-[#11156B]">
-                      {lesson.day_number ? `Day ${lesson.day_number} — ` : ''}{lesson.title}
-                    </p>
-                    {lesson.learning_objectives && <p className="text-slate-500 mt-0.5">{lesson.learning_objectives}</p>}
-                  </div>
-                  <Badge status={sessionDone ? 'completed' : 'pending'}>{sessionDone ? 'Covered' : 'Remaining'}</Badge>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-8 space-y-4">
+            <Card className="p-5 sm:p-6 space-y-4">
+              {!selectedLesson ? (
+                <div className="py-10 text-center text-xs text-slate-500">
+                  No daily lessons have been added under this category yet.
                 </div>
-              );
-            })}
+              ) : selectedLesson.locked ? (
+                <div className="py-12 text-center space-y-3">
+                  <Lock className="mx-auto h-10 w-10 text-[#4F6BED]" />
+                  <h3 className="font-display text-lg font-bold text-[#11156B]">Day Locked</h3>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    Only the current active class day is open. Once you attend and the session is completed, the green tick appears and the next day unlocks automatically.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EDF1FE] pb-3.5">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge tone="navy">{selectedLesson.moduleTitle}</Badge>
+                        {selectedLesson.day_number && <Badge tone="blue">Day {selectedLesson.day_number}</Badge>}
+                        {selectedLesson.duration_minutes && (
+                          <span className="text-xs text-slate-500">{selectedLesson.duration_minutes} mins</span>
+                        )}
+                      </div>
+                      <h3 className="mt-1.5 font-display text-lg font-extrabold text-[#11156B]">
+                        {selectedLesson.title}
+                      </h3>
+                    </div>
+                    <Badge tone={selectedLesson.is_completed ? 'green' : 'blue'}>
+                      {selectedLesson.is_completed ? 'Completed' : 'Open / Current Day'}
+                    </Badge>
+                  </div>
+
+                  {selectedLesson.learning_objectives && (
+                    <div className="rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] p-3.5 text-xs">
+                      <p className="font-bold text-[#11156B]">Learning Objectives</p>
+                      <p className="mt-1 text-slate-600">{selectedLesson.learning_objectives}</p>
+                    </div>
+                  )}
+
+                  {(selectedLesson.topics?.length > 0 || selectedLesson.subtopics?.length > 0) && (
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-bold text-[#11156B]">Daily Topics Covered</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(selectedLesson.topics?.length ? selectedLesson.topics : selectedLesson.subtopics).map((topic) => (
+                          <span key={topic} className="rounded-lg border border-[#D8E1FB] bg-[#F8FAFF] px-2.5 py-1 text-xs font-medium text-[#11156B]">
+                            {topic}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div
+                    onContextMenu={(e) => e.preventDefault()}
+                    className="select-none rounded-2xl border border-[#D8E1FB] bg-gradient-to-b from-[#F8FAFF] to-white p-4 space-y-2"
+                  >
+                    <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#2638A8]">
+                      <span>Protected Lesson Content</span>
+                      <span>View-Only (No Download)</span>
+                    </div>
+                    <div className="whitespace-pre-line text-xs text-slate-700 leading-relaxed">
+                      {selectedLesson.notes_content || selectedLesson.content || 'Detailed lesson notes will appear here.'}
+                    </div>
+                  </div>
+
+                  {selectedLesson.has_document && (
+                    <Button size="sm" variant="secondary" onClick={() => previewLessonDoc(selectedLesson)}>
+                      <Eye className="h-3.5 w-3.5" /> View Protected Lesson Document (View Only)
+                    </Button>
+                  )}
+                </>
+              )}
+            </Card>
           </div>
-        </Card>
+
+          <div className="lg:col-span-4 space-y-4">
+            <Card className="p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase text-slate-500">Category Details</span>
+                <Badge tone="blue">{catCurriculum?.category?.name || batch.course?.category?.name || batch.course?.title}</Badge>
+              </div>
+              <div className="space-y-2 rounded-xl bg-[#F6F8FC] p-3.5 text-xs text-slate-600">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5"><Layers className="h-3.5 w-3.5 text-[#4F6BED]" /> Modules</span>
+                  <span className="font-bold text-[#11156B]">{curriculumModules.length}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5"><Clock className="h-3.5 w-3.5 text-[#4F6BED]" /> Total Days</span>
+                  <span className="font-bold text-[#11156B]">{catCurriculum?.total_duration_days ?? 0} Days</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5"><FileText className="h-3.5 w-3.5 text-[#4F6BED]" /> Topics Completed</span>
+                  <span className="font-bold text-emerald-700">
+                    {allLessons.filter((l) => l.is_completed).length} / {allLessons.length}
+                  </span>
+                </div>
+              </div>
+            </Card>
+
+            <Card className="p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-sm font-bold text-[#11156B]">Modules & Daily Topics</h3>
+                <Badge tone="navy">{allLessons.length} Days</Badge>
+              </div>
+              <div className="max-h-[30rem] overflow-y-auto space-y-4 pr-1">
+                {curriculumModules.map((mod) => (
+                  <div key={mod.id} className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-[#2638A8]">
+                        Module {mod.module_number} — {mod.title}
+                      </p>
+                      {mod.duration_days > 0 && <Badge tone="blue">{mod.duration_days}d</Badge>}
+                    </div>
+                    <div className="space-y-1.5">
+                      {(mod.lessons || []).map((l, lIdx) => {
+                        const isActive = Number(selectedLesson?.id) === Number(l.id);
+                        return (
+                          <button
+                            key={l.id}
+                            type="button"
+                            onClick={() => setActiveCurriculumLesson(l)}
+                            className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition cursor-pointer ${
+                              isActive
+                                ? 'border-[#2638A8] bg-[#EEF2FF] font-semibold text-[#11156B]'
+                                : 'border-[#EDF1FE] bg-white text-slate-600 hover:bg-[#F8FAFF]'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              {l.locked ? (
+                                <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                              ) : l.is_completed ? (
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                              ) : (
+                                <FileText className="h-3.5 w-3.5 shrink-0 text-[#4F6BED]" />
+                              )}
+                              <span className="truncate">
+                                Day {l.day_number || lIdx + 1}: {l.title}
+                              </span>
+                            </span>
+                            {l.is_completed ? (
+                              <span className="shrink-0 text-[10px] font-bold text-emerald-700">Done</span>
+                            ) : l.locked ? (
+                              <span className="shrink-0 text-[10px] text-slate-400">Locked</span>
+                            ) : (
+                              <span className="shrink-0 text-[10px] font-bold text-[#2638A8]">Open</span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          </div>
+        </div>
       )}
 
       {/* 5. CLASS SCHEDULE */}
@@ -895,15 +1098,27 @@ export function BatchDetailsPage() {
 
       {/* 9. BATCH GROUP CHAT (WHATSAPP-STYLE) */}
       {tab === 'chat' && (
-        <Card className="p-4 flex flex-col h-[520px]">
-          <div className="border-b border-[#EDF1FE] pb-3 mb-3 flex items-center justify-between">
-            <div>
-              <h3 className="font-bold text-[#11156B] flex items-center gap-2"><MessageSquare className="h-4 w-4 text-[#2638A8]" /> {batch.name} — Group Chat</h3>
-              <p className="text-[11px] text-slate-500">Scoped exclusively to enrolled students and assigned trainers of this batch.</p>
+        <Card className="p-4 flex flex-col min-h-[560px]">
+          <div className="border-b border-[#EDF1FE] pb-3 mb-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-bold text-[#11156B] flex items-center gap-2"><MessageSquare className="h-4 w-4 text-[#2638A8]" /> {batch.name} — Group Chat</h3>
+                <p className="text-[11px] text-slate-500">Scoped exclusively to enrolled students and assigned trainers of this batch.</p>
+              </div>
+              <Badge tone="blue">Batch Only · No Direct DMs</Badge>
             </div>
-            <Badge tone="blue">Batch Only · No Direct DMs</Badge>
+            {(enrollments || []).length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-500 mr-1">Students:</span>
+                {(enrollments || []).map((en) => (
+                  <span key={en.user_id} className="inline-flex items-center rounded-full bg-[#EEF2FF] text-[#2638A8] px-2 py-0.5 text-[11px] font-semibold">
+                    {en.user?.name} ({en.user?.user_code})
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
-          <div className="flex-1 overflow-y-auto space-y-2.5 p-3 rounded-xl bg-[#F4F6FD]">
+          <div className="flex-1 max-h-[380px] overflow-y-auto space-y-2.5 p-3 rounded-xl bg-[#F4F6FD]">
             {chatMessages.map((msg) => {
               const isMine = Number(msg.user_id) === Number(user?.id);
               return (
@@ -915,30 +1130,62 @@ export function BatchDetailsPage() {
                         {msg.user?.role?.display_name || msg.message_type}
                       </span>
                     </div>
-                    <p className="whitespace-pre-wrap">{msg.body}</p>
+                    {msg.poll ? (
+                      <PollMessageCard msg={msg} onVote={handleVoteChatPoll} isDark={isMine} />
+                    ) : (
+                      <p className="whitespace-pre-wrap">{msg.body}</p>
+                    )}
+                    {msg.has_attachment && (
+                      <div className="mt-2">
+                        <Button
+                          size="sm"
+                          variant={isMine ? 'secondary' : 'outline'}
+                          onClick={() => previewChatAttachment(msg)}
+                        >
+                          <Eye className="h-3.5 w-3.5" /> View {msg.attachment_name || 'Summary Document'} (View Only)
+                        </Button>
+                      </div>
+                    )}
                     <p className={`mt-1 text-[10px] ${isMine ? 'text-blue-200' : 'text-slate-400'}`}>{formatDate(msg.created_at, true)}</p>
                   </div>
                 </div>
               );
             })}
           </div>
-          <form onSubmit={sendChat} className="mt-3 flex flex-wrap gap-2 items-center">
-            <select value={chatType} onChange={(e) => setChatType(e.target.value)} className="rounded-xl border border-[#d8dff8] px-2.5 py-2 text-xs bg-white">
-              <option value="message">Message</option>
-              <option value="doubt">Doubt</option>
-              <option value="resource">Resource</option>
-              {!isStudent && <option value="announcement">Announcement</option>}
-            </select>
-            <input
-              type="text"
-              placeholder="Write a message to this batch group..."
-              value={chatText}
-              onChange={(e) => setChatText(e.target.value)}
-              className="flex-1 rounded-xl border border-[#d8dff8] px-3.5 py-2 text-xs bg-white"
-            />
-            <input type="file" onChange={(e) => setChatFile(e.target.files?.[0] || null)} className="text-[11px] max-w-[150px]" />
-            <Button type="submit" size="sm"><Send className="h-3.5 w-3.5" /> Send</Button>
-          </form>
+          {canTeach && showPollComposer ? (
+            <div className="mt-3">
+              <PollComposer
+                onSubmit={handleCreateChatPoll}
+                onCancel={() => setShowPollComposer(false)}
+                sending={saving}
+              />
+            </div>
+          ) : (
+            <form onSubmit={sendChat} className="mt-3 flex flex-wrap gap-2 items-center">
+              <select value={chatType} onChange={(e) => setChatType(e.target.value)} className="rounded-xl border border-[#d8dff8] px-2.5 py-2 text-xs bg-white">
+                <option value="message">Message</option>
+                <option value="doubt">Doubt</option>
+                <option value="resource">Resource</option>
+                {!isStudent && <option value="announcement">Announcement</option>}
+              </select>
+              <input
+                type="text"
+                placeholder="Write a message to this batch group..."
+                value={chatText}
+                onChange={(e) => setChatText(e.target.value)}
+                className="flex-1 rounded-xl border border-[#d8dff8] px-3.5 py-2 text-xs bg-white"
+              />
+              {canTeach && (
+                <>
+                  <input type="file" onChange={(e) => setChatFile(e.target.files?.[0] || null)} className="text-[11px] max-w-[150px]" />
+                  <Button type="button" size="sm" variant="secondary" onClick={() => setShowPollComposer(true)}>
+                    <BarChart3 className="h-3.5 w-3.5" /> Poll
+                  </Button>
+                </>
+              )}
+              <Button type="submit" size="sm"><Send className="h-3.5 w-3.5" /> Send</Button>
+            </form>
+          )}
         </Card>
       )}
 
@@ -1173,7 +1420,7 @@ export function BatchDetailsPage() {
               <option value="zoom">Zoom</option>
               <option value="google_meet">Google Meet</option>
             </Select>
-            <Input label="Start Date & Time (Saturday / Sunday only)" type="datetime-local" value={classForm.scheduled_at} onChange={(e) => setClassForm({ ...classForm, scheduled_at: e.target.value })} required />
+            <Input label="Start Date & Time" type="datetime-local" value={classForm.scheduled_at} onChange={(e) => setClassForm({ ...classForm, scheduled_at: e.target.value })} required />
           </div>
           <Input label="Unique Session Meeting Link" placeholder="https://meet.google.com/xxx-yyyy-zzz" value={classForm.meeting_url} onChange={(e) => setClassForm({ ...classForm, meeting_url: e.target.value })} required />
           <div className="grid grid-cols-2 gap-3">
@@ -1298,7 +1545,11 @@ export function BatchDetailsPage() {
       <Modal open={Boolean(noteViewer)} onClose={() => { if (noteViewer?.url) URL.revokeObjectURL(noteViewer.url); setNoteViewer(null); }} title={noteViewer?.title || 'Protected Note'} subtitle="View-only preview (downloads disabled)" maxWidth="max-w-4xl">
         {noteViewer && (
           <div onContextMenu={(e) => e.preventDefault()} className="select-none space-y-3">
-            {noteViewer.mime?.startsWith('image/') ? (
+            {noteViewer.textContent ? (
+              <pre className="whitespace-pre-wrap rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] p-4 text-xs text-slate-700 leading-relaxed max-h-[70vh] overflow-y-auto font-sans">
+                {noteViewer.textContent}
+              </pre>
+            ) : noteViewer.mime?.startsWith('image/') ? (
               <img src={noteViewer.url} alt={noteViewer.title} className="max-h-[70vh] mx-auto rounded-xl" />
             ) : (
               <iframe title={noteViewer.title} src={`${noteViewer.url}#toolbar=0&navpanes=0`} className="w-full h-[70vh] rounded-xl border border-[#E2E7FB]" />

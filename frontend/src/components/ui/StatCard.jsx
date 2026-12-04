@@ -2,30 +2,60 @@ import { useEffect, useState } from 'react';
 import { useReducedMotion } from 'framer-motion';
 import { Card } from './Card';
 
+function parseNumericStat(value) {
+  if (value === null || value === undefined || value === '') {
+    return { isNumeric: true, num: 0, autoSuffix: '' };
+  }
+  if (typeof value === 'number') {
+    return { isNumeric: true, num: Number.isFinite(value) ? value : 0, autoSuffix: '' };
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    const match = trimmed.match(/^(-?\d+(?:\.\d+)?)\s*(%?)$/);
+    if (match) {
+      const parsed = Number(match[1]);
+      if (Number.isFinite(parsed)) {
+        return { isNumeric: true, num: parsed, autoSuffix: match[2] || '' };
+      }
+    }
+    return { isNumeric: false, text: trimmed };
+  }
+  return { isNumeric: true, num: 0, autoSuffix: '' };
+}
+
 export function StatCard({ title, value, subtitle, icon: Icon, isCurrency = false, suffix = '', delay = 0 }) {
   const reduced = useReducedMotion();
-  const numericValue = Number(value || 0);
+  const parsed = parseNumericStat(value);
+  const numericValue = parsed.isNumeric ? parsed.num : 0;
+  const effectiveSuffix = suffix || (parsed.isNumeric ? parsed.autoSuffix : '');
+  const isFloat = parsed.isNumeric && !Number.isInteger(numericValue);
   const [animatedValue, setAnimatedValue] = useState(0);
 
   useEffect(() => {
-    if (reduced) return undefined;
+    if (reduced || !parsed.isNumeric) return undefined;
     let frame = 0;
     const totalFrames = 22;
     const timer = setInterval(() => {
       frame += 1;
       const progress = Math.min(1, frame / totalFrames);
       const eased = 1 - Math.pow(1 - progress, 3);
-      setAnimatedValue(Math.round(numericValue * eased));
+      const next = numericValue * eased;
+      setAnimatedValue(isFloat ? Number(next.toFixed(1)) : Math.round(next));
       if (frame >= totalFrames) clearInterval(timer);
     }, 18);
     return () => clearInterval(timer);
-  }, [numericValue, reduced]);
+  }, [numericValue, isFloat, reduced, parsed.isNumeric]);
 
-  const display = reduced ? numericValue : animatedValue;
-
-  const formatted = isCurrency
-    ? new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(display)
-    : `${display.toLocaleString('en-IN')}${suffix}`;
+  let formatted;
+  if (!parsed.isNumeric) {
+    formatted = `${parsed.text || '0'}${effectiveSuffix}`;
+  } else {
+    const display = reduced ? numericValue : animatedValue;
+    const safeDisplay = Number.isFinite(display) ? display : 0;
+    formatted = isCurrency
+      ? new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(safeDisplay)
+      : `${safeDisplay.toLocaleString('en-IN')}${effectiveSuffix}`;
+  }
 
   return (
     <Card hover delay={delay} className="p-5">

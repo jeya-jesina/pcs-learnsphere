@@ -32,6 +32,9 @@ class User extends Authenticatable
         'course_id',
         'avatar',
         'job_title',
+        'employment_type',
+        'resume_path',
+        'resume_name',
         'bio',
         'expertise',
         'availability_notes',
@@ -84,6 +87,7 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        'resume_path',
     ];
 
     protected function casts(): array

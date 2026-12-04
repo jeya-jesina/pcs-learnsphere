@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarOff, Clock, ExternalLink, Lock, Plus, RefreshCw, Video } from 'lucide-react';
+import { CalendarOff, Clock, ExternalLink, Eye, Lock, Plus, RefreshCw, Video } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -32,6 +32,23 @@ export function StudentLiveClassesPage() {
     request_details: '',
   });
   const [saving, setSaving] = useState(false);
+  const [docViewer, setDocViewer] = useState(null);
+
+  const openViewOnlyNote = async (note) => {
+    try {
+      const res = await api.get(`/batch-notes/${note.id}/view`, { responseType: 'blob' });
+      const mime = res.headers?.['content-type'] || note.file_mime || 'application/pdf';
+      if (mime.startsWith('text/')) {
+        const textContent = await res.data.text();
+        setDocViewer({ title: note.title, mime, textContent, url: null });
+        return;
+      }
+      const url = URL.createObjectURL(res.data);
+      setDocViewer({ title: note.title, mime, url, textContent: null });
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to open notes document.'));
+    }
+  };
 
   const loadData = useCallback(() => {
     setLoading(true);
@@ -121,8 +138,8 @@ export function StudentLiveClassesPage() {
     <div className="space-y-6">
       <PageHeader
         breadcrumbs={[{ label: 'Student Dashboard', to: '/student/dashboard' }, { label: 'Classes, Leave & Reallocation' }]}
-        title="Weekend Live Classes, Attendance & Requests"
-        subtitle="Meeting links unlock strictly during your scheduled Saturday/Sunday class window. Missed a class? View catch-up notes in your Batch or submit a leave / long-absence continuation request."
+        title="Live Classes, Attendance & Notes"
+        subtitle="Meeting links unlock strictly during your scheduled class window and deactivate after class ends. View Trainer-uploaded Day & Topic materials inside the portal (no download)."
         actions={
           batches.length > 0 && (
             <div className="flex flex-wrap gap-2">
@@ -141,7 +158,7 @@ export function StudentLiveClassesPage() {
         <EmptyState
           icon={Video}
           title="No live classes scheduled yet"
-          description="Upcoming Saturday/Sunday classes for your allocated batches will appear here."
+          description="Scheduled live classes for your allocated batch categories will appear here."
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -150,20 +167,37 @@ export function StudentLiveClassesPage() {
             const canJoin = Boolean(access.can_join && cls.meeting_url);
             const joinedAt = cls.my_attendance?.join_clicked_at;
             const attStatus = cls.my_attendance?.status;
+            const moduleLabel = cls.current_module_number
+              ? `Module ${cls.current_module_number} — ${cls.current_module_title}`
+              : (cls.current_module_title || cls.course?.title);
+
             return (
               <Card key={cls.id} hover className="p-5 space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone="blue">{cls.course?.title}</Badge>
-                      <Badge tone="purple">{cls.platform === 'google_meet' ? 'Google Meet' : 'Zoom'}</Badge>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge tone="navy">{cls.category_name || cls.course?.title}</Badge>
+                      {moduleLabel && <Badge tone="blue">{moduleLabel}</Badge>}
+                      {cls.current_day_number && <Badge tone="purple">Day {cls.current_day_number}</Badge>}
+                      <Badge tone="slate">{cls.platform === 'google_meet' ? 'Google Meet' : 'Zoom'}</Badge>
                       {attStatus && <Badge status={attStatus}>{attStatus.replace('_', ' ')}</Badge>}
                     </div>
-                    <h3 className="mt-2 font-display text-base font-extrabold text-[#11156B]">{cls.title}</h3>
+                    <h3 className="mt-2 font-display text-base font-extrabold text-[#11156B]">
+                      {cls.current_topic_title || cls.title}
+                    </h3>
                     <p className="text-xs text-slate-500">
                       Trainer: {cls.replacement_trainer ? `${cls.replacement_trainer.name} (Substitute)` : cls.trainer?.name}
                       {cls.batch ? ` · ${cls.batch.name}` : ''}
                     </p>
+                    {cls.current_topics?.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {cls.current_topics.map((topic) => (
+                          <span key={topic} className="rounded-md bg-[#EEF2FF] px-2 py-0.5 text-[11px] font-medium text-[#2638A8]">
+                            {topic}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                   <Badge status={access.state || cls.status}>{access.state || cls.status}</Badge>
                 </div>
@@ -172,6 +206,24 @@ export function StudentLiveClassesPage() {
                   <p className="text-xs rounded-lg bg-rose-50 border border-rose-200 px-3 py-1.5 text-rose-700">
                     {cls.status.toUpperCase()}: {cls.cancellation_reason}
                   </p>
+                )}
+
+                {cls.batch_notes?.length > 0 && (
+                  <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-2.5 space-y-1.5">
+                    <p className="text-[11px] font-bold text-[#11156B]">Day Notes & Documents (View Only)</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {cls.batch_notes.map((n) => (
+                        <Button
+                          key={n.id}
+                          size="sm"
+                          variant="outline"
+                          onClick={() => n.has_file ? openViewOnlyNote(n) : setDocViewer({ title: n.title, mime: 'text/plain', textContent: n.content || 'No additional notes.', url: null })}
+                        >
+                          <Eye className="h-3 w-3" /> {n.title}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF1FE] pt-3 text-xs">
@@ -185,8 +237,8 @@ export function StudentLiveClassesPage() {
                         ? (joinedAt ? `Joined at ${formatDate(joinedAt, true)}` : 'Class is live now — Join button active')
                         : access.state === 'upcoming'
                         ? 'Scheduled — Join Class button activates at class start time'
-                        : access.state === 'expired'
-                        ? 'Session ended — Meeting link has expired'
+                        : (access.state === 'expired' || cls.status === 'completed')
+                        ? 'Session ended — Meeting link deactivated'
                         : `Session ${access.state || cls.status}`}
                     </p>
                   </div>
@@ -196,15 +248,11 @@ export function StudentLiveClassesPage() {
                       {joinedAt ? 'Rejoin Class' : 'Join Class'}
                       <ExternalLink className="h-3.5 w-3.5" />
                     </Button>
-                  ) : cls.batch_id && (attStatus === 'absent' || cls.status === 'completed' || access.state === 'expired') ? (
-                    <Link to={`/student/batches/${cls.batch_id}`}>
-                      <Button size="sm" variant="outline">View Class Notes</Button>
-                    </Link>
                   ) : (
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1.5 text-[11px] font-semibold text-slate-500">
+                    <Button size="sm" variant="outline" disabled>
                       {access.state === 'upcoming' ? <Clock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-                      {access.state === 'upcoming' ? 'Opens at Start Time' : 'Link Expired'}
-                    </span>
+                      {access.state === 'upcoming' ? 'Opens at Start Time' : 'Meet Link Deactivated'}
+                    </Button>
                   )}
                 </div>
               </Card>
@@ -285,6 +333,30 @@ export function StudentLiveClassesPage() {
             <Button type="submit" loading={saving}>Submit to Super Admin</Button>
           </div>
         </form>
+      </Modal>
+      <Modal
+        open={Boolean(docViewer)}
+        onClose={() => {
+          if (docViewer?.url) URL.revokeObjectURL(docViewer.url);
+          setDocViewer(null);
+        }}
+        title={docViewer?.title || 'View-Only Class Material'}
+        subtitle="Protected preview (downloads disabled)"
+        maxWidth="max-w-4xl"
+      >
+        {docViewer && (
+          <div onContextMenu={(e) => e.preventDefault()} className="select-none space-y-3">
+            {docViewer.textContent ? (
+              <pre className="whitespace-pre-wrap rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] p-4 text-xs text-slate-700 leading-relaxed max-h-[70vh] overflow-y-auto font-sans">
+                {docViewer.textContent}
+              </pre>
+            ) : docViewer.mime?.startsWith('image/') ? (
+              <img src={docViewer.url} alt={docViewer.title} className="max-h-[70vh] mx-auto rounded-xl" />
+            ) : (
+              <iframe title={docViewer.title} src={`${docViewer.url}#toolbar=0&navpanes=0`} className="w-full h-[70vh] rounded-xl border border-[#E2E7FB]" />
+            )}
+          </div>
+        )}
       </Modal>
     </div>
   );

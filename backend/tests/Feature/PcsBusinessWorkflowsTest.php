@@ -188,19 +188,6 @@ class PcsBusinessWorkflowsTest extends TestCase
         ])->assertCreated();
         $batchId = $batchRes->json('batch.id');
 
-        // Weekday schedule rejected
-        $monday = $sat->copy()->addDays(2)->setTime(10, 0);
-        $this->postJson('/api/live-classes', [
-            'course_id' => $course->id,
-            'batch_id' => $batchId,
-            'lesson_id' => $day1->id,
-            'trainer_id' => $arunTrainer->id,
-            'title' => 'Invalid Weekday Session',
-            'platform' => 'google_meet',
-            'meeting_url' => 'https://meet.google.com/mon-day-001',
-            'scheduled_at' => $monday->format('Y-m-d H:i:s'),
-        ])->assertStatus(422);
-
         // Day 1 session at Saturday 10:00-11:00
         $lc1 = $this->postJson('/api/live-classes', [
             'course_id' => $course->id,

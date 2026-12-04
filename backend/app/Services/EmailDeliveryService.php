@@ -27,7 +27,7 @@ class EmailDeliveryService
         $mailer = (string) config('mail.default', 'log');
 
         $safeHighlight = $mailable->highlightBox
-            ? preg_replace('/(Temporary Password:\s*).+/i', '$1********', $mailable->highlightBox)
+            ? preg_replace('/((?:Temporary\s+)?Password:\s*).+/i', '$1********', $mailable->highlightBox)
             : null;
 
         $payload = [
@@ -129,7 +129,7 @@ class EmailDeliveryService
      */
     public static function resend(EmailLog $log, ?User $actor = null): array
     {
-        $credentialEvents = ['vendor_created', 'trainer_created', 'student_created', 'user_created'];
+        $credentialEvents = ['vendor_created', 'trainer_created', 'student_created', 'user_created', 'institution_created', 'college_management_created'];
         $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
 
         if (in_array($log->event_type, $credentialEvents, true) && $log->recipient_user_id) {
@@ -143,7 +143,7 @@ class EmailDeliveryService
                 ];
             }
 
-            $tempPassword = Str::random(10) . '@9A';
+            $tempPassword = CodeGeneratorService::properPassword($targetUser->company?->company_name ?: $targetUser->name);
             $targetUser->update([
                 'password' => Hash::make($tempPassword),
                 'must_change_password' => true,

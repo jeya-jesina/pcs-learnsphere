@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, ClipboardCheck, ExternalLink, Video } from 'lucide-react';
+import { CheckCircle2, ClipboardCheck, Clock, ExternalLink, Eye, Lock, Video } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -21,6 +21,7 @@ export function TrainerLiveClassesPage() {
 
   const [completeModal, setCompleteModal] = useState(null);
   const [roster, setRoster] = useState([]);
+  const [docViewer, setDocViewer] = useState(null);
   const [completeForm, setCompleteForm] = useState({
     topic_covered: '',
     day_number: '',
@@ -68,14 +69,16 @@ export function TrainerLiveClassesPage() {
       setRoster(data.roster || []);
       setCompleteModal(liveClass);
       const startDt = liveClass.scheduled_at ? new Date(liveClass.scheduled_at) : new Date();
+      const dayNum = liveClass.current_day_number || liveClass.lesson?.day_number || '';
+      const topicTitle = liveClass.current_topic_title || liveClass.topic_title || liveClass.lesson?.title || liveClass.title || '';
       setCompleteForm({
-        topic_covered: liveClass.topic_title || liveClass.lesson?.title || liveClass.title || '',
-        day_number: liveClass.lesson?.day_number ? String(liveClass.lesson.day_number) : '',
+        topic_covered: topicTitle,
+        day_number: dayNum ? String(dayNum) : '',
         class_date: startDt.toISOString().slice(0, 10),
         actual_start_time: startDt.toTimeString().slice(0, 5),
         actual_end_time: liveClass.end_time ? new Date(liveClass.end_time).toTimeString().slice(0, 5) : '',
         class_summary: '',
-        note_title: `Notes — ${liveClass.topic_title || liveClass.title}`,
+        note_title: dayNum ? `Day ${dayNum} Notes — ${topicTitle}` : `Notes — ${topicTitle}`,
         note_content: '',
         notes_file: null,
         tasks_assigned: '',
@@ -86,6 +89,22 @@ export function TrainerLiveClassesPage() {
       });
     } catch (err) {
       toast.error(getApiErrorMessage(err));
+    }
+  };
+
+  const openViewOnlyNote = async (note) => {
+    try {
+      const res = await api.get(`/batch-notes/${note.id}/view`, { responseType: 'blob' });
+      const mime = res.headers?.['content-type'] || note.file_mime || 'application/pdf';
+      if (mime.startsWith('text/')) {
+        const textContent = await res.data.text();
+        setDocViewer({ title: note.title, mime, textContent, url: null });
+        return;
+      }
+      const url = URL.createObjectURL(res.data);
+      setDocViewer({ title: note.title, mime, url, textContent: null });
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to open document.'));
     }
   };
 
@@ -145,56 +164,93 @@ export function TrainerLiveClassesPage() {
     <div className="space-y-6">
       <PageHeader
         breadcrumbs={[{ label: 'Dashboard', to: '/trainer/dashboard' }, { label: 'Class Schedule & Updates' }]}
-        title="Weekend Live Classes & Daily Class Updates"
-        subtitle="Conduct Super Admin scheduled Saturday/Sunday classes, record attendance (Student Name & ID only), upload view-only notes, and submit Class Completion Updates."
+        title="Live Classes, Attendance & Daily Notes"
+        subtitle="Conduct scheduled category classes, record attendance (Student Name & ID), upload Day & Topic notes/documents (view-only for students), and share summaries."
       />
 
       {classes.length === 0 ? (
         <EmptyState
           icon={Video}
           title="No scheduled classes assigned"
-          description="Weekend classes scheduled by PCS Super Admin for your assigned batches will appear here."
+          description="Classes scheduled by PCS Super Admin for your assigned batches will appear here."
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {classes.map((cls) => {
             const updateRec = classUpdates.find((u) => Number(u.live_class_id) === Number(cls.id));
+            const isExpiredOrDone = cls.access_state?.state === 'expired' || ['cancelled', 'holiday', 'completed'].includes(cls.status);
+            const moduleLabel = cls.current_module_number
+              ? `Module ${cls.current_module_number} — ${cls.current_module_title}`
+              : (cls.current_module_title || cls.course?.title);
+
             return (
               <Card key={cls.id} hover className="p-5 space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone="blue">{cls.course?.title}</Badge>
-                      <Badge tone="purple">{cls.platform === 'google_meet' ? 'Google Meet' : 'Zoom'}</Badge>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge tone="navy">{cls.category_name || cls.course?.title}</Badge>
+                      {moduleLabel && <Badge tone="blue">{moduleLabel}</Badge>}
+                      {cls.current_day_number && <Badge tone="purple">Day {cls.current_day_number}</Badge>}
+                      <Badge tone="slate">{cls.platform === 'google_meet' ? 'Google Meet' : 'Zoom'}</Badge>
                       {updateRec && <Badge status={updateRec.review_status}>Report: {updateRec.review_status}</Badge>}
                     </div>
-                    <h3 className="mt-2 font-display text-base font-extrabold text-[#11156B]">{cls.title}</h3>
+                    <h3 className="mt-2 font-display text-base font-extrabold text-[#11156B]">
+                      {cls.current_topic_title || cls.title}
+                    </h3>
                     <p className="text-xs text-slate-500">
                       {formatDate(cls.scheduled_at, true)} ({cls.duration_minutes}m)
                       {cls.batch ? ` · ${cls.batch.name}` : ''}
                     </p>
+                    {cls.current_topics?.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {cls.current_topics.map((topic) => (
+                          <span key={topic} className="rounded-md bg-[#EEF2FF] px-2 py-0.5 text-[11px] font-medium text-[#2638A8]">
+                            {topic}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     {cls.replacement_trainer && (
-                      <p className="text-[11px] font-semibold text-amber-700 mt-0.5">
+                      <p className="text-[11px] font-semibold text-amber-700 mt-1">
                         Substitute Trainer: {cls.replacement_trainer.name}
                       </p>
                     )}
                   </div>
-                  <Badge status={cls.status}>{cls.status}</Badge>
+                  <Badge status={cls.access_state?.state === 'expired' && cls.status !== 'completed' ? 'expired' : cls.status}>
+                    {cls.access_state?.state === 'expired' && cls.status !== 'completed' ? 'Expired' : cls.status}
+                  </Badge>
                 </div>
 
                 {cls.cancellation_reason && <p className="text-xs text-rose-700">Note: {cls.cancellation_reason}</p>}
 
+                {cls.batch_notes?.length > 0 && (
+                  <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-2.5 space-y-1.5">
+                    <p className="text-[11px] font-bold text-[#11156B]">Uploaded Day Notes / Documents</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {cls.batch_notes.map((n) => (
+                        <Button key={n.id} size="sm" variant="outline" onClick={() => openViewOnlyNote(n)}>
+                          <Eye className="h-3 w-3" /> {n.title}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap items-center gap-2 border-t border-[#EDF1FE] pt-3">
                   {!['cancelled', 'holiday', 'completed'].includes(cls.status) && (
                     <>
-                      {cls.access_state?.state !== 'expired' && (
+                      {isExpiredOrDone ? (
+                        <Button size="sm" variant="outline" disabled>
+                          <Lock className="h-3.5 w-3.5" /> Meet Link Expired
+                        </Button>
+                      ) : (
                         <Button size="sm" onClick={() => handleJoinAsTrainer(cls)}>
                           <ExternalLink className="h-3.5 w-3.5" /> Start / Join Class
                         </Button>
                       )}
                       <Button size="sm" variant="secondary" onClick={() => openCompleteWorkflow(cls)}>
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        {updateRec ? 'Update Class Report & Attendance' : 'Submit Class Completion Update'}
+                        {updateRec ? 'Update Class Report & Attendance' : 'Complete Class & Upload Docs'}
                       </Button>
                     </>
                   )}
@@ -383,6 +439,30 @@ export function TrainerLiveClassesPage() {
             <Button type="submit" loading={saving}>Submit Report to Super Admin</Button>
           </div>
         </form>
+      </Modal>
+      <Modal
+        open={Boolean(docViewer)}
+        onClose={() => {
+          if (docViewer?.url) URL.revokeObjectURL(docViewer.url);
+          setDocViewer(null);
+        }}
+        title={docViewer?.title || 'View-Only Document'}
+        subtitle="Protected preview (downloads disabled)"
+        maxWidth="max-w-4xl"
+      >
+        {docViewer && (
+          <div onContextMenu={(e) => e.preventDefault()} className="select-none space-y-3">
+            {docViewer.textContent ? (
+              <pre className="whitespace-pre-wrap rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] p-4 text-xs text-slate-700 leading-relaxed max-h-[70vh] overflow-y-auto font-sans">
+                {docViewer.textContent}
+              </pre>
+            ) : docViewer.mime?.startsWith('image/') ? (
+              <img src={docViewer.url} alt={docViewer.title} className="max-h-[70vh] mx-auto rounded-xl" />
+            ) : (
+              <iframe title={docViewer.title} src={`${docViewer.url}#toolbar=0&navpanes=0`} className="w-full h-[70vh] rounded-xl border border-[#E2E7FB]" />
+            )}
+          </div>
+        )}
       </Modal>
     </div>
   );

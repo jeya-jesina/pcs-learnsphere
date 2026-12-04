@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Batch;
 use App\Models\CompanyCourseOffering;
 use App\Models\Course;
 use App\Models\CourseCategory;
@@ -11,6 +12,7 @@ use App\Models\CourseTrainer;
 use App\Models\Enrollment;
 use App\Models\Lesson;
 use App\Models\LessonProgress;
+use App\Models\LiveClass;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\AuditLogService;
@@ -27,11 +29,259 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class CourseController extends Controller
 {
+    public static function courseDurationDays(Course $course): int
+    {
+        if ($course->total_days !== null && (int) $course->total_days > 0) {
+            return (int) $course->total_days;
+        }
+        if (preg_match('/^(\d+)\s*days?$/i', trim((string) $course->duration), $matches)) {
+            return (int) $matches[1];
+        }
+        return 0;
+    }
+
     public function categories(): JsonResponse
     {
+        $categories = CourseCategory::where('is_active', true)
+            ->withCount('courses')
+            ->withSum('courses', 'total_days')
+            ->orderBy('name')
+            ->get()
+            ->map(function (CourseCategory $category) {
+                return [
+                    ...$category->toArray(),
+                    'modules_count' => (int) $category->courses_count,
+                    'total_duration_days' => (int) ($category->courses_sum_total_days ?? 0),
+                ];
+            });
+
         return response()->json([
-            'categories' => CourseCategory::where('is_active', true)->orderBy('name')->get(),
+            'categories' => $categories,
         ]);
+    }
+
+    public function showCategory(Request $request, CourseCategory $category): JsonResponse
+    {
+        $user = $request->user()->load('role');
+
+        return response()->json(self::buildCategoryCurriculumData($category, $user));
+    }
+
+    public static function buildCategoryCurriculumData(CourseCategory $category, User $user, ?Batch $batch = null): array
+    {
+        $coursesQuery = $category->courses()
+            ->with([
+                'company:id,company_name,company_type',
+                'instructor:id,name,email,expertise',
+                'trainers:id,name,email,expertise,company_id',
+                'lessons' => fn ($q) => $q
+                    ->orderByRaw('COALESCE(day_number, sort_order, id) ASC')
+                    ->orderBy('sort_order')
+                    ->orderBy('id'),
+                'modules',
+            ])
+            ->withCount('lessons')
+            ->orderBy('id');
+
+        if ($batch === null) {
+            if ($user->isVendor()) {
+                $offeredIds = CompanyCourseOffering::where('company_id', $user->company_id)
+                    ->where('is_enabled', true)
+                    ->pluck('course_id');
+                $coursesQuery->where('status', 'published')
+                    ->where(fn ($q) => $q->where('is_public', true)
+                        ->orWhere('company_id', $user->company_id)
+                        ->orWhereIn('id', $offeredIds));
+            } elseif ($user->isTrainer()) {
+                $coursesQuery->whereIn('id', TenantAccessService::trainerCourseIds($user));
+            } elseif ($user->isStudent()) {
+                $coursesQuery->whereIn('id', TenantAccessService::studentCourseIds($user));
+            }
+        }
+
+        $courses = $coursesQuery->get();
+
+        $courseIds = $courses->pluck('id');
+        $enrollmentsMap = collect();
+        $progressByCourse = collect();
+        $completedLessonIds = collect();
+
+        if ($user->isStudent() && $courses->isNotEmpty()) {
+            $enrollmentsMap = Enrollment::with('batch:id,name,batch_code,schedule_summary')
+                ->where('user_id', $user->id)
+                ->when($batch, fn ($q) => $q->where('batch_id', $batch->id))
+                ->whereIn('course_id', $courseIds)
+                ->get()
+                ->keyBy('course_id');
+
+            $progressByCourse = LessonProgress::where('user_id', $user->id)
+                ->whereIn('course_id', $courseIds)
+                ->get()
+                ->groupBy('lesson_id');
+
+            $completedLessonIds = $progressByCourse
+                ->filter(fn ($grp) => (bool) ($grp->first()?->is_completed ?? false))
+                ->keys()
+                ->map(fn ($id) => (int) $id)
+                ->values();
+        } elseif ($courses->isNotEmpty() && ($user->isTrainer() || $batch !== null)) {
+            $trainerBatchIds = TenantAccessService::trainerBatchIds($user);
+            $completedLessonIds = LiveClass::whereIn('course_id', $courseIds)
+                ->whereNotNull('lesson_id')
+                ->where(fn ($q) => $q->where('topic_completed', true)->orWhere('status', 'completed'))
+                ->when($batch, fn ($q) => $q->where('batch_id', $batch->id))
+                ->when(! $batch && $user->isTrainer(), fn ($q) => $q->where(fn ($sub) => $sub
+                    ->where('trainer_id', $user->id)
+                    ->orWhere('replacement_trainer_id', $user->id)
+                    ->orWhereIn('batch_id', $trainerBatchIds)))
+                ->pluck('lesson_id')
+                ->unique()
+                ->map(fn ($id) => (int) $id)
+                ->values();
+        }
+
+        $hasCategoryAccess = ! $user->isStudent() || $batch !== null || Enrollment::where('user_id', $user->id)
+            ->whereIn('course_id', $courseIds)
+            ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+            ->whereNotNull('batch_id')
+            ->exists();
+
+        // Sequential day-by-day progression across ALL modules of the category
+        $currentActiveLessonId = null;
+        $nextUpcomingLessonId = null;
+        if ($courses->isNotEmpty() && ($hasCategoryAccess || $user->isTrainer())) {
+            foreach ($courses as $cItem) {
+                foreach ($cItem->lessons as $lItem) {
+                    if (! $completedLessonIds->contains((int) $lItem->id)) {
+                        if ($currentActiveLessonId === null) {
+                            $currentActiveLessonId = (int) $lItem->id;
+                        } elseif ($nextUpcomingLessonId === null) {
+                            $nextUpcomingLessonId = (int) $lItem->id;
+                            break 2;
+                        }
+                    }
+                }
+            }
+        }
+
+        $fallbackEnrollment = $enrollmentsMap->first(fn ($en) => in_array($en->status, TenantAccessService::ACTIVE_ENROLLMENT_STATUSES, true) && ! empty($en->batch_id));
+
+        $modules = $courses->values()->map(function (Course $course, int $idx) use (
+            $user,
+            $enrollmentsMap,
+            $fallbackEnrollment,
+            $hasCategoryAccess,
+            $progressByCourse,
+            $completedLessonIds,
+            $currentActiveLessonId,
+            $nextUpcomingLessonId
+        ) {
+            $enrollment = $enrollmentsMap[$course->id] ?? $fallbackEnrollment;
+            $rawLessons = $course->lessons;
+
+            $lessons = $rawLessons->values()->map(function (Lesson $lesson) use (
+                $user,
+                $hasCategoryAccess,
+                $progressByCourse,
+                $completedLessonIds,
+                $currentActiveLessonId,
+                $nextUpcomingLessonId
+            ) {
+                $prog = $progressByCourse->get($lesson->id)?->first();
+                $isCompleted = $completedLessonIds->contains((int) $lesson->id);
+
+                if ($user->isStudent()) {
+                    if (! $hasCategoryAccess && ! $lesson->is_preview) {
+                        $lessonStatus = 'locked';
+                        $canViewLesson = false;
+                    } elseif ($isCompleted) {
+                        $lessonStatus = 'completed';
+                        $canViewLesson = true;
+                    } elseif ((int) $lesson->id === $currentActiveLessonId || $lesson->is_preview) {
+                        $lessonStatus = 'in_progress';
+                        $canViewLesson = true;
+                    } elseif ((int) $lesson->id === $nextUpcomingLessonId) {
+                        $lessonStatus = 'upcoming';
+                        $canViewLesson = false;
+                    } else {
+                        $lessonStatus = 'locked';
+                        $canViewLesson = false;
+                    }
+                } else {
+                    if ($isCompleted) {
+                        $lessonStatus = 'completed';
+                    } elseif ((int) $lesson->id === $currentActiveLessonId) {
+                        $lessonStatus = 'in_progress';
+                    } else {
+                        $lessonStatus = 'upcoming';
+                    }
+                    $canViewLesson = true;
+                }
+
+                return [
+                    'id' => $lesson->id,
+                    'course_id' => $lesson->course_id,
+                    'module_id' => $lesson->module_id,
+                    'title' => $lesson->title,
+                    'lesson_type' => $lesson->lesson_type === 'video' ? 'notes' : $lesson->lesson_type,
+                    'duration_minutes' => $lesson->duration_minutes,
+                    'sort_order' => $lesson->sort_order,
+                    'day_number' => $lesson->day_number,
+                    'is_preview' => $lesson->is_preview,
+                    'is_mandatory' => $lesson->is_mandatory,
+                    'is_completed' => $isCompleted,
+                    'lesson_status' => $lessonStatus,
+                    'progress_status' => $lessonStatus,
+                    'completed_topics' => $canViewLesson ? ($prog?->completed_topics ?? []) : [],
+                    'locked' => ! $canViewLesson,
+                    'content' => $canViewLesson ? $lesson->content : null,
+                    'notes_content' => $canViewLesson ? ($lesson->notes_content ?? $lesson->content) : null,
+                    'topics' => $canViewLesson ? ($lesson->topics ?? []) : [],
+                    'subtopics' => $canViewLesson ? ($lesson->subtopics ?? []) : [],
+                    'learning_objectives' => $canViewLesson ? $lesson->learning_objectives : null,
+                    'expected_completion' => $canViewLesson ? $lesson->expected_completion : null,
+                    'external_links' => $canViewLesson ? ($lesson->external_links ?? []) : [],
+                    'has_document' => (bool) $lesson->document_path,
+                    'document_url' => $canViewLesson && $lesson->document_path ? url('/api/lessons/' . $lesson->id . '/resource') : null,
+                ];
+            });
+
+            return [
+                'module_number' => $idx + 1,
+                'id' => $course->id,
+                'course_id' => $course->id,
+                'title' => $course->title,
+                'description' => $course->description,
+                'duration' => $course->duration,
+                'duration_days' => self::courseDurationDays($course),
+                'total_days' => $course->total_days,
+                'skill_level' => $course->skill_level,
+                'status' => $course->status,
+                'thumbnail_url' => $course->thumbnail ? url('/api/storage/' . ltrim($course->thumbnail, '/')) : null,
+                'has_full_access' => $hasCategoryAccess,
+                'enrollment' => $enrollment,
+                'instructor' => $course->instructor,
+                'trainers' => $course->trainers,
+                'lessons_count' => $lessons->count(),
+                'completed_lessons_count' => $lessons->where('is_completed', true)->count(),
+                'lessons' => $lessons,
+            ];
+        });
+
+        return [
+            'category' => [
+                'id' => $category->id,
+                'name' => $category->name,
+                'slug' => $category->slug,
+                'description' => $category->description,
+            ],
+            'modules_count' => $modules->count(),
+            'total_duration_days' => $modules->sum('duration_days'),
+            'total_lessons_count' => $modules->sum('lessons_count'),
+            'completed_lessons_count' => $modules->sum('completed_lessons_count'),
+            'has_full_access' => $hasCategoryAccess,
+            'modules' => $modules,
+        ];
     }
 
     public function index(Request $request): JsonResponse
@@ -73,10 +323,7 @@ class CourseController extends Controller
                         ->orWhere('company_id', $user->company_id)
                         ->orWhereIn('id', $offeredIds));
             } else {
-                $enrolledIds = Enrollment::where('user_id', $user->id)
-                    ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
-                    ->whereNotNull('batch_id')
-                    ->pluck('course_id');
+                $enrolledIds = TenantAccessService::studentCourseIds($user);
                 $query->whereIn('id', $enrolledIds);
             }
         }
@@ -98,20 +345,30 @@ class CourseController extends Controller
                 ->get()
                 ->keyBy('course_id');
         }
+        $batchCategoryEnrollMap = [];
         if ($user->isStudent()) {
-            $enrolledMap = Enrollment::with('batch:id,name,batch_code,schedule_summary')
+            $studentEnrollments = Enrollment::with(['batch:id,name,batch_code,schedule_summary', 'course:id,category_id'])
                 ->where('user_id', $user->id)
-                ->get()
-                ->keyBy('course_id');
+                ->get();
+            $enrolledMap = $studentEnrollments->keyBy('course_id');
+            foreach ($studentEnrollments as $en) {
+                if (in_array($en->status, TenantAccessService::ACTIVE_ENROLLMENT_STATUSES, true)
+                    && ! empty($en->batch_id)
+                    && $en->course?->category_id
+                    && ! isset($batchCategoryEnrollMap[$en->course->category_id])) {
+                    $batchCategoryEnrollMap[$en->course->category_id] = $en;
+                }
+            }
         }
 
-        $formatted = $courses->map(function (Course $course) use ($enrolledMap, $offeringMap) {
-            $enrollment = $enrolledMap[$course->id] ?? null;
+        $formatted = $courses->map(function (Course $course) use ($enrolledMap, $batchCategoryEnrollMap, $offeringMap) {
+            $enrollment = $enrolledMap[$course->id] ?? ($batchCategoryEnrollMap[$course->category_id] ?? null);
             $offering = $offeringMap[$course->id] ?? null;
             $effectiveFee = $offering && $offering->custom_fee !== null ? $offering->custom_fee : $course->price;
 
             return [
                 ...$course->toArray(),
+                'duration_days' => $this->courseDurationDays($course),
                 'thumbnail_url' => $course->thumbnail ? url('/api/storage/' . ltrim($course->thumbnail, '/')) : null,
                 'offering' => $offering,
                 'effective_price' => $effectiveFee,
@@ -121,7 +378,38 @@ class CourseController extends Controller
             ];
         });
 
-        return response()->json(['courses' => $formatted]);
+        $coursesByCategory = $formatted->groupBy('category_id');
+        $activeCategories = CourseCategory::where('is_active', true)
+            ->when($categoryId, fn ($q) => $q->where('id', $categoryId))
+            ->orderBy('name')
+            ->get();
+
+        $categoryGroups = $activeCategories
+            ->map(function (CourseCategory $cat) use ($coursesByCategory) {
+                $catCourses = $coursesByCategory->get($cat->id, collect())->values();
+
+                return [
+                    'id' => $cat->id,
+                    'name' => $cat->name,
+                    'slug' => $cat->slug,
+                    'description' => $cat->description,
+                    'modules_count' => $catCourses->count(),
+                    'total_duration_days' => $catCourses->sum(fn (array $c) => (int) ($c['duration_days'] ?? 0)),
+                    'courses' => $catCourses,
+                ];
+            })
+            ->filter(function (array $group) use ($user, $search) {
+                if ($search !== '') {
+                    return $group['modules_count'] > 0;
+                }
+                return $user->isSuperAdmin() || $group['modules_count'] > 0;
+            })
+            ->values();
+
+        return response()->json([
+            'courses' => $formatted,
+            'category_groups' => $categoryGroups,
+        ]);
     }
 
     public function show(Request $request, Course $course): JsonResponse
@@ -316,11 +604,11 @@ class CourseController extends Controller
             'learning_objectives' => ['nullable', 'array'],
             'syllabus' => ['nullable', 'string'],
             'category_id' => ['required', 'integer', 'exists:course_categories,id'],
-            'duration' => ['required', 'string', 'max:60'],
+            'duration' => ['sometimes', 'nullable', 'string', 'max:60'],
             'total_days' => ['nullable', 'integer', 'min:1', 'max:730'],
             'total_hours' => ['nullable', 'integer', 'min:1', 'max:5000'],
             'price' => ['nullable', 'numeric', 'min:0'],
-            'skill_level' => ['required', Rule::in(['beginner', 'intermediate', 'advanced'])],
+            'skill_level' => ['sometimes', 'nullable', Rule::in(['beginner', 'intermediate', 'advanced'])],
             'status' => ['sometimes', Rule::in(['draft', 'published', 'archived'])],
             'is_public' => ['sometimes', 'boolean'],
             'requires_approval' => ['sometimes', 'boolean'],
@@ -360,24 +648,30 @@ class CourseController extends Controller
             $thumbnailPath = $request->file('thumbnail')->store('course_thumbnails', 'public');
         }
 
-        $course = DB::transaction(function () use ($data, $companyId, $instructorId, $thumbnailPath, $isPublic, $user) {
+        $dailyPlan = $data['daily_plan'] ?? [];
+        $totalDays = $data['total_days'] ?? (! empty($dailyPlan) ? count($dailyPlan) : null);
+        $duration = ! empty($data['duration'])
+            ? trim((string) $data['duration'])
+            : ($totalDays ? "{$totalDays} Days" : 'Online / Offline');
+
+        $course = DB::transaction(function () use ($data, $companyId, $instructorId, $thumbnailPath, $isPublic, $user, $dailyPlan, $totalDays, $duration) {
             $course = Course::create([
                 'company_id' => $companyId,
                 'category_id' => $data['category_id'],
                 'instructor_id' => $instructorId,
                 'title' => $data['title'],
                 'slug' => Str::slug($data['title']) . '-' . Str::random(5),
-                'course_code' => ! empty($data['course_code']) ? strtoupper(trim($data['course_code'])) : CodeGeneratorService::courseCode(),
+                'course_code' => ! empty($data['course_code']) ? strtoupper(trim($data['course_code'])) : CodeGeneratorService::courseCode($data['title']),
                 'description' => $data['description'],
                 'prerequisites' => $data['prerequisites'] ?? null,
                 'learning_objectives' => $data['learning_objectives'] ?? null,
                 'syllabus' => $data['syllabus'] ?? null,
                 'thumbnail' => $thumbnailPath,
-                'duration' => $data['duration'],
-                'total_days' => $data['total_days'] ?? null,
+                'duration' => $duration,
+                'total_days' => $totalDays,
                 'total_hours' => $data['total_hours'] ?? null,
                 'price' => $data['price'] ?? 0,
-                'skill_level' => $data['skill_level'],
+                'skill_level' => $data['skill_level'] ?? 'intermediate',
                 'status' => $data['status'] ?? 'published',
                 'is_public' => $isPublic,
                 'requires_approval' => $data['requires_approval'] ?? true,
@@ -416,7 +710,7 @@ class CourseController extends Controller
                 }
             }
 
-            $this->syncInitialCurriculum($course, $data['modules'] ?? [], $data['daily_plan'] ?? []);
+            $this->syncInitialCurriculum($course, $data['modules'] ?? [], $dailyPlan);
 
             return $course;
         });
@@ -551,17 +845,10 @@ class CourseController extends Controller
         return response()->json(['message' => 'Module added.', 'module' => $module], 201);
     }
 
-    public function storeLesson(Request $request, CourseModule $module): JsonResponse
+    private function validateLessonRequest(Request $request, bool $isUpdate = false): array
     {
-        $course = $module->course;
-        $user = $request->user()->load('role');
-
-        if (! $user->isSuperAdmin()) {
-            return response()->json(['message' => 'Only PCS Super Admin can manage course lessons.'], 403);
-        }
-
-        $data = $request->validate([
-            'title' => ['required', 'string', 'max:255'],
+        return $request->validate([
+            'title' => [$isUpdate ? 'sometimes' : 'required', 'string', 'max:255'],
             'day_number' => ['nullable', 'integer', 'min:1', 'max:365'],
             'content' => ['nullable', 'string'],
             'notes_content' => ['nullable', 'string'],
@@ -572,19 +859,22 @@ class CourseController extends Controller
             'learning_objectives' => ['nullable', 'string'],
             'expected_completion' => ['nullable', 'string', 'max:255'],
             'external_links' => ['nullable', 'array'],
-            'lesson_type' => ['required', Rule::in(['text', 'notes', 'document', 'link', 'task', 'quiz'])],
+            'lesson_type' => [$isUpdate ? 'sometimes' : 'required', Rule::in(['text', 'notes', 'document', 'link', 'task', 'quiz'])],
             'document_file' => ['nullable', 'file', 'mimes:pdf,doc,docx,ppt,pptx,txt,png,jpg,jpeg', 'max:20480'],
             'duration_minutes' => ['nullable', 'integer', 'min:1', 'max:600'],
             'is_preview' => ['sometimes', 'boolean'],
             'is_mandatory' => ['sometimes', 'boolean'],
         ]);
+    }
 
+    private function createLessonInModule(Request $request, Course $course, CourseModule $module, array $data): Lesson
+    {
         $documentPath = null;
         if ($request->hasFile('document_file')) {
             $documentPath = $request->file('document_file')->store('lesson_documents', 'local');
         }
 
-        $lesson = Lesson::create([
+        return Lesson::create([
             'company_id' => $course->company_id,
             'course_id' => $course->id,
             'module_id' => $module->id,
@@ -600,12 +890,98 @@ class CourseController extends Controller
             'lesson_type' => $data['lesson_type'],
             'document_path' => $documentPath,
             'duration_minutes' => $data['duration_minutes'] ?? 15,
-            'sort_order' => $module->lessons()->count() + 1,
+            'sort_order' => $course->lessons()->count() + 1,
             'is_preview' => $data['is_preview'] ?? false,
             'is_mandatory' => $data['is_mandatory'] ?? true,
         ]);
+    }
+
+    public function storeCourseLesson(Request $request, Course $course): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        if (! $user->isSuperAdmin()) {
+            return response()->json(['message' => 'Only PCS Super Admin can manage course lessons.'], 403);
+        }
+
+        $data = $this->validateLessonRequest($request);
+
+        $lesson = DB::transaction(function () use ($request, $course, $data) {
+            $module = $course->modules()->first() ?? CourseModule::create([
+                'company_id' => $course->company_id,
+                'course_id' => $course->id,
+                'title' => $course->title,
+                'description' => $course->description,
+                'sort_order' => 1,
+                'unlock_rule' => 'always',
+            ]);
+
+            return $this->createLessonInModule($request, $course, $module, $data);
+        });
 
         return response()->json(['message' => 'Lesson added.', 'lesson' => $lesson], 201);
+    }
+
+    public function storeLesson(Request $request, CourseModule $module): JsonResponse
+    {
+        $course = $module->course;
+        $user = $request->user()->load('role');
+
+        if (! $user->isSuperAdmin()) {
+            return response()->json(['message' => 'Only PCS Super Admin can manage course lessons.'], 403);
+        }
+
+        $data = $this->validateLessonRequest($request);
+        $lesson = $this->createLessonInModule($request, $course, $module, $data);
+
+        return response()->json(['message' => 'Lesson added.', 'lesson' => $lesson], 201);
+    }
+
+    public function updateLesson(Request $request, Lesson $lesson): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        if (! $user->isSuperAdmin()) {
+            return response()->json(['message' => 'Only PCS Super Admin can manage course lessons.'], 403);
+        }
+
+        $data = $this->validateLessonRequest($request, true);
+
+        $documentPath = $lesson->document_path;
+        if ($request->hasFile('document_file')) {
+            $documentPath = $request->file('document_file')->store('lesson_documents', 'local');
+        }
+
+        $lesson->update([
+            'title' => $data['title'] ?? $lesson->title,
+            'day_number' => array_key_exists('day_number', $data) ? $data['day_number'] : $lesson->day_number,
+            'content' => array_key_exists('content', $data) ? $data['content'] : $lesson->content,
+            'notes_content' => array_key_exists('notes_content', $data)
+                ? ($data['notes_content'] ?? $data['content'] ?? $lesson->notes_content)
+                : $lesson->notes_content,
+            'topics' => array_key_exists('topics', $data) ? ($data['topics'] ?? []) : $lesson->topics,
+            'subtopics' => array_key_exists('subtopics', $data) ? ($data['subtopics'] ?? []) : $lesson->subtopics,
+            'learning_objectives' => array_key_exists('learning_objectives', $data) ? $data['learning_objectives'] : $lesson->learning_objectives,
+            'expected_completion' => array_key_exists('expected_completion', $data) ? $data['expected_completion'] : $lesson->expected_completion,
+            'external_links' => array_key_exists('external_links', $data) ? ($data['external_links'] ?? []) : $lesson->external_links,
+            'lesson_type' => $data['lesson_type'] ?? $lesson->lesson_type,
+            'document_path' => $documentPath,
+            'duration_minutes' => $data['duration_minutes'] ?? $lesson->duration_minutes,
+            'is_preview' => array_key_exists('is_preview', $data) ? (bool) $data['is_preview'] : $lesson->is_preview,
+            'is_mandatory' => array_key_exists('is_mandatory', $data) ? (bool) $data['is_mandatory'] : $lesson->is_mandatory,
+        ]);
+
+        return response()->json(['message' => 'Lesson updated.', 'lesson' => $lesson->fresh()]);
+    }
+
+    public function destroyLesson(Request $request, Lesson $lesson): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        if (! $user->isSuperAdmin()) {
+            return response()->json(['message' => 'Only PCS Super Admin can manage course lessons.'], 403);
+        }
+
+        $lesson->delete();
+
+        return response()->json(['message' => 'Lesson deleted.']);
     }
 
     public function viewLessonResource(Request $request, Lesson $lesson): BinaryFileResponse|JsonResponse
@@ -618,11 +994,11 @@ class CourseController extends Controller
         }
 
         if ($user->isStudent() && ! $lesson->is_preview) {
-            $enrolled = Enrollment::where('user_id', $user->id)
+            $hasAccess = Enrollment::where('user_id', $user->id)
                 ->where('course_id', $course->id)
                 ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
-                ->exists();
-            if (! $enrolled) {
+                ->exists() || TenantAccessService::studentCourseIds($user)->contains($course->id);
+            if (! $hasAccess) {
                 return response()->json(['message' => 'Enrollment required to access protected lesson material.'], 403);
             }
         }
@@ -651,6 +1027,27 @@ class CourseController extends Controller
             ->where('course_id', $course->id)
             ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
             ->first();
+
+        if (! $enrollment && TenantAccessService::studentCourseIds($user)->contains($course->id) && $course->category_id) {
+            $siblingEnrollment = Enrollment::where('user_id', $user->id)
+                ->whereNotNull('batch_id')
+                ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+                ->whereHas('course', fn ($q) => $q->where('category_id', $course->category_id))
+                ->first();
+            if ($siblingEnrollment) {
+                $enrollment = Enrollment::firstOrCreate(
+                    ['user_id' => $user->id, 'course_id' => $course->id],
+                    [
+                        'company_id' => $siblingEnrollment->company_id,
+                        'batch_id' => $siblingEnrollment->batch_id,
+                        'status' => 'active',
+                        'reviewed_by' => $siblingEnrollment->reviewed_by,
+                        'reviewed_at' => $siblingEnrollment->reviewed_at,
+                        'enrolled_at' => $siblingEnrollment->enrolled_at ?? now(),
+                    ]
+                );
+            }
+        }
 
         if (! $enrollment) {
             return response()->json(['message' => 'You must be enrolled in this course to track progress.'], 403);
@@ -698,22 +1095,47 @@ class CourseController extends Controller
     public function instructors(Request $request): JsonResponse
     {
         $user = $request->user()->load('role');
+        $categoryId = $request->integer('category_id') ?: null;
         $courseId = $request->integer('course_id') ?: null;
 
-        if ($courseId) {
-            $course = Course::with('trainers')->findOrFail($courseId);
-            $mappedIds = $course->trainers->pluck('id')->unique()->values();
-            if ($mappedIds->isEmpty() && $course->instructor_id) {
-                $mappedIds = collect([$course->instructor_id]);
+        if ($categoryId || $courseId) {
+            $mappedIds = collect();
+            if ($categoryId) {
+                $catCourses = Course::with(['trainers', 'instructor.role'])
+                    ->where('category_id', $categoryId)
+                    ->get();
+                $mappedIds = $catCourses->flatMap(function (Course $c) {
+                    $ids = $c->trainers->pluck('id');
+                    if ($c->instructor?->isTrainer()) {
+                        $ids = $ids->push($c->instructor_id);
+                    }
+                    return $ids;
+                })->unique()->values();
+            } elseif ($courseId) {
+                $course = Course::with(['trainers', 'instructor.role'])->findOrFail($courseId);
+                $mappedIds = $course->trainers->pluck('id')->unique()->values();
+                if ($mappedIds->isEmpty() && $course->instructor?->isTrainer()) {
+                    $mappedIds = collect([$course->instructor_id]);
+                }
             }
 
-            $eligible = User::with('company:id,company_name,vendor_code')
+            $eligibleQuery = User::with('company:id,company_name,vendor_code')
                 ->whereHas('role', fn ($q) => $q->where('name', Role::TRAINER))
-                ->where('status', 'active')
-                ->whereIn('id', $mappedIds)
-                ->get(['id', 'user_code', 'name', 'email', 'company_id', 'expertise', 'availability_notes']);
+                ->where('status', 'active');
 
-            return response()->json(['instructors' => $eligible, 'filtered_by_course' => $courseId]);
+            if ($mappedIds->isNotEmpty()) {
+                $eligibleQuery->whereIn('id', $mappedIds);
+            } elseif (! $user->isSuperAdmin()) {
+                $eligibleQuery->where('company_id', $user->company_id);
+            }
+
+            $eligible = $eligibleQuery->get(['id', 'user_code', 'name', 'email', 'company_id', 'expertise', 'availability_notes']);
+
+            return response()->json([
+                'instructors' => $eligible,
+                'filtered_by_category' => $categoryId,
+                'filtered_by_course' => $courseId,
+            ]);
         }
 
         $query = User::with('company:id,company_name,vendor_code')

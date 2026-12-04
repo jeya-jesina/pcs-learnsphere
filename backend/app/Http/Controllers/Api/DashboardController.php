@@ -293,9 +293,10 @@ class DashboardController extends Controller
         $courseIds = TenantAccessService::trainerCourseIds($trainer);
         $batchIds = TenantAccessService::trainerBatchIds($trainer);
 
-        $coursesQuery = Course::with(['company:id,company_name', 'category:id,name'])
+        $coursesQuery = Course::with(['company:id,company_name', 'category:id,name,description'])
             ->withCount(['modules', 'lessons'])
-            ->whereIn('id', $courseIds);
+            ->whereIn('id', $courseIds)
+            ->orderBy('id');
 
         if ($companyId) {
             $coursesQuery->where('company_id', $companyId);
@@ -303,7 +304,26 @@ class DashboardController extends Controller
 
         $courses = $coursesQuery->get();
 
-        $batches = Batch::with(['course:id,title', 'ownerCompany:id,company_name', 'institution:id,name'])
+        $trainerCategoryGroups = $courses
+            ->filter(fn (Course $c) => $c->category !== null)
+            ->groupBy('category_id')
+            ->map(function ($catCourses) {
+                $cat = $catCourses->first()->category;
+                $totalDays = $catCourses->sum(fn (Course $c) => CourseController::courseDurationDays($c));
+                return [
+                    'id' => $cat->id,
+                    'name' => $cat->name,
+                    'description' => $cat->description,
+                    'course_names' => $catCourses->pluck('title')->filter()->implode(', '),
+                    'courses_count' => $catCourses->count(),
+                    'total_lessons' => $catCourses->sum('lessons_count'),
+                    'total_duration_days' => $totalDays,
+                    'courses' => $catCourses->values(),
+                ];
+            })
+            ->values();
+
+        $batches = Batch::with(['course:id,title,category_id', 'course.category:id,name', 'ownerCompany:id,company_name', 'institution:id,name'])
             ->whereIn('id', $batchIds)
             ->withCount(['enrollments' => fn ($q) => $q->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)])
             ->latest()
@@ -365,6 +385,7 @@ class DashboardController extends Controller
                 'notes_shared' => $recentNotesCount,
             ],
             'courses' => $courses,
+            'category_groups' => $trainerCategoryGroups,
             'batches' => $batches,
             'assigned_companies' => $assignedCompanies,
             'upcoming_classes' => $upcomingClasses,
@@ -396,8 +417,58 @@ class DashboardController extends Controller
         $enrollments = $allEnrollments->filter(fn ($e) => in_array($e->status, TenantAccessService::ACTIVE_ENROLLMENT_STATUSES, true) && ! empty($e->batch_id))->values();
         $pendingRequests = $allEnrollments->filter(fn ($e) => in_array($e->status, ['pending', 'under_review', 'trainer_required', 'trainer_confirmed'], true))->values();
 
-        $enrolledCourseIds = $enrollments->pluck('course_id')->unique();
+        $enrolledCourseIds = TenantAccessService::studentCourseIds($student);
         $enrolledBatchIds = $enrollments->pluck('batch_id')->filter()->unique();
+
+        $accessibleCourses = $enrolledCourseIds->isNotEmpty()
+            ? Course::with(['category:id,name,description', 'instructor:id,name'])
+                ->withCount('lessons')
+                ->whereIn('id', $enrolledCourseIds)
+                ->orderBy('id')
+                ->get()
+            : collect();
+
+        $enrollmentsByCourse = $enrollments->keyBy('course_id');
+        $batchByCategory = [];
+        foreach ($enrollments as $en) {
+            if ($en->course?->category_id && ! isset($batchByCategory[$en->course->category_id])) {
+                $batchByCategory[$en->course->category_id] = $en;
+            }
+        }
+
+        $studentCategoryGroups = $accessibleCourses
+            ->filter(fn (Course $c) => $c->category !== null)
+            ->groupBy('category_id')
+            ->map(function ($catCourses) use ($enrollmentsByCourse, $batchByCategory, $student) {
+                $cat = $catCourses->first()->category;
+                $catEnroll = $batchByCategory[$cat->id] ?? $enrollmentsByCourse->get($catCourses->first()->id);
+                $totalLessons = $catCourses->sum('lessons_count');
+                $completedCount = $totalLessons > 0
+                    ? LessonProgress::where('user_id', $student->id)
+                        ->whereIn('course_id', $catCourses->pluck('id'))
+                        ->where('is_completed', true)
+                        ->count()
+                    : 0;
+                $progressPct = $totalLessons > 0
+                    ? (int) round(($completedCount / $totalLessons) * 100)
+                    : (int) ($catEnroll?->progress_percent ?? 0);
+
+                return [
+                    'id' => $cat->id,
+                    'name' => $cat->name,
+                    'description' => $cat->description,
+                    'course_names' => $catCourses->pluck('title')->filter()->implode(', '),
+                    'courses_count' => $catCourses->count(),
+                    'total_lessons' => $totalLessons,
+                    'total_duration_days' => $catCourses->sum(fn (Course $c) => CourseController::courseDurationDays($c)),
+                    'progress_percent' => $progressPct,
+                    'batch_id' => $catEnroll?->batch_id,
+                    'batch_name' => $catEnroll?->batch?->name,
+                    'status' => $catEnroll?->status ?? 'active',
+                    'courses' => $catCourses->values(),
+                ];
+            })
+            ->values();
 
         $continueLearning = $enrollments->where('status', '!=', 'completed')->sortByDesc('updated_at')->first();
 
@@ -470,7 +541,7 @@ class DashboardController extends Controller
 
         return response()->json([
             'stats' => [
-                'enrolled_courses' => $enrollments->count(),
+                'enrolled_courses' => $enrolledCourseIds->count(),
                 'my_batches' => $enrolledBatchIds->count(),
                 'ongoing_courses' => $enrollments->where('status', '!=', 'completed')->count(),
                 'completed_courses' => $enrollments->where('status', 'completed')->count(),
@@ -485,6 +556,7 @@ class DashboardController extends Controller
             ],
             'continue_learning' => $continueLearning,
             'enrollments' => $enrollments,
+            'category_groups' => $studentCategoryGroups,
             'pending_requests' => $pendingRequests,
             'upcoming_classes' => $upcomingClasses,
             'pending_assignments' => $pendingAssignments,

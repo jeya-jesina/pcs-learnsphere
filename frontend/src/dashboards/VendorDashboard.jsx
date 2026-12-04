@@ -56,13 +56,13 @@ export function VendorDashboard() {
   if (loading) return <PageLoader />;
   if (error || !data) return <ErrorState message={error} onRetry={loadData} />;
 
-  const { company, stats, available_courses = [], upcoming_classes = [], enrollment_chart = [], recent_students = [] } = data;
+  const { company, stats = {}, available_courses = [], upcoming_classes = [], enrollment_chart = [], recent_students = [] } = data;
 
   return (
     <div className="space-y-6">
       <PageHeader
         breadcrumbs={[{ label: 'Vendor Dashboard' }]}
-        title={`${company.company_name} — Learning Workspace`}
+        title={`${company?.company_name || 'Vendor'} — Learning Workspace`}
         subtitle="Manage your Vendor Students, view Super Admin assigned Batches, track attendance and progress, and deliver certificates."
         actions={
           <div className="flex flex-wrap gap-2">
@@ -85,26 +85,28 @@ export function VendorDashboard() {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <StatCard
           title="Vendor Students"
-          value={stats.total_students}
-          subtitle={`${stats.total_enrollments} active batch seats · ${stats.completed_enrollments || 0} completed`}
+          value={stats.total_students ?? 0}
+          subtitle={`${stats.total_enrollments ?? 0} active batch seats · ${stats.completed_enrollments ?? 0} completed`}
           icon={GraduationCap}
         />
         <StatCard
           title="Assigned Batches"
-          value={stats.active_batches || 0}
-          subtitle={`${stats.total_batches || 0} total cohorts managed by PCS`}
+          value={stats.active_batches ?? 0}
+          subtitle={`${stats.total_batches ?? 0} total cohorts managed by PCS`}
           icon={Layers}
         />
         <StatCard
           title="Catalog Courses & Progress"
-          value={`${stats.average_completion || 0}%`}
-          subtitle={`${stats.active_courses || 0} platform courses available`}
+          value={stats.average_completion ?? 0}
+          suffix="%"
+          subtitle={`${stats.active_courses ?? 0} platform courses available`}
           icon={BookOpen}
         />
         <StatCard
           title="Attendance & Certificates"
-          value={`${stats.attendance_rate || 0}%`}
-          subtitle={`${stats.tasks_completed || 0} tasks done · ${stats.certificates_issued || 0} certs`}
+          value={stats.attendance_rate ?? 0}
+          suffix="%"
+          subtitle={`${stats.tasks_completed ?? 0} tasks done · ${stats.certificates_issued ?? 0} certs`}
           icon={Award}
         />
       </div>
@@ -117,17 +119,23 @@ export function VendorDashboard() {
               Browse Catalog →
             </Link>
           </div>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={enrollment_chart || []}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E9EDFF" />
-                <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748B' }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#64748B' }} />
-                <Tooltip contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }} />
-                <Bar dataKey="enrollments" name="Enrolled Students" fill="#4F6BED" radius={[8, 8, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+          {enrollment_chart.length === 0 ? (
+            <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-[#E2E7FB] bg-[#F8FAFF] text-xs text-slate-500">
+              No course enrollments recorded yet.
+            </div>
+          ) : (
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={enrollment_chart}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E9EDFF" />
+                  <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748B' }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#64748B' }} />
+                  <Tooltip contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }} />
+                  <Bar dataKey="enrollments" name="Enrolled Students" fill="#4F6BED" radius={[8, 8, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </Card>
 
         <Card className="p-6 flex flex-col justify-between">

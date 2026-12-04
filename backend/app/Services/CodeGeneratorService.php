@@ -15,10 +15,51 @@ class CodeGeneratorService
     public static function institutionCode(): string
     {
         do {
-            $code = 'INS-' . date('Y') . '-' . strtoupper(Str::random(4));
+            $code = 'INS-' . date('Y') . '-' . random_int(1000, 9999);
         } while (Institution::where('institution_code', $code)->exists());
 
         return $code;
+    }
+
+    public static function institutionUserCode(string $type = 'institution'): string
+    {
+        $prefix = $type === 'college_management' ? 'CLG' : 'INS';
+        do {
+            $code = $prefix . '-' . date('Y') . '-' . random_int(1000, 9999);
+        } while (User::where('user_code', $code)->exists());
+
+        return $code;
+    }
+
+    public static function properPassword(string $seedName = 'LearnSphere'): string
+    {
+        $words = preg_split('/[^A-Za-z]+/', trim($seedName), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $base = '';
+
+        foreach ($words as $word) {
+            $clean = ucfirst(strtolower($word));
+            if ($base === '') {
+                $base = $clean;
+                if (strlen($base) < 4) {
+                    continue;
+                }
+                break;
+            }
+            $base .= $clean;
+            if (strlen($base) >= 5) {
+                break;
+            }
+        }
+
+        $base = preg_replace('/[^A-Za-z]/', '', $base);
+        if (strlen($base) < 4) {
+            $base = 'PcsLearn';
+        }
+        if (strlen($base) > 10) {
+            $base = substr($base, 0, 10);
+        }
+
+        return $base . '@' . random_int(1000, 9999);
     }
 
     public static function vendorCode(): string
@@ -33,7 +74,7 @@ class CodeGeneratorService
     public static function trainerCode(): string
     {
         do {
-            $code = 'TRN-' . date('Y') . '-' . strtoupper(Str::random(5));
+            $code = 'TRN-' . date('Y') . '-' . random_int(10000, 99999);
         } while (User::where('user_code', $code)->exists());
 
         return $code;
@@ -65,10 +106,22 @@ class CodeGeneratorService
         return $code;
     }
 
-    public static function courseCode(): string
+    public static function courseCode(?string $title = null): string
     {
+        $words = preg_split('/[^A-Za-z]+/', (string) $title, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $prefix = '';
+        foreach ($words as $word) {
+            if (strlen($word) >= 2) {
+                $prefix = strtoupper(substr($word, 0, 4));
+                break;
+            }
+        }
+        if ($prefix === '') {
+            $prefix = date('Y');
+        }
+
         do {
-            $code = 'CRS-' . date('Y') . '-' . strtoupper(Str::random(4));
+            $code = 'CRS-' . $prefix . '-' . random_int(100, 999);
         } while (Course::where('course_code', $code)->exists());
 
         return $code;

@@ -49,13 +49,11 @@ export function CourseDetailPlayerPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const [moduleModal, setModuleModal] = useState(false);
   const [lessonModalModule, setLessonModalModule] = useState(null);
   const [monitorData, setMonitorData] = useState(null);
   const [viewerDoc, setViewerDoc] = useState(null);
   const [processing, setProcessing] = useState(false);
 
-  const [moduleForm, setModuleForm] = useState({ title: '', description: '', unlock_rule: 'always' });
   const [lessonForm, setLessonForm] = useState({
     title: '',
     day_number: '',
@@ -117,22 +115,6 @@ export function CourseDetailPlayerPage() {
   const switchMode = (mode) => {
     setViewMode(mode);
     setSearchParams(mode === 'player' ? { mode: 'learn' } : {});
-  };
-
-  const handleAddModule = async (e) => {
-    e.preventDefault();
-    setProcessing(true);
-    try {
-      await api.post(`/courses/${courseId}/modules`, moduleForm);
-      toast.success('Module added.');
-      setModuleModal(false);
-      setModuleForm({ title: '', description: '', unlock_rule: 'always' });
-      loadCourse();
-    } catch (err) {
-      toast.error(getApiErrorMessage(err));
-    } finally {
-      setProcessing(false);
-    }
   };
 
   const handleAddLesson = async (e) => {
@@ -318,12 +300,6 @@ export function CourseDetailPlayerPage() {
             <Button variant="outline" size="sm" onClick={loadMonitor}>
               <Layers className="h-4 w-4" />
               Course Monitor
-            </Button>
-          )}
-          {canManage && (
-            <Button onClick={() => setModuleModal(true)}>
-              <Plus className="h-4 w-4" />
-              Add Module
             </Button>
           )}
           {user?.role === 'student' && !hasFullAccess && (
@@ -754,22 +730,6 @@ export function CourseDetailPlayerPage() {
           </Card>
         </div>
       )}
-
-      {/* Add Module Modal */}
-      <Modal open={moduleModal} onClose={() => setModuleModal(false)} title="Add Course Module">
-        <form onSubmit={handleAddModule} className="space-y-3.5">
-          <Input label="Module Title" value={moduleForm.title} onChange={(e) => setModuleForm({ ...moduleForm, title: e.target.value })} required />
-          <Textarea label="Module Overview" rows={2} value={moduleForm.description} onChange={(e) => setModuleForm({ ...moduleForm, description: e.target.value })} />
-          <Select label="Unlock Rule" value={moduleForm.unlock_rule} onChange={(e) => setModuleForm({ ...moduleForm, unlock_rule: e.target.value })}>
-            <option value="always">Always Unlocked</option>
-            <option value="previous_module">Require Previous Module Completion</option>
-          </Select>
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setModuleModal(false)}>Cancel</Button>
-            <Button type="submit" loading={processing}>Save Module</Button>
-          </div>
-        </form>
-      </Modal>
 
       {/* Add Structured Lesson Modal (No Video Upload) */}
       <Modal

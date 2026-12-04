@@ -1,5 +1,6 @@
 export function formatCurrency(amount, currency = 'INR') {
-  const num = Number(amount || 0);
+  const parsed = Number(amount);
+  const num = Number.isFinite(parsed) ? parsed : 0;
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency,

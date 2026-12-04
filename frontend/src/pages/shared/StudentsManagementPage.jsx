@@ -28,7 +28,6 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
   const [students, setStudents] = useState([]);
   const [courses, setCourses] = useState([]);
   const [companies, setCompanies] = useState([]);
-  const [institutions, setInstitutions] = useState([]);
   const [studentTab, setStudentTab] = useState('all');
   const [companyFilter, setCompanyFilter] = useState('');
   const [ownershipFilter, setOwnershipFilter] = useState('');
@@ -46,9 +45,6 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
   const [saving, setSaving] = useState(false);
 
   const emptyForm = {
-    management_type: isSuperAdmin ? 'institution' : 'vendor',
-    company_id: '',
-    institution_id: '',
     name: '',
     college_name: '',
     email: '',
@@ -81,7 +77,6 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
       ];
       if (isSuperAdmin) {
         reqs.push(api.get('/super-admin/companies'));
-        reqs.push(api.get('/super-admin/institutions'));
       }
       const res = await Promise.all(reqs);
       const list = (res[0].data.users || []).filter((u) => u.role?.name === 'student');
@@ -89,14 +84,10 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
       setStudents(list);
       setCourses(courseList);
       const compList = isSuperAdmin && res[2] ? (res[2].data.companies || []) : [];
-      const instList = isSuperAdmin && res[3] ? (res[3].data.institutions || []) : [];
       setCompanies(compList);
-      setInstitutions(instList);
       setForm((p) => ({
         ...p,
         course_id: !p.course_id && courseList.length ? String(courseList[0].id) : p.course_id,
-        company_id: !p.company_id && compList.length ? String(compList[0].id) : p.company_id,
-        institution_id: !p.institution_id && instList.length ? String(instList[0].id) : p.institution_id,
       }));
 
       if (initialMode === 'edit' && editRouteUserId) {
@@ -105,9 +96,6 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
           setEditingStudent(target);
           setFormErrors({});
           setForm({
-            management_type: target.management_type || 'vendor',
-            company_id: String(target.company_id || ''),
-            institution_id: String(target.institution_id || ''),
             name: target.name || '',
             college_name: target.college_name || '',
             email: target.email || '',
@@ -168,8 +156,6 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
     setForm({
       ...emptyForm,
       course_id: courses[0]?.id ? String(courses[0].id) : '',
-      company_id: companies[0]?.id ? String(companies[0].id) : '',
-      institution_id: institutions[0]?.id ? String(institutions[0].id) : '',
     });
     setModalOpen(true);
   };
@@ -178,9 +164,6 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
     setEditingStudent(s);
     setFormErrors({});
     setForm({
-      management_type: s.management_type || 'vendor',
-      company_id: String(s.company_id || ''),
-      institution_id: String(s.institution_id || ''),
       name: s.name || '',
       college_name: s.college_name || '',
       email: s.email || '',
@@ -250,14 +233,8 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
         payload.email = form.email.trim();
         payload.phone = form.phone.trim();
       }
-      if (isSuperAdmin) {
-        payload.management_type = form.management_type;
-        if (form.management_type === 'vendor' && form.company_id) {
-          payload.company_id = Number(form.company_id);
-        }
-        if (form.management_type === 'institution' && form.institution_id) {
-          payload.institution_id = Number(form.institution_id);
-        }
+      if (isSuperAdmin && !editingStudent) {
+        payload.management_type = 'super_admin_managed';
       }
 
       if (editingStudent) {
@@ -515,34 +492,14 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
         open={modalOpen}
         onClose={closeModal}
         title={editingStudent ? `Edit Student — ${editingStudent.name}` : 'Add New Student'}
-        subtitle={editingStudent ? `Student ID: ${editingStudent.user_code}` : 'Auto-generates Student ID (STD-...) and emails temporary login credentials.'}
+        subtitle={
+          editingStudent
+            ? `Student ID: ${editingStudent.user_code}`
+            : 'Creates a PCS Super Admin student, auto-generates Student ID (STD-...), and emails login credentials.'
+        }
         maxWidth="max-w-lg"
       >
         <form onSubmit={handleSaveStudent} noValidate className="space-y-3.5">
-          {isSuperAdmin && (
-            <>
-              <Select label="Student Ownership Model" value={form.management_type} onChange={(e) => updateField('management_type', e.target.value)}>
-                <option value="institution">College / Internship Institution Student</option>
-                <option value="super_admin_managed">Direct Super Admin Managed Student</option>
-                <option value="vendor">Vendor Company Student</option>
-              </Select>
-              {form.management_type === 'vendor' && (
-                <Select label="Company / Vendor" value={form.company_id} onChange={(e) => updateField('company_id', e.target.value)} required>
-                  {companies.filter((c) => c.company_type === 'vendor').map((c) => (
-                    <option key={c.id} value={c.id}>{c.company_name} ({c.vendor_code})</option>
-                  ))}
-                </Select>
-              )}
-              {form.management_type === 'institution' && (
-                <Select label="Institution / Internship Group" value={form.institution_id} onChange={(e) => updateField('institution_id', e.target.value)}>
-                  <option value="">None (PCS Direct Program)</option>
-                  {institutions.map((i) => (
-                    <option key={i.id} value={i.id}>{i.name} ({i.institution_code})</option>
-                  ))}
-                </Select>
-              )}
-            </>
-          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label="Student Name *"

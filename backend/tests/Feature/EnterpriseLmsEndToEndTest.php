@@ -384,17 +384,29 @@ class EnterpriseLmsEndToEndTest extends TestCase
 
         $this->postJson('/api/batches', [
             'course_id' => $courseId,
-            'name' => 'Invalid Weekday Batch',
+            'name' => 'Invalid Day Batch',
             'batch_type' => 'single_company',
             'owner_company_id' => $abcCompany->id,
             'start_date' => now()->addDays(2)->toDateString(),
-            'class_days' => ['Mon', 'Wed'],
+            'class_days' => ['Funday'],
             'trainer_ids' => [$arunTrainer->id],
             'student_ids' => [$abcStudent->id],
         ])->assertStatus(422);
 
         $sat = Carbon::now('Asia/Kolkata')->next(Carbon::SATURDAY)->setTime(10, 0);
         $abcStudent->update(['course_id' => $courseId]);
+
+        // Monday-to-Sunday multiple class days are permitted
+        $weekdayBatchRes = $this->postJson('/api/batches', [
+            'course_id' => $courseId,
+            'name' => 'ABC Weekday-Weekend Cohort',
+            'owner_company_id' => $abcCompany->id,
+            'start_date' => now()->addDays(2)->toDateString(),
+            'class_days' => ['Mon', 'Wed', 'Fri', 'Sat', 'Sun'],
+            'trainer_ids' => [$arunTrainer->id],
+            'student_ids' => [$abcStudent->id],
+        ])->assertCreated();
+        $this->assertEquals(['Mon', 'Wed', 'Fri', 'Sat', 'Sun'], $weekdayBatchRes->json('batch.class_days'));
 
         $batchRes = $this->postJson('/api/batches', [
             'course_id' => $courseId,
@@ -1007,5 +1019,528 @@ class EnterpriseLmsEndToEndTest extends TestCase
         $this->getJson("/api/courses/{$course->id}")
             ->assertOk()
             ->assertJsonPath('has_full_access', true);
+    }
+
+    public function test_super_admin_can_create_institution_and_college_management_records(): void
+    {
+        Mail::fake();
+        Storage::fake('public');
+        Storage::fake('local');
+
+        $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
+        Sanctum::actingAs($superAdmin);
+
+        // 1. Institution with company_name, name, email, phone, gst_number, optional logo_image
+        $instRes = $this->post('/api/super-admin/institutions', [
+            'institution_type' => 'institution',
+            'company_name' => 'Acme Tech Academy Pvt Ltd',
+            'name' => 'Karthik Rajan',
+            'contact_email' => 'karthik@acmetech.in',
+            'phone' => '+91 98400 11223',
+            'gst_number' => '33AABCU9603R1ZM',
+            'logo_image' => UploadedFile::fake()->image('logo.png', 100, 100),
+        ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->assertJsonPath('institution.institution_type', 'institution')
+            ->assertJsonPath('institution.company_name', 'Acme Tech Academy Pvt Ltd')
+            ->assertJsonPath('institution.gst_number', '33AABCU9603R1ZM');
+
+        $this->assertNotNull($instRes->json('institution.logo_url'));
+        $instUserCode = $instRes->json('institution.user_code');
+        $this->assertMatchesRegularExpression('/^INS-\d{4}-\d{4}$/', $instUserCode);
+
+        $instPassword = null;
+        Mail::assertSent(PlatformNotificationMail::class, function (PlatformNotificationMail $mail) use (&$instPassword, $instUserCode) {
+            if (! $mail->hasTo('karthik@acmetech.in')) {
+                return false;
+            }
+            $this->assertStringContainsString("User ID: {$instUserCode}", (string) $mail->highlightBox);
+            if (preg_match('/Password:\s*(Acme@\d{4})/', (string) $mail->highlightBox, $m)) {
+                $instPassword = $m[1];
+                return true;
+            }
+            return false;
+        });
+        $this->assertNotNull($instPassword);
+
+        // 2. College Management requires college work ID proof
+        $this->post('/api/super-admin/institutions', [
+            'institution_type' => 'college_management',
+            'college_name' => 'Sri Krishna College of Engineering',
+            'contact_person' => 'Dr. Meenakshi',
+            'contact_email' => 'hod@skce.edu.in',
+            'phone' => '+91 94430 55667',
+        ], ['Accept' => 'application/json'])->assertStatus(422);
+
+        $collegeRes = $this->post('/api/super-admin/institutions', [
+            'institution_type' => 'college_management',
+            'college_name' => 'Sri Krishna College of Engineering',
+            'contact_person' => 'Dr. Meenakshi',
+            'contact_email' => 'hod@skce.edu.in',
+            'phone' => '+91 94430 55667',
+            'id_proof' => UploadedFile::fake()->create('faculty-id.pdf', 120, 'application/pdf'),
+        ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->assertJsonPath('institution.institution_type', 'college_management')
+            ->assertJsonPath('institution.college_name', 'Sri Krishna College of Engineering')
+            ->assertJsonPath('institution.has_id_proof', true);
+
+        $collegeId = $collegeRes->json('institution.id');
+        $collegeUserCode = $collegeRes->json('institution.user_code');
+        $this->assertMatchesRegularExpression('/^CLG-\d{4}-\d{4}$/', $collegeUserCode);
+
+        $collegePassword = null;
+        Mail::assertSent(PlatformNotificationMail::class, function (PlatformNotificationMail $mail) use (&$collegePassword, $collegeUserCode) {
+            if (! $mail->hasTo('hod@skce.edu.in')) {
+                return false;
+            }
+            $this->assertStringContainsString("User ID: {$collegeUserCode}", (string) $mail->highlightBox);
+            if (preg_match('/Password:\s*(SriKrishna@\d{4})/', (string) $mail->highlightBox, $m)) {
+                $collegePassword = $m[1];
+                return true;
+            }
+            return false;
+        });
+        $this->assertNotNull($collegePassword);
+
+        $this->getJson('/api/super-admin/institutions')
+            ->assertOk()
+            ->assertJsonFragment(['company_name' => 'Acme Tech Academy Pvt Ltd'])
+            ->assertJsonFragment(['college_name' => 'Sri Krishna College of Engineering']);
+
+        $this->get("/api/super-admin/institutions/{$collegeId}/id-proof")
+            ->assertOk();
+
+        // 3. Both accounts can sign in using their emailed User ID & proper Password
+        $this->postJson('/api/auth/login', [
+            'login_id' => $instUserCode,
+            'role' => 'vendor',
+            'password' => $instPassword,
+        ])->assertOk()->assertJsonPath('redirect_to', '/vendor/dashboard');
+
+        $this->postJson('/api/auth/login', [
+            'login_id' => $collegeUserCode,
+            'role' => 'vendor',
+            'password' => $collegePassword,
+        ])->assertOk()->assertJsonPath('redirect_to', '/vendor/dashboard');
+    }
+
+    public function test_super_admin_can_create_trainer_with_employment_type_resume_and_emailed_credentials(): void
+    {
+        Mail::fake();
+        Storage::fake('local');
+
+        $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
+        Sanctum::actingAs($superAdmin);
+
+        $res = $this->post('/api/super-admin/users', [
+            'role' => 'trainer',
+            'name' => 'Prakash Raj',
+            'email' => 'prakash.trainer@pcs.test',
+            'phone' => '+91 98400 77889',
+            'employment_type' => 'part_time',
+            'expertise' => 'Python, Django, AWS',
+            'resume' => UploadedFile::fake()->create('prakash-resume.pdf', 150, 'application/pdf'),
+        ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->assertJsonPath('user.employment_type', 'part_time')
+            ->assertJsonPath('user.has_resume', true);
+
+        $trainerId = $res->json('user.id');
+        $trainerCode = $res->json('user.user_code');
+        $this->assertMatchesRegularExpression('/^TRN-\d{4}-\d{5}$/', $trainerCode);
+
+        $trainerPassword = null;
+        Mail::assertSent(PlatformNotificationMail::class, function (PlatformNotificationMail $mail) use (&$trainerPassword, $trainerCode) {
+            if (! $mail->hasTo('prakash.trainer@pcs.test')) {
+                return false;
+            }
+            $this->assertStringContainsString("Trainer ID: {$trainerCode}", (string) $mail->highlightBox);
+            if (preg_match('/Temporary Password:\s*(Prakash@\d{4})/', (string) $mail->highlightBox, $m)) {
+                $trainerPassword = $m[1];
+                return true;
+            }
+            return false;
+        });
+        $this->assertNotNull($trainerPassword);
+
+        // Resume endpoint works for Super Admin
+        $this->get("/api/super-admin/users/{$trainerId}/resume")->assertOk();
+
+        // Update trainer employment type via POST
+        $this->post("/api/super-admin/users/{$trainerId}", [
+            'name' => 'Prakash Raj',
+            'email' => 'prakash.trainer@pcs.test',
+            'employment_type' => 'full_time',
+            'expertise' => 'Python, Django, AWS, Docker',
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('user.employment_type', 'full_time');
+
+        // Trainer can sign in with Trainer ID & proper Password
+        $this->postJson('/api/auth/login', [
+            'login_id' => $trainerCode,
+            'role' => 'trainer',
+            'password' => $trainerPassword,
+        ])->assertOk();
+    }
+
+    public function test_super_admin_can_create_course_with_auto_course_code_and_bulk_daily_plan(): void
+    {
+        $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
+        $category = CourseCategory::firstOrFail();
+
+        Sanctum::actingAs($superAdmin);
+
+        $res = $this->postJson('/api/courses', [
+            'title' => 'Python, Deep Learning, LLMs & GenAI',
+            'description' => 'End-to-end GenAI program.',
+            'category_id' => $category->id,
+            'total_days' => 3,
+            'daily_plan' => [
+                ['day_number' => 1, 'topic' => 'Python Foundations', 'subtopics_text' => 'Syntax, Variables', 'duration_minutes' => 60, 'notes_content' => 'Day 1 notes'],
+                ['day_number' => 2, 'topic' => 'Neural Networks', 'subtopics_text' => 'Perceptron, Backprop', 'duration_minutes' => 90, 'notes_content' => 'Day 2 notes'],
+                ['day_number' => 3, 'topic' => 'LLMs & Prompting', 'subtopics_text' => 'Transformers, RAG', 'duration_minutes' => 120, 'notes_content' => 'Day 3 notes'],
+            ],
+        ])->assertCreated()
+            ->assertJsonPath('course.title', 'Python, Deep Learning, LLMs & GenAI')
+            ->assertJsonPath('course.status', 'published')
+            ->assertJsonPath('course.skill_level', 'intermediate');
+
+        $courseCode = $res->json('course.course_code');
+        $this->assertMatchesRegularExpression('/^CRS-PYTH-\d{3}$/', $courseCode);
+        $this->assertCount(3, $res->json('course.modules.0.lessons'));
+
+        $courseId = $res->json('course.id');
+        $trainer = User::whereHas('role', fn ($q) => $q->where('name', Role::TRAINER))
+            ->where('status', 'active')
+            ->first();
+        if (! $trainer) {
+            $trainerRole = Role::where('name', Role::TRAINER)->firstOrFail();
+            $company = Company::firstOrFail();
+            $trainer = User::create([
+                'company_id' => $company->id,
+                'role_id' => $trainerRole->id,
+                'user_code' => 'TRN-UNMAP-001',
+                'name' => 'Fallback Eligible Trainer',
+                'email' => 'fallback.trainer@example.com',
+                'password' => bcrypt('Pass@12345'),
+                'status' => 'active',
+            ]);
+        }
+
+        // Courses created without explicit trainer_ids should allow active trainers in batch scheduling
+        $instructorsRes = $this->getJson("/api/instructors?course_id={$courseId}")->assertOk();
+        $this->assertContains($trainer->id, collect($instructorsRes->json('instructors'))->pluck('id')->all());
+
+        $this->postJson('/api/batches', [
+            'course_id' => $courseId,
+            'name' => 'GenAI Weekend Batch Unmapped',
+            'start_date' => '2026-06-06',
+            'end_date' => '2026-06-28',
+            'class_days' => ['Sat', 'Sun'],
+            'trainer_ids' => [$trainer->id],
+        ])->assertCreated()
+            ->assertJsonPath('batch.batch_type', 'single_company');
+    }
+
+    public function test_category_based_course_grouping_and_category_curriculum_workflow(): void
+    {
+        $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
+        Sanctum::actingAs($superAdmin);
+
+        // 1. Create Artificial Intelligence category
+        $catRes = $this->postJson('/api/super-admin/categories', [
+            'name' => 'Artificial Intelligence Demo',
+            'description' => 'AI & ML engineering track',
+        ])->assertCreated();
+        $aiCategoryId = $catRes->json('category.id');
+
+        // Empty category initially shows 0 modules and 0 days
+        $emptyListRes = $this->getJson('/api/courses')->assertOk();
+        $emptyGroup = collect($emptyListRes->json('category_groups'))->firstWhere('id', $aiCategoryId);
+        $this->assertNotNull($emptyGroup);
+        $this->assertSame(0, $emptyGroup['modules_count']);
+        $this->assertSame(0, $emptyGroup['total_duration_days']);
+
+        // 2. Create Python (3 Days), Deep Learning (5 Days), Machine Learning (10 Days)
+        $pythonCourse = $this->postJson('/api/courses', [
+            'title' => 'Python',
+            'description' => 'Python fundamentals',
+            'category_id' => $aiCategoryId,
+            'total_days' => 3,
+            'daily_plan' => [
+                ['day_number' => 1, 'topic' => 'Introduction to Python', 'duration_minutes' => 45],
+                ['day_number' => 2, 'topic' => 'Variables and Data Types', 'duration_minutes' => 60],
+                ['day_number' => 3, 'topic' => 'Operators', 'duration_minutes' => 50],
+            ],
+        ])->assertCreated()->json('course');
+
+        $dlCourse = $this->postJson('/api/courses', [
+            'title' => 'Deep Learning',
+            'description' => 'Neural network fundamentals',
+            'category_id' => $aiCategoryId,
+            'total_days' => 5,
+            'daily_plan' => [
+                ['day_number' => 1, 'topic' => 'Introduction to Deep Learning', 'duration_minutes' => 50],
+                ['day_number' => 2, 'topic' => 'Neural Networks', 'duration_minutes' => 70],
+                ['day_number' => 3, 'topic' => 'Training Models', 'duration_minutes' => 80],
+            ],
+        ])->assertCreated()->json('course');
+
+        $mlCourse = $this->postJson('/api/courses', [
+            'title' => 'Machine Learning',
+            'description' => 'ML algorithms and pipelines',
+            'category_id' => $aiCategoryId,
+            'total_days' => 10,
+            'daily_plan' => [
+                ['day_number' => 1, 'topic' => 'Introduction to Machine Learning', 'duration_minutes' => 45],
+                ['day_number' => 2, 'topic' => 'Supervised Learning', 'duration_minutes' => 60],
+                ['day_number' => 3, 'topic' => 'Unsupervised Learning', 'duration_minutes' => 60],
+            ],
+        ])->assertCreated()->json('course');
+
+        // 3. Verify Category grouping on /api/courses: 3 Modules, 18 Days
+        $listRes = $this->getJson('/api/courses')->assertOk();
+        $aiGroup = collect($listRes->json('category_groups'))->firstWhere('id', $aiCategoryId);
+        $this->assertNotNull($aiGroup);
+        $this->assertSame(3, $aiGroup['modules_count']);
+        $this->assertSame(18, $aiGroup['total_duration_days']);
+        $this->assertCount(3, $aiGroup['courses']);
+
+        // 4. Verify Category Curriculum endpoint shows 3 isolated Modules
+        $currRes = $this->getJson("/api/categories/{$aiCategoryId}")
+            ->assertOk()
+            ->assertJsonPath('category.name', 'Artificial Intelligence Demo')
+            ->assertJsonPath('modules_count', 3)
+            ->assertJsonPath('total_duration_days', 18);
+
+        $modules = $currRes->json('modules');
+        $this->assertSame(1, $modules[0]['module_number']);
+        $this->assertSame('Python', $modules[0]['title']);
+        $this->assertSame(
+            ['Introduction to Python', 'Variables and Data Types', 'Operators'],
+            array_column($modules[0]['lessons'], 'title')
+        );
+
+        $this->assertSame(2, $modules[1]['module_number']);
+        $this->assertSame('Deep Learning', $modules[1]['title']);
+        $this->assertSame(
+            ['Introduction to Deep Learning', 'Neural Networks', 'Training Models'],
+            array_column($modules[1]['lessons'], 'title')
+        );
+
+        $this->assertSame(3, $modules[2]['module_number']);
+        $this->assertSame('Machine Learning', $modules[2]['title']);
+        $this->assertSame(
+            ['Introduction to Machine Learning', 'Supervised Learning', 'Unsupervised Learning'],
+            array_column($modules[2]['lessons'], 'title')
+        );
+
+        // 5. Add a lesson strictly to Python (Module 1)
+        $newLessonRes = $this->postJson("/api/courses/{$pythonCourse['id']}/lessons", [
+            'day_number' => 4,
+            'title' => 'Functions & Modules in Python',
+            'lesson_type' => 'notes',
+            'notes_content' => 'Defining reusable Python functions.',
+            'duration_minutes' => 55,
+        ])->assertCreated();
+        $newLessonId = $newLessonRes->json('lesson.id');
+
+        $afterAdd = $this->getJson("/api/categories/{$aiCategoryId}")->assertOk()->json('modules');
+        $this->assertCount(4, $afterAdd[0]['lessons']);
+        $this->assertSame('Functions & Modules in Python', $afterAdd[0]['lessons'][3]['title']);
+        $this->assertCount(3, $afterAdd[1]['lessons']); // Deep Learning untouched
+        $this->assertCount(3, $afterAdd[2]['lessons']); // Machine Learning untouched
+
+        // 6. Edit the added lesson and verify only that record updates
+        $this->postJson("/api/lessons/{$newLessonId}", [
+            'title' => 'Functions, Scope & Modules in Python',
+            'duration_minutes' => 65,
+        ])->assertOk()
+            ->assertJsonPath('lesson.title', 'Functions, Scope & Modules in Python')
+            ->assertJsonPath('lesson.duration_minutes', 65);
+
+        $afterEdit = $this->getJson("/api/categories/{$aiCategoryId}")->assertOk()->json('modules');
+        $this->assertSame('Functions, Scope & Modules in Python', $afterEdit[0]['lessons'][3]['title']);
+        $this->assertSame(65, $afterEdit[0]['lessons'][3]['duration_minutes']);
+
+        // 7. Delete only that lesson
+        $this->deleteJson("/api/lessons/{$newLessonId}")->assertOk();
+        $afterDelete = $this->getJson("/api/categories/{$aiCategoryId}")->assertOk()->json('modules');
+        $this->assertCount(3, $afterDelete[0]['lessons']);
+
+        // 8. Add a 4th course under Artificial Intelligence and verify automatic count & duration updates
+        $this->postJson('/api/courses', [
+            'title' => 'LLMs & GenAI',
+            'description' => 'Large language models',
+            'category_id' => $aiCategoryId,
+            'total_days' => 4,
+        ])->assertCreated();
+
+        $updatedGroup = collect($this->getJson('/api/courses')->assertOk()->json('category_groups'))
+            ->firstWhere('id', $aiCategoryId);
+        $this->assertSame(4, $updatedGroup['modules_count']);
+        $this->assertSame(22, $updatedGroup['total_duration_days']);
+
+        $this->getJson("/api/categories/{$aiCategoryId}")
+            ->assertOk()
+            ->assertJsonPath('modules_count', 4)
+            ->assertJsonPath('total_duration_days', 22);
+
+        // 9. Creating a batch by category enrolls selected student across all courses in that category
+        $studentRole = Role::where('name', Role::STUDENT)->firstOrFail();
+        $company = Company::firstOrFail();
+        $pythonCourse = Course::where('category_id', $aiCategoryId)->firstOrFail();
+        $catStudent = User::create([
+            'company_id' => $company->id,
+            'role_id' => $studentRole->id,
+            'user_code' => 'STD-CAT-001',
+            'name' => 'Category Cohort Student',
+            'email' => 'catstudent@example.com',
+            'course_id' => $pythonCourse->id,
+            'password' => bcrypt('Pass@12345'),
+            'status' => 'active',
+        ]);
+
+        $eligRes = $this->getJson("/api/batches/eligible-students?category_id={$aiCategoryId}")->assertOk();
+        $this->assertContains($catStudent->id, collect($eligRes->json('students'))->pluck('id')->all());
+
+        $catBatchRes = $this->postJson('/api/batches', [
+            'category_id' => $aiCategoryId,
+            'name' => 'AI Full Category Batch',
+            'start_date' => '2026-12-07',
+            'class_days' => ['Mon', 'Wed', 'Fri'],
+            'student_ids' => [$catStudent->id],
+        ])->assertCreated();
+
+        $catBatchId = $catBatchRes->json('batch.id');
+        $this->assertSame(4, Enrollment::where('user_id', $catStudent->id)->where('batch_id', $catBatchId)->count());
+        $this->getJson("/api/batches/{$catBatchId}")->assertOk()->assertJsonCount(1, 'enrollments');
+
+        // 10. Verify Trainer & Student see ALL 4 category courses, sequential locks, green ticks, and auto chat summary
+        $trainer = User::whereHas('role', fn ($q) => $q->where('name', Role::TRAINER))->firstOrFail();
+        $absentStudent = User::create([
+            'company_id' => $company->id,
+            'role_id' => $studentRole->id,
+            'user_code' => 'STD-CAT-ABS',
+            'name' => 'Absent Cohort Student',
+            'email' => 'catabsent@example.com',
+            'course_id' => $pythonCourse->id,
+            'password' => bcrypt('Pass@12345'),
+            'status' => 'active',
+        ]);
+        $this->postJson("/api/batches/{$catBatchId}/students/bulk", [
+            'student_ids' => [$absentStudent->id],
+        ])->assertCreated();
+
+        $this->postJson("/api/batches/{$catBatchId}/trainers", [
+            'trainer_ids' => [$trainer->id],
+        ])->assertOk();
+
+        // Trainer sees all 4 courses in dashboard & category curriculum
+        Sanctum::actingAs($trainer);
+        $trainerDash = $this->getJson('/api/trainer/dashboard')->assertOk();
+        $trainerGroup = collect($trainerDash->json('category_groups'))->firstWhere('id', $aiCategoryId);
+        $this->assertNotNull($trainerGroup);
+        $this->assertSame(4, $trainerGroup['courses_count']);
+
+        // Student sees all 4 courses, sequential locking across modules (Day 1 open, later lessons locked)
+        Sanctum::actingAs($catStudent);
+        $studentDash = $this->getJson('/api/student/dashboard')->assertOk();
+        $studentGroup = collect($studentDash->json('category_groups'))->firstWhere('id', $aiCategoryId);
+        $this->assertNotNull($studentGroup);
+        $this->assertSame(4, $studentGroup['courses_count']);
+
+        $catModules = $this->getJson("/api/categories/{$aiCategoryId}")->assertOk()->json('modules');
+        $this->assertFalse((bool) $catModules[0]['lessons'][0]['locked']); // Module 1 Day 1 open
+        $this->assertTrue((bool) $catModules[0]['lessons'][1]['locked']);  // Module 1 Day 2 locked
+        $this->assertTrue((bool) $catModules[1]['lessons'][0]['locked']);  // Module 2 Day 1 locked
+
+        // Super Admin schedules Day 1 session; Trainer submits attendance (catStudent present, absentStudent absent); Super Admin confirms
+        $day1LessonId = $catModules[0]['lessons'][0]['id'];
+        Sanctum::actingAs($superAdmin);
+        $lc = $this->postJson('/api/live-classes', [
+            'course_id' => $pythonCourse->id,
+            'batch_id' => $catBatchId,
+            'lesson_id' => $day1LessonId,
+            'trainer_id' => $trainer->id,
+            'title' => 'AI Day 1 Live Session',
+            'platform' => 'google_meet',
+            'meeting_url' => 'https://meet.google.com/ai-cat-day1',
+            'scheduled_at' => '2026-12-07 10:00:00',
+            'duration_minutes' => 60,
+        ])->assertCreated()->json('live_class');
+
+        Sanctum::actingAs($trainer);
+        $updateId = $this->postJson("/api/live-classes/{$lc['id']}/class-update", [
+            'topic_covered' => 'Introduction to Python',
+            'class_summary' => 'Covered Python setup, syntax, and variables.',
+            'completion_status' => 'completed',
+            'records' => [
+                ['student_id' => $catStudent->id, 'status' => 'present'],
+                ['student_id' => $absentStudent->id, 'status' => 'absent'],
+            ],
+        ])->assertOk()->json('class_update.id');
+
+        Sanctum::actingAs($superAdmin);
+        $this->patchJson("/api/super-admin/class-updates/{$updateId}/confirm", [
+            'action' => 'confirm',
+            'mark_topic_completed' => true,
+        ])->assertOk();
+
+        // Attending student gets green tick (is_completed) & Day 2 unlocks; absent student stays incomplete; Trainer gets green tick
+        Sanctum::actingAs($catStudent);
+        $afterStudent = $this->getJson("/api/batches/{$catBatchId}")->assertOk()->json('category_curriculum.modules');
+        $this->assertTrue((bool) $afterStudent[0]['lessons'][0]['is_completed']);
+        $this->assertFalse((bool) $afterStudent[0]['lessons'][1]['locked']);
+
+        Sanctum::actingAs($absentStudent);
+        $afterAbsent = $this->getJson("/api/categories/{$aiCategoryId}")->assertOk()->json('modules');
+        $this->assertFalse((bool) $afterAbsent[0]['lessons'][0]['is_completed']);
+
+        Sanctum::actingAs($trainer);
+        $afterTrainer = $this->getJson("/api/batches/{$catBatchId}")->assertOk()->json('category_curriculum.modules');
+        $this->assertTrue((bool) $afterTrainer[0]['lessons'][0]['is_completed']);
+
+        // Auto summary document shared in Batch Group Chat
+        $discussion = CourseDiscussion::where('batch_id', $catBatchId)->firstOrFail();
+        $this->assertGreaterThanOrEqual(1, $discussion->messages()->whereNotNull('attachment_path')->count());
+
+        // Live classes include Category, Module, Day & Topics + Batch Notes
+        Sanctum::actingAs($catStudent);
+        $liveRes = $this->getJson('/api/live-classes')->assertOk();
+        $sessionItem = collect($liveRes->json('live_classes'))->firstWhere('id', $lc['id']);
+        $this->assertSame('Artificial Intelligence Demo', $sessionItem['category_name']);
+        $this->assertSame('Python', $sessionItem['current_module_title']);
+        $this->assertSame(1, $sessionItem['current_day_number']);
+        $this->assertNotEmpty($sessionItem['batch_notes']);
+
+        // Discussions: Batch room returns participants; only Trainer can create Polls; Student can vote
+        $this->postJson("/api/discussions/{$discussion->id}/messages", [
+            'message_type' => 'poll',
+            'poll_question' => 'Did you understand Python variables?',
+            'poll_options' => ['Yes, crystal clear', 'Need more examples'],
+        ])->assertForbidden();
+
+        Sanctum::actingAs($trainer);
+        $pollMsg = $this->postJson("/api/discussions/{$discussion->id}/messages", [
+            'message_type' => 'poll',
+            'poll_question' => 'Did you understand Python variables?',
+            'poll_options' => ['Yes, crystal clear', 'Need more examples'],
+            'day_number' => 1,
+            'topic' => 'Introduction to Python',
+        ])->assertCreated()->json('message');
+        $this->assertSame('Did you understand Python variables?', $pollMsg['poll']['question']);
+
+        Sanctum::actingAs($catStudent);
+        $voted = $this->postJson("/api/discussion-messages/{$pollMsg['id']}/vote", [
+            'option_id' => 'opt_1',
+        ])->assertOk()->json('message');
+        $this->assertSame(1, $voted['poll']['total_votes']);
+        $this->assertSame('opt_1', $voted['poll']['my_vote_option_id']);
+
+        $roomMessages = $this->getJson("/api/discussions/{$discussion->id}/messages")->assertOk();
+        $this->assertGreaterThanOrEqual(2, count($roomMessages->json('participants.students')));
     }
 }

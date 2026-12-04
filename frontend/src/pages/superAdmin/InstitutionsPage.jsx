@@ -1,76 +1,52 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Building, GraduationCap, Plus, School, Users } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Building2, Eye, MailWarning, Plus, RefreshCw, School, Search } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
-import { Input, Select, Textarea } from '../../components/ui/Input';
+import { Input, Select } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
+import { Tabs } from '../../components/ui/Tabs';
 import api from '../../services/api';
 import { getApiErrorMessage } from '../../utils/formatters';
 
-const WEEK_DAYS = ['Sat', 'Sun'];
+const INITIAL_FORM = {
+  institution_type: 'institution',
+  company_name: '',
+  name: '',
+  contact_email: '',
+  phone: '',
+  gst_number: '',
+  logo_image: null,
+  contact_person: '',
+  college_name: '',
+  id_proof: null,
+};
 
 export function InstitutionsPage() {
   const [institutions, setInstitutions] = useState([]);
-  const [courses, setCourses] = useState([]);
-  const [eligibleTrainers, setEligibleTrainers] = useState([]);
+  const [tab, setTab] = useState('all');
+  const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [bulkOpen, setBulkOpen] = useState(false);
-
-  const [form, setForm] = useState({
-    name: '',
-    institution_type: 'college',
-    contact_person: '',
-    contact_email: '',
-    phone: '',
-    city: '',
-    notes: '',
-  });
-
-  const [bulkForm, setBulkForm] = useState({
-    institution_id: '',
-    institution_name: '',
-    institution_type: 'internship',
-    students_csv: 'Priya Nair,priya.intern@college.edu,+91 98400 10001\nArjun Rao,arjun.intern@college.edu,+91 98400 10002',
-    course_id: '',
-    batch_name: '',
-    trainer_id: '',
-    start_date: new Date().toISOString().slice(0, 10),
-    end_date: '',
-    class_days: ['Sat', 'Sun'],
-    start_time: '10:00',
-    end_time: '12:00',
-    timezone: 'Asia/Kolkata',
-    platform: 'google_meet',
-    meeting_url: '',
-  });
+  const [proofViewer, setProofViewer] = useState(null);
+  const [emailBanner, setEmailBanner] = useState(null);
+  const [resending, setResending] = useState(false);
+  const [form, setForm] = useState(INITIAL_FORM);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [instRes, crsRes] = await Promise.all([
-        api.get('/super-admin/institutions'),
-        api.get('/courses'),
-      ]);
-      const instList = instRes.data.institutions || [];
-      const crsList = crsRes.data.courses || [];
-      setInstitutions(instList);
-      setCourses(crsList);
-      setBulkForm((p) => ({
-        ...p,
-        institution_id: p.institution_id || (instList[0]?.id ? String(instList[0].id) : ''),
-        course_id: p.course_id || (crsList[0]?.id ? String(crsList[0].id) : ''),
-      }));
+      const { data } = await api.get('/super-admin/institutions');
+      setInstitutions(data.institutions || []);
     } catch (err) {
       const msg = getApiErrorMessage(err);
       setError(msg);
@@ -81,37 +57,91 @@ export function InstitutionsPage() {
   }, []);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
-
-  useEffect(() => {
-    if (!bulkForm.course_id) {
-      setEligibleTrainers([]);
-      return;
-    }
+    let active = true;
     api
-      .get('/instructors', { params: { course_id: bulkForm.course_id } })
+      .get('/super-admin/institutions')
       .then(({ data }) => {
-        const list = data.instructors || [];
-        setEligibleTrainers(list);
-        setBulkForm((p) => ({
-          ...p,
-          trainer_id: list.some((t) => String(t.id) === String(p.trainer_id))
-            ? p.trainer_id
-            : (list[0]?.id ? String(list[0].id) : ''),
-        }));
+        if (active) setInstitutions(data.institutions || []);
       })
-      .catch(() => setEligibleTrainers([]));
-  }, [bulkForm.course_id]);
+      .catch((err) => {
+        if (!active) return;
+        const msg = getApiErrorMessage(err);
+        setError(msg);
+        toast.error(msg);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  const handleCreateInstitution = async (e) => {
+  const institutionCount = institutions.filter((i) => i.institution_type === 'institution').length;
+  const collegeCount = institutions.filter((i) => i.institution_type === 'college_management').length;
+
+  const filteredList = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return institutions.filter((item) => {
+      if (tab === 'institution' && item.institution_type !== 'institution') return false;
+      if (tab === 'college_management' && item.institution_type !== 'college_management') return false;
+      if (q) {
+        const haystack = `${item.name || ''} ${item.company_name || ''} ${item.college_name || ''} ${item.contact_person || ''} ${item.contact_email || ''} ${item.phone || ''} ${item.gst_number || ''} ${item.institution_code || ''}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [institutions, tab, search]);
+
+  const handleTypeChange = (nextType) => {
+    setForm({
+      ...INITIAL_FORM,
+      institution_type: nextType,
+    });
+  };
+
+  const handleCreate = async (e) => {
     e.preventDefault();
     setSaving(true);
     try {
-      const { data } = await api.post('/super-admin/institutions', form);
-      toast.success(data.message);
+      const fd = new FormData();
+      fd.append('institution_type', form.institution_type);
+      fd.append('contact_email', form.contact_email);
+      fd.append('phone', form.phone);
+
+      if (form.institution_type === 'institution') {
+        fd.append('company_name', form.company_name);
+        fd.append('name', form.name);
+        fd.append('gst_number', form.gst_number);
+        if (form.logo_image) {
+          fd.append('logo_image', form.logo_image);
+        }
+      } else {
+        fd.append('contact_person', form.contact_person);
+        fd.append('college_name', form.college_name);
+        if (form.id_proof) {
+          fd.append('id_proof', form.id_proof);
+        }
+      }
+
+      const { data } = await api.post('/super-admin/institutions', fd);
+      const delivery = data.email_delivery;
+      if (delivery?.sent) {
+        toast.success(data.message);
+        setEmailBanner(null);
+      } else {
+        toast.error(data.message);
+        setEmailBanner({
+          name: data.institution?.company_name || data.institution?.college_name || data.institution?.name,
+          userCode: data.institution?.user_code,
+          email: data.institution?.contact_email,
+          status: delivery?.status,
+          error: delivery?.message,
+          emailLogId: delivery?.email_log?.id,
+        });
+      }
       setCreateOpen(false);
-      setForm({ name: '', institution_type: 'college', contact_person: '', contact_email: '', phone: '', city: '', notes: '' });
+      setForm(INITIAL_FORM);
       loadData();
     } catch (err) {
       toast.error(getApiErrorMessage(err));
@@ -120,56 +150,38 @@ export function InstitutionsPage() {
     }
   };
 
-  const handleBulkProvision = async (e) => {
-    e.preventDefault();
-    const lines = bulkForm.students_csv.split('\n').map((l) => l.trim()).filter(Boolean);
-    const students = lines
-      .map((line) => {
-        const [name, email, phone] = line.split(',').map((s) => (s || '').trim());
-        return { name, email, phone };
-      })
-      .filter((s) => s.name && s.email);
-
-    if (students.length === 0) {
-      toast.error('Enter at least one student line: Name,Email,Phone');
-      return;
-    }
-
-    setSaving(true);
+  const openIdProof = async (item) => {
     try {
-      const payload = {
-        institution_id: bulkForm.institution_id ? Number(bulkForm.institution_id) : null,
-        institution_name: !bulkForm.institution_id ? bulkForm.institution_name : null,
-        institution_type: bulkForm.institution_type,
-        students,
-        course_id: bulkForm.course_id ? Number(bulkForm.course_id) : null,
-        batch_name: bulkForm.batch_name || null,
-        trainer_id: bulkForm.trainer_id ? Number(bulkForm.trainer_id) : null,
-        start_date: bulkForm.start_date || null,
-        end_date: bulkForm.end_date || null,
-        class_days: bulkForm.class_days,
-        start_time: bulkForm.start_time,
-        end_time: bulkForm.end_time,
-        timezone: bulkForm.timezone,
-        platform: bulkForm.platform,
-        meeting_url: bulkForm.meeting_url || null,
-      };
-      const { data } = await api.post('/super-admin/students/bulk', payload);
-      toast.success(data.message);
-      setBulkOpen(false);
-      loadData();
+      const res = await api.get(`/super-admin/institutions/${item.id}/id-proof`, { responseType: 'blob' });
+      const mime = res.headers?.['content-type'] || res.data?.type || 'application/pdf';
+      const url = URL.createObjectURL(res.data);
+      setProofViewer({
+        url,
+        mime,
+        title: `${item.college_name || item.name} — ${item.id_proof_name || 'College Work ID Proof'}`,
+      });
     } catch (err) {
-      toast.error(getApiErrorMessage(err));
-    } finally {
-      setSaving(false);
+      toast.error(getApiErrorMessage(err, 'Unable to open ID proof document.'));
     }
   };
 
-  const toggleDay = (day) => {
-    setBulkForm((p) => ({
-      ...p,
-      class_days: p.class_days.includes(day) ? p.class_days.filter((d) => d !== day) : [...p.class_days, day],
-    }));
+  const closeProofViewer = () => {
+    if (proofViewer?.url) URL.revokeObjectURL(proofViewer.url);
+    setProofViewer(null);
+  };
+
+  const handleResendBannerEmail = async () => {
+    if (!emailBanner?.emailLogId) return;
+    setResending(true);
+    try {
+      const { data } = await api.post(`/super-admin/email-logs/${emailBanner.emailLogId}/resend`);
+      toast.success(data.message);
+      setEmailBanner(null);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    } finally {
+      setResending(false);
+    }
   };
 
   if (loading) return <PageLoader />;
@@ -178,217 +190,288 @@ export function InstitutionsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Dashboard', to: '/super-admin/dashboard' }, { label: 'Institutions & Internships' }]}
-        title="Colleges, Internships & Direct Student Groups"
-        subtitle="Manage college partnerships, internship cohorts, bulk Student IDs, and direct Super Admin-managed batches without requiring a Vendor company."
+        breadcrumbs={[{ label: 'Dashboard', to: '/super-admin/dashboard' }, { label: 'Institutions & College Management' }]}
+        title="Institutions & College Management"
+        subtitle="Manage Institutions and College Management organizations in one place."
         actions={
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" onClick={() => setCreateOpen(true)}>
-              <Plus className="h-4 w-4" />
-              New Institution / Program
-            </Button>
-            <Button onClick={() => setBulkOpen(true)}>
-              <Users className="h-4 w-4" />
-              Create Internship Batch & Students
-            </Button>
-          </div>
+          <Button
+            onClick={() => {
+              setForm({
+                ...INITIAL_FORM,
+                institution_type: tab === 'college_management' ? 'college_management' : 'institution',
+              });
+              setCreateOpen(true);
+            }}
+          >
+            <Plus className="h-4 w-4" />
+            Add Institution / College
+          </Button>
         }
       />
 
-      {institutions.length === 0 ? (
+      <Tabs
+        activeKey={tab}
+        onChange={setTab}
+        items={[
+          { key: 'all', label: `All (${institutions.length})` },
+          { key: 'institution', label: `Institution (${institutionCount})` },
+          { key: 'college_management', label: `College Management (${collegeCount})` },
+        ]}
+      />
+
+      {emailBanner && (
+        <Card className="p-4 border-amber-300 bg-amber-50">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <MailWarning className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+              <div className="text-xs text-amber-950">
+                <p className="font-bold">
+                  "{emailBanner.name}" ({emailBanner.userCode}) was created, but login email to {emailBanner.email} did not send ({emailBanner.status}).
+                </p>
+                <p className="mt-1 text-amber-800">{emailBanner.error}</p>
+              </div>
+            </div>
+            {emailBanner.emailLogId && (
+              <Button size="sm" variant="secondary" loading={resending} onClick={handleResendBannerEmail}>
+                <RefreshCw className="h-3.5 w-3.5" /> Retry Email
+              </Button>
+            )}
+          </div>
+        </Card>
+      )}
+
+      <Card className="p-4">
+        <Input
+          icon={Search}
+          placeholder="Search by company name, college name, contact person, email, phone, or GST..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </Card>
+
+      {filteredList.length === 0 ? (
         <EmptyState
           icon={School}
-          title="No college or internship groups yet"
-          description="Create a college or internship group, or launch bulk Student & Batch onboarding directly for external learners."
+          title="No records found"
+          description="Add a new Institution or College Management entry to get started."
           action={
-            <Button onClick={() => setBulkOpen(true)}>
+            <Button onClick={() => setCreateOpen(true)}>
               <Plus className="h-4 w-4" />
-              Create Internship Batch & Students
+              Add Institution / College
             </Button>
           }
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {institutions.map((inst) => (
-            <Card key={inst.id} hover className="p-5 flex flex-col justify-between space-y-4">
-              <div className="space-y-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#11156B]">
-                      <Building className="h-5 w-5" />
+          {filteredList.map((item) => {
+            const isCollege = item.institution_type === 'college_management';
+            return (
+              <Card key={item.id} hover className="p-5 flex flex-col justify-between space-y-4">
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {!isCollege && item.logo_url ? (
+                        <img
+                          src={item.logo_url}
+                          alt={item.company_name || item.name}
+                          className="h-11 w-11 shrink-0 rounded-xl object-cover border border-[#d8dff8] bg-white"
+                        />
+                      ) : (
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#11156B]">
+                          {isCollege ? <School className="h-5 w-5" /> : <Building2 className="h-5 w-5" />}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="truncate font-bold text-[#11156B]">
+                          {isCollege ? (item.college_name || item.name) : (item.company_name || item.name)}
+                        </p>
+                        <p className="text-xs font-mono text-[#4F6BED]">
+                          {item.user_code ? `User ID: ${item.user_code}` : item.institution_code}
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="font-bold text-[#11156B]">{inst.name}</p>
-                      <p className="text-xs font-mono text-[#4F6BED]">{inst.institution_code}</p>
-                    </div>
+                    <Badge tone={isCollege ? 'navy' : 'blue'}>
+                      {isCollege ? 'College Management' : 'Institution'}
+                    </Badge>
                   </div>
-                  <Badge tone="blue" className="capitalize">{inst.institution_type}</Badge>
+
+                  <div className="rounded-xl bg-[#F8FAFF] border border-[#EDF1FE] p-3 text-xs text-slate-600 space-y-1.5">
+                    {isCollege ? (
+                      <>
+                        <p><strong className="text-[#11156B]">College Name:</strong> {item.college_name || item.name}</p>
+                        <p><strong className="text-[#11156B]">Contact Person:</strong> {item.contact_person || '—'}</p>
+                        <p><strong className="text-[#11156B]">Email:</strong> {item.contact_email || '—'}</p>
+                        <p><strong className="text-[#11156B]">Phone:</strong> {item.phone || '—'}</p>
+                      </>
+                    ) : (
+                      <>
+                        <p><strong className="text-[#11156B]">Company Name:</strong> {item.company_name || '—'}</p>
+                        <p><strong className="text-[#11156B]">Name:</strong> {item.name || '—'}</p>
+                        <p><strong className="text-[#11156B]">Email:</strong> {item.contact_email || '—'}</p>
+                        <p><strong className="text-[#11156B]">Phone:</strong> {item.phone || '—'}</p>
+                        <p><strong className="text-[#11156B]">GST Number:</strong> {item.gst_number || '—'}</p>
+                      </>
+                    )}
+                  </div>
                 </div>
 
-                <div className="text-xs text-slate-600 space-y-1">
-                  {inst.contact_person && <p>Coordinator: <strong className="text-[#11156B]">{inst.contact_person}</strong> ({inst.contact_email || inst.phone || '—'})</p>}
-                  {inst.city && <p>Location: {inst.city}</p>}
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#F8FAFF] border border-[#EDF1FE] p-3 text-xs">
-                  <div>
-                    <p className="text-slate-500">Students</p>
-                    <p className="font-display text-lg font-extrabold text-[#11156B]">{inst.students_count || 0}</p>
-                  </div>
-                  <div>
-                    <p className="text-slate-500">Batches</p>
-                    <p className="font-display text-lg font-extrabold text-[#2638A8]">{inst.batches_count || 0}</p>
-                  </div>
-                </div>
-              </div>
-
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setBulkForm((p) => ({
-                    ...p,
-                    institution_id: String(inst.id),
-                    institution_name: inst.name,
-                    batch_name: `${inst.name} Cohort`,
-                  }));
-                  setBulkOpen(true);
-                }}
-              >
-                <GraduationCap className="h-4 w-4" /> Add Students & Batch
-              </Button>
-            </Card>
-          ))}
+                {isCollege && item.has_id_proof && (
+                  <Button size="sm" variant="outline" onClick={() => openIdProof(item)}>
+                    <Eye className="h-4 w-4" />
+                    View Work ID Proof
+                  </Button>
+                )}
+              </Card>
+            );
+          })}
         </div>
       )}
 
-      {/* Create Institution Modal */}
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create College / Internship Group" maxWidth="max-w-lg">
-        <form onSubmit={handleCreateInstitution} className="space-y-3.5">
-          <Input label="Institution / Program Name" placeholder="e.g. Anna University Python Internship" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-          <div className="grid grid-cols-2 gap-3">
-            <Select label="Program Type" value={form.institution_type} onChange={(e) => setForm({ ...form, institution_type: e.target.value })}>
-              <option value="college">College</option>
-              <option value="internship">Internship Program</option>
-              <option value="campus">Campus Drive</option>
-              <option value="program">Direct Cohort</option>
-            </Select>
-            <Input label="City / Region" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <Input label="Coordinator Name" value={form.contact_person} onChange={(e) => setForm({ ...form, contact_person: e.target.value })} />
-            <Input label="Coordinator Email" type="email" value={form.contact_email} onChange={(e) => setForm({ ...form, contact_email: e.target.value })} />
-          </div>
-          <Input label="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-          <Textarea label="Notes" rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-          <div className="flex justify-end gap-2">
+      {/* Create Institution / College Management Modal */}
+      <Modal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="Add Institution / College Management"
+        maxWidth="max-w-lg"
+      >
+        <form onSubmit={handleCreate} className="space-y-3.5">
+          <Select
+            label="Select Type"
+            value={form.institution_type}
+            onChange={(e) => handleTypeChange(e.target.value)}
+            required
+          >
+            <option value="institution">Institution</option>
+            <option value="college_management">College Management</option>
+          </Select>
+
+          {form.institution_type === 'institution' ? (
+            <>
+              <Input
+                label="Company Name"
+                placeholder="e.g. Acme Learning Pvt Ltd"
+                value={form.company_name}
+                onChange={(e) => setForm({ ...form, company_name: e.target.value })}
+                required
+              />
+              <Input
+                label="Name"
+                placeholder="e.g. Karthik Rajan"
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                required
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="Email"
+                  type="email"
+                  placeholder="contact@company.com"
+                  value={form.contact_email}
+                  onChange={(e) => setForm({ ...form, contact_email: e.target.value })}
+                  required
+                />
+                <Input
+                  label="Phone Number"
+                  placeholder="+91 98400 12345"
+                  value={form.phone}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  required
+                />
+              </div>
+              <Input
+                label="GST Number"
+                placeholder="e.g. 33AABCU9603R1ZM"
+                value={form.gst_number}
+                onChange={(e) => setForm({ ...form, gst_number: e.target.value })}
+                required
+              />
+              <div>
+                <label className="block text-xs font-medium text-[#171A35] mb-1">Logo Image (Optional)</label>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                  onChange={(e) => setForm({ ...form, logo_image: e.target.files?.[0] || null })}
+                  className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#EEF2FF] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#2638A8] hover:file:bg-[#E2E7FB]"
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <Input
+                label="College Name"
+                placeholder="e.g. Anna University, Chennai"
+                value={form.college_name}
+                onChange={(e) => setForm({ ...form, college_name: e.target.value })}
+                required
+              />
+              <Input
+                label="Contact Person Name"
+                placeholder="e.g. Dr. Meenakshi Sundaram"
+                value={form.contact_person}
+                onChange={(e) => setForm({ ...form, contact_person: e.target.value })}
+                required
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="Email"
+                  type="email"
+                  placeholder="hod@college.edu.in"
+                  value={form.contact_email}
+                  onChange={(e) => setForm({ ...form, contact_email: e.target.value })}
+                  required
+                />
+                <Input
+                  label="Phone Number"
+                  placeholder="+91 94430 55667"
+                  value={form.phone}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#171A35] mb-1">
+                  College Work ID Proof <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.doc,.docx"
+                  onChange={(e) => setForm({ ...form, id_proof: e.target.files?.[0] || null })}
+                  required
+                  className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#EEF2FF] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#2638A8] hover:file:bg-[#E2E7FB]"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Upload staff/faculty ID card or authorization letter (PDF, JPG, PNG, DOC, DOCX up to 10 MB).
+                </p>
+              </div>
+            </>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
             <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
-            <Button type="submit" loading={saving}>Create Group</Button>
+            <Button type="submit" loading={saving}>Save</Button>
           </div>
         </form>
       </Modal>
 
-      {/* Bulk College / Internship Students + Batch Provisioning Modal */}
+      {/* College Work ID Proof Viewer Modal */}
       <Modal
-        open={bulkOpen}
-        onClose={() => setBulkOpen(false)}
-        title="Bulk Create Students & Internship Batch"
-        subtitle="Creates Student IDs, emails setup credentials, creates the Batch, assigns a qualified Trainer, and schedules classes."
-        maxWidth="max-w-3xl"
+        open={Boolean(proofViewer)}
+        onClose={closeProofViewer}
+        title={proofViewer?.title || 'College Work ID Proof'}
+        maxWidth="max-w-4xl"
       >
-        <form onSubmit={handleBulkProvision} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Select
-              label="Institution / Internship Group (Optional)"
-              value={bulkForm.institution_id}
-              onChange={(e) => setBulkForm({ ...bulkForm, institution_id: e.target.value })}
-            >
-              <option value="">Direct PCS Program / Create Inline</option>
-              {institutions.map((i) => (
-                <option key={i.id} value={i.id}>{i.name} ({i.institution_code})</option>
-              ))}
-            </Select>
-            {!bulkForm.institution_id && (
-              <Input
-                label="New Program / College Name (Optional)"
-                placeholder="e.g. Winter Python Internship 2026"
-                value={bulkForm.institution_name}
-                onChange={(e) => setBulkForm({ ...bulkForm, institution_name: e.target.value })}
-              />
+        {proofViewer && (
+          <div className="space-y-3">
+            {proofViewer.mime?.startsWith('image/') ? (
+              <img src={proofViewer.url} alt={proofViewer.title} className="max-h-[70vh] mx-auto rounded-xl border border-[#E2E7FB]" />
+            ) : (
+              <iframe title={proofViewer.title} src={proofViewer.url} className="h-[70vh] w-full rounded-xl border border-[#E2E7FB]" />
             )}
-          </div>
-
-          <Textarea
-            label="Students List (One per line: Full Name, Email, Phone)"
-            rows={5}
-            value={bulkForm.students_csv}
-            onChange={(e) => setBulkForm({ ...bulkForm, students_csv: e.target.value })}
-            required
-          />
-
-          <div className="rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] p-4 space-y-3">
-            <p className="text-xs font-bold text-[#11156B]">Batch, Course & Qualified Trainer Allocation</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Select label="Course" value={bulkForm.course_id} onChange={(e) => setBulkForm({ ...bulkForm, course_id: e.target.value })} required>
-                {courses.map((c) => (
-                  <option key={c.id} value={c.id}>{c.title} ({c.course_code || ''})</option>
-                ))}
-              </Select>
-              <Input
-                label="New Batch Name"
-                placeholder="e.g. College Python Internship Batch 1"
-                value={bulkForm.batch_name}
-                onChange={(e) => setBulkForm({ ...bulkForm, batch_name: e.target.value })}
-                required
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <Select label="Course-Eligible Trainer" value={bulkForm.trainer_id} onChange={(e) => setBulkForm({ ...bulkForm, trainer_id: e.target.value })} required>
-                <option value="">Select qualified trainer...</option>
-                {eligibleTrainers.map((t) => (
-                  <option key={t.id} value={t.id}>{t.name} ({t.user_code})</option>
-                ))}
-              </Select>
-              <Input label="Start Date" type="date" value={bulkForm.start_date} onChange={(e) => setBulkForm({ ...bulkForm, start_date: e.target.value })} required />
-              <Input label="End Date" type="date" value={bulkForm.end_date} onChange={(e) => setBulkForm({ ...bulkForm, end_date: e.target.value })} />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <Input label="Start Time" type="time" value={bulkForm.start_time} onChange={(e) => setBulkForm({ ...bulkForm, start_time: e.target.value })} />
-              <Input label="End Time" type="time" value={bulkForm.end_time} onChange={(e) => setBulkForm({ ...bulkForm, end_time: e.target.value })} />
-              <Select label="Platform" value={bulkForm.platform} onChange={(e) => setBulkForm({ ...bulkForm, platform: e.target.value })}>
-                <option value="zoom">Zoom</option>
-                <option value="google_meet">Google Meet</option>
-              </Select>
-            </div>
-
-            <Input label="Class Meeting Link (Optional)" placeholder="https://zoom.us/j/... or https://meet.google.com/..." value={bulkForm.meeting_url} onChange={(e) => setBulkForm({ ...bulkForm, meeting_url: e.target.value })} />
-
-            <div>
-              <label className="block text-xs font-semibold text-[#171A35] mb-1">Class Days</label>
-              <div className="flex flex-wrap gap-1.5">
-                {WEEK_DAYS.map((day) => (
-                  <button
-                    key={day}
-                    type="button"
-                    onClick={() => toggleDay(day)}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold border cursor-pointer ${
-                      bulkForm.class_days.includes(day) ? 'bg-[#2638A8] text-white border-[#2638A8]' : 'bg-white text-slate-600 border-[#d8dff8]'
-                    }`}
-                  >
-                    {day}
-                  </button>
-                ))}
-              </div>
+            <div className="flex justify-end">
+              <Button variant="outline" onClick={closeProofViewer}>Close Preview</Button>
             </div>
           </div>
-
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setBulkOpen(false)}>Cancel</Button>
-            <Button type="submit" loading={saving}>Create Students & Batch</Button>
-          </div>
-        </form>
+        )}
       </Modal>
     </div>
   );

@@ -12,7 +12,9 @@ use App\Models\BatchNote;
 use App\Models\Certificate;
 use App\Models\ClassCompletionUpdate;
 use App\Models\Course;
+use App\Models\CourseDiscussion;
 use App\Models\DailyTask;
+use App\Models\DiscussionMessage;
 use App\Models\Enrollment;
 use App\Models\Lesson;
 use App\Models\LessonProgress;
@@ -43,11 +45,13 @@ class LearningActivityController extends Controller
         $batchId = $request->integer('batch_id') ?: null;
 
         $query = LiveClass::with([
-            'course:id,title,course_code',
-            'batch:id,name,batch_code',
+            'course:id,title,course_code,category_id',
+            'course.category:id,name',
+            'batch:id,name,batch_code,course_id',
             'trainer:id,user_code,name',
             'replacementTrainer:id,user_code,name',
-            'lesson:id,title,day_number',
+            'lesson:id,title,day_number,topics,subtopics,learning_objectives,duration_minutes,course_id',
+            'lesson.course:id,title',
             'company:id,company_name',
         ]);
 
@@ -99,6 +103,71 @@ class LearningActivityController extends Controller
             $arr = $lc->toArray();
             $access = $lc->accessState();
             $arr['access_state'] = $access;
+
+            $effectiveLesson = $lc->lesson;
+            if (! $effectiveLesson && $lc->course?->category_id) {
+                $catCourseIds = Course::where('category_id', $lc->course->category_id)->orderBy('id')->pluck('id');
+                $completedIds = $lc->batch_id
+                    ? LiveClass::where('batch_id', $lc->batch_id)
+                        ->whereNotNull('lesson_id')
+                        ->where(fn ($q) => $q->where('topic_completed', true)->orWhere('status', 'completed'))
+                        ->pluck('lesson_id')
+                        ->all()
+                    : [];
+                $orderedLessons = Lesson::with('course:id,title')
+                    ->whereIn('course_id', $catCourseIds)
+                    ->orderBy('course_id')
+                    ->orderByRaw('COALESCE(day_number, sort_order, id) ASC')
+                    ->get();
+                $effectiveLesson = $orderedLessons->first(fn ($l) => ! in_array($l->id, $completedIds, true)) ?? $orderedLessons->first();
+            }
+
+            $categoryCourses = $lc->course?->category_id
+                ? Course::where('category_id', $lc->course->category_id)->orderBy('id')->get(['id', 'title', 'total_days'])
+                : collect();
+
+            $moduleNumber = null;
+            if ($effectiveLesson && $categoryCourses->isNotEmpty()) {
+                $idx = $categoryCourses->search(fn ($c) => (int) $c->id === (int) $effectiveLesson->course_id);
+                if ($idx !== false) {
+                    $moduleNumber = $idx + 1;
+                }
+            }
+
+            $notesQuery = BatchNote::with('trainer:id,name')
+                ->where(function ($q) use ($lc, $effectiveLesson) {
+                    $q->where('live_class_id', $lc->id);
+                    if ($lc->batch_id && $effectiveLesson) {
+                        $q->orWhere(fn ($sub) => $sub->where('batch_id', $lc->batch_id)->where('lesson_id', $effectiveLesson->id));
+                    }
+                })
+                ->latest()
+                ->get()
+                ->map(fn (BatchNote $n) => [
+                    'id' => $n->id,
+                    'title' => $n->title,
+                    'content' => $n->content,
+                    'has_file' => (bool) $n->file_path,
+                    'file_name' => $n->file_name,
+                    'file_mime' => $n->file_mime,
+                    'trainer_name' => $n->trainer?->name,
+                    'created_at' => $n->created_at,
+                ]);
+
+            $subtopics = array_values(array_filter([
+                ...(is_array($effectiveLesson?->topics) ? $effectiveLesson->topics : []),
+                ...(is_array($effectiveLesson?->subtopics) ? $effectiveLesson->subtopics : []),
+            ]));
+
+            $arr['category_name'] = $lc->course?->category?->name;
+            $arr['category_courses'] = $categoryCourses->values();
+            $arr['current_module_title'] = $effectiveLesson?->course?->title ?? $lc->course?->title;
+            $arr['current_module_number'] = $moduleNumber;
+            $arr['current_day_number'] = $effectiveLesson?->day_number;
+            $arr['current_topic_title'] = $lc->topic_title ?? $effectiveLesson?->title ?? $lc->title;
+            $arr['current_topics'] = $subtopics;
+            $arr['effective_lesson_id'] = $effectiveLesson?->id;
+            $arr['batch_notes'] = $notesQuery;
 
             if ($user->isStudent()) {
                 $rec = $attMap[$lc->id] ?? null;
@@ -165,12 +234,6 @@ class LearningActivityController extends Controller
 
         $timezone = $data['timezone'] ?? ($batch->timezone ?? 'Asia/Kolkata');
         $scheduledLocal = Carbon::parse($data['scheduled_at'], $timezone);
-        if (! LiveClass::isWeekendInTimezone($scheduledLocal, $timezone)) {
-            return response()->json([
-                'message' => 'Classes can only be scheduled on Saturday and Sunday (Monday to Friday are not allowed).',
-                'errors' => ['scheduled_at' => ['Only Saturday and Sunday class sessions are permitted.']],
-            ], 422);
-        }
 
         $scheduledAt = $scheduledLocal->copy()->utc();
         if (! empty($data['end_time'])) {
@@ -247,11 +310,6 @@ class LearningActivityController extends Controller
         $newDuration = (int) ($data['duration_minutes'] ?? $liveClass->duration_minutes ?? 60);
 
         if ($data['status'] === 'rescheduled' && ! empty($data['scheduled_at'])) {
-            if (! LiveClass::isWeekendInTimezone($newScheduledAt, $timezone)) {
-                return response()->json([
-                    'message' => 'Rescheduled classes must fall on Saturday or Sunday.',
-                ], 422);
-            }
             if (! empty($data['meeting_url'])) {
                 if (! $this->isValidMeetingUrl($liveClass->platform, $data['meeting_url'])) {
                     return response()->json(['message' => 'Invalid meeting URL for platform ' . $liveClass->platform . '.'], 422);
@@ -262,12 +320,6 @@ class LearningActivityController extends Controller
             } elseif ($liveClass->scheduled_at && $liveClass->scheduled_at->isPast()) {
                 return response()->json(['message' => 'Please provide a new separate meeting link for the rescheduled session.'], 422);
             }
-        }
-
-        if (! empty($data['replacement_scheduled_at']) && ! LiveClass::isWeekendInTimezone($data['replacement_scheduled_at'], $timezone)) {
-            return response()->json([
-                'message' => 'Makeup / replacement class sessions must fall on Saturday or Sunday.',
-            ], 422);
         }
 
         $updates = [
@@ -429,7 +481,7 @@ class LearningActivityController extends Controller
     public function completeSession(Request $request, LiveClass $liveClass): JsonResponse
     {
         $user = $request->user()->load('role');
-        $liveClass->loadMissing(['course', 'batch', 'lesson']);
+        $liveClass->loadMissing(['course.category', 'batch', 'lesson']);
         $allowed = TenantAccessService::canTeachOrManageActivity($user, $liveClass->course, $liveClass->batch);
         if (! $allowed) {
             return response()->json(['message' => 'Forbidden.'], 403);
@@ -467,10 +519,11 @@ class LearningActivityController extends Controller
         ]);
 
         $enrollments = Enrollment::with('user')
-            ->where('course_id', $liveClass->course_id)
             ->when($liveClass->batch_id, fn ($q) => $q->where('batch_id', $liveClass->batch_id))
+            ->when(! $liveClass->batch_id, fn ($q) => $q->where('course_id', $liveClass->course_id))
             ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
             ->get()
+            ->unique('user_id')
             ->keyBy('user_id');
 
         $notesFilePath = null;
@@ -540,6 +593,10 @@ class LearningActivityController extends Controller
 
             if (! empty($data['note_title']) || $notesFilePath) {
                 if ($liveClass->batch_id) {
+                    $dayLabel = ! empty($classUpdate->day_number) ? "Day {$classUpdate->day_number}" : 'Class';
+                    $noteTitle = $data['note_title'] ?: "{$dayLabel} Notes — {$classUpdate->topic_covered}";
+                    $noteContent = $data['note_content'] ?: $summaryText;
+
                     BatchNote::create([
                         'company_id' => $liveClass->company_id,
                         'batch_id' => $liveClass->batch_id,
@@ -547,12 +604,33 @@ class LearningActivityController extends Controller
                         'lesson_id' => $liveClass->lesson_id,
                         'live_class_id' => $liveClass->id,
                         'trainer_id' => $user->id,
-                        'title' => $data['note_title'] ?? ('Class Notes — ' . ($liveClass->topic_title ?? $liveClass->title)),
-                        'content' => $data['note_content'] ?? $summaryText,
+                        'title' => $noteTitle,
+                        'content' => $noteContent,
                         'resource_url' => $data['note_url'] ?? null,
                         'file_path' => $notesFilePath,
                         'file_name' => $notesFileName,
                         'file_mime' => $notesFileMime,
+                    ]);
+
+                    // Share the Trainer's uploaded Day + Topic note/document straight into Batch Group Chat (View-Only)
+                    $discussion = CourseDiscussion::firstOrCreate(
+                        ['course_id' => $liveClass->course_id, 'batch_id' => $liveClass->batch_id],
+                        [
+                            'company_id' => $liveClass->company_id,
+                            'title' => ($liveClass->course?->category?->name ?? $liveClass->course?->title) . " · {$liveClass->batch?->name}",
+                            'is_locked' => false,
+                        ]
+                    );
+                    DiscussionMessage::create([
+                        'discussion_id' => $discussion->id,
+                        'user_id' => $user->id,
+                        'lesson_id' => $liveClass->lesson_id,
+                        'message_type' => 'resource',
+                        'body' => "{$dayLabel} Topic Notes Shared: {$classUpdate->topic_covered}\n{$noteContent}",
+                        'resource_url' => $data['note_url'] ?? null,
+                        'attachment_path' => $notesFilePath,
+                        'attachment_name' => $notesFileName,
+                        'reactions' => [],
                     ]);
                 }
             }
@@ -692,10 +770,11 @@ class LearningActivityController extends Controller
         }
 
         $enrollments = Enrollment::with('user')
-            ->where('course_id', $classUpdate->course_id)
             ->when($classUpdate->batch_id, fn ($q) => $q->where('batch_id', $classUpdate->batch_id))
+            ->when(! $classUpdate->batch_id, fn ($q) => $q->where('course_id', $classUpdate->course_id))
             ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
             ->get()
+            ->unique('user_id')
             ->keyBy('user_id');
 
         $markTopic = $data['mark_topic_completed'] ?? ($classUpdate->completion_status !== 'partial');
@@ -709,7 +788,7 @@ class LearningActivityController extends Controller
             ]);
 
             if ($liveClass) {
-                $this->applyConfirmedSessionCompletion($liveClass, $enrollments, (bool) $markTopic, $classUpdate->class_summary);
+                $this->applyConfirmedSessionCompletion($liveClass, $enrollments, (bool) $markTopic, $classUpdate->class_summary, $admin->id);
             }
         });
 
@@ -733,7 +812,7 @@ class LearningActivityController extends Controller
         ]);
     }
 
-    private function applyConfirmedSessionCompletion(LiveClass $liveClass, $enrollments, bool $markTopic, string $summaryText): void
+    private function applyConfirmedSessionCompletion(LiveClass $liveClass, $enrollments, bool $markTopic, string $summaryText, ?int $actorUserId = null): void
     {
         $liveClass->update([
             'status' => 'completed',
@@ -745,7 +824,7 @@ class LearningActivityController extends Controller
         if ($markTopic && $liveClass->lesson_id) {
             foreach ($enrollments as $en) {
                 $att = Attendance::where('live_class_id', $liveClass->id)->where('student_id', $en->user_id)->first();
-                if ($att && $att->status === 'absent') {
+                if ($att && in_array($att->status, ['absent', 'approved_leave'], true)) {
                     continue;
                 }
                 LessonProgress::updateOrCreate(
@@ -761,9 +840,101 @@ class LearningActivityController extends Controller
                     ]
                 );
                 if ($en->user) {
-                    CertificateService::evaluateAndIssue($en->user, $liveClass->course, $en);
+                    $courseEnrollment = (int) $en->course_id === (int) $liveClass->course_id
+                        ? $en
+                        : (Enrollment::where('user_id', $en->user_id)->where('course_id', $liveClass->course_id)->first() ?? $en);
+                    CertificateService::evaluateAndIssue($en->user, $liveClass->course, $courseEnrollment);
                 }
             }
+        }
+
+        // Automatically generate and share daily topic summary document in the Batch Group Chat & Batch Notes
+        if ($liveClass->batch_id) {
+            $liveClass->loadMissing(['course.category', 'batch', 'lesson', 'trainer', 'replacementTrainer']);
+            $dayNum = $liveClass->lesson?->day_number;
+            $topicName = $liveClass->lesson?->title ?? $liveClass->topic_title ?? $liveClass->title;
+            $subtopics = array_filter([
+                ...(is_array($liveClass->lesson?->topics) ? $liveClass->lesson->topics : []),
+                ...(is_array($liveClass->lesson?->subtopics) ? $liveClass->lesson->subtopics : []),
+            ]);
+            $trainerName = $liveClass->replacementTrainer?->name ?? $liveClass->trainer?->name ?? 'Trainer';
+            $catOrCourse = $liveClass->course?->category?->name
+                ? "{$liveClass->course->category->name} — {$liveClass->course->title}"
+                : ($liveClass->course?->title ?? 'Course');
+            $dayLabel = $dayNum ? "Day {$dayNum}" : 'Session';
+
+            $summaryLines = [
+                'PCS LearnSphere — Daily Class Topics Summary',
+                str_repeat('=', 48),
+                "Batch: {$liveClass->batch?->name} ({$liveClass->batch?->batch_code})",
+                "Program / Module: {$catOrCourse}",
+                "{$dayLabel}: {$topicName}",
+                "Trainer: {$trainerName}",
+                'Date: ' . ($liveClass->scheduled_at ? $liveClass->scheduled_at->copy()->timezone($liveClass->timezone ?? 'Asia/Kolkata')->format('d M Y, h:i A') : now()->format('d M Y')),
+                '',
+            ];
+            if (! empty($subtopics)) {
+                $summaryLines[] = 'Topics Covered:';
+                foreach ($subtopics as $st) {
+                    $summaryLines[] = '  - ' . $st;
+                }
+                $summaryLines[] = '';
+            }
+            if (! empty($liveClass->lesson?->learning_objectives)) {
+                $summaryLines[] = 'Learning Objectives:';
+                $summaryLines[] = $liveClass->lesson->learning_objectives;
+                $summaryLines[] = '';
+            }
+            $summaryLines[] = 'Class Summary:';
+            $summaryLines[] = $summaryText ?: 'Session completed successfully.';
+
+            $summaryDocContent = implode("\n", $summaryLines);
+            $summaryPath = "batch_summaries/session-summary-{$liveClass->id}.txt";
+            $summaryFileName = 'Day-' . ($dayNum ?: $liveClass->id) . '-Topic-Summary.txt';
+            Storage::disk('local')->put($summaryPath, $summaryDocContent);
+
+            $senderId = $liveClass->replacement_trainer_id ?? $liveClass->trainer_id ?? $actorUserId ?? 1;
+            $noteTitle = "{$dayLabel} Summary — {$topicName}";
+
+            BatchNote::firstOrCreate(
+                ['batch_id' => $liveClass->batch_id, 'live_class_id' => $liveClass->id, 'title' => $noteTitle],
+                [
+                    'company_id' => $liveClass->company_id,
+                    'course_id' => $liveClass->course_id,
+                    'lesson_id' => $liveClass->lesson_id,
+                    'trainer_id' => $senderId,
+                    'content' => $summaryDocContent,
+                    'file_path' => $summaryPath,
+                    'file_name' => $summaryFileName,
+                    'file_mime' => 'text/plain',
+                ]
+            );
+
+            $discussion = CourseDiscussion::firstOrCreate(
+                ['course_id' => $liveClass->course_id, 'batch_id' => $liveClass->batch_id],
+                [
+                    'company_id' => $liveClass->company_id,
+                    'title' => "{$liveClass->course?->title} · {$liveClass->batch?->name}",
+                    'is_locked' => false,
+                ]
+            );
+
+            $chatBody = "{$dayLabel} Class Completed — {$topicName}\n"
+                . (! empty($subtopics) ? 'Topics: ' . implode(', ', $subtopics) . "\n" : '')
+                . ($summaryText ?: 'Session summary attached (view-only).');
+
+            DiscussionMessage::firstOrCreate(
+                ['discussion_id' => $discussion->id, 'attachment_path' => $summaryPath],
+                [
+                    'user_id' => $senderId,
+                    'lesson_id' => $liveClass->lesson_id,
+                    'message_type' => 'announcement',
+                    'body' => $chatBody,
+                    'attachment_path' => $summaryPath,
+                    'attachment_name' => $summaryFileName,
+                    'reactions' => [],
+                ]
+            );
         }
     }
 

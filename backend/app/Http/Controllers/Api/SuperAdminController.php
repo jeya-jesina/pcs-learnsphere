@@ -99,7 +99,7 @@ class SuperAdminController extends Controller
             ? $request->file('company_logo')->store('company_logos', 'public')
             : null;
 
-        $tempPassword = Str::random(10) . '@9A';
+        $tempPassword = CodeGeneratorService::properPassword($data['company_name']);
 
         [$company, $vendorAdmin] = DB::transaction(function () use ($data, $vendorRole, $logoPath, $tempPassword) {
             $vendorCode = CodeGeneratorService::vendorCode();
@@ -280,7 +280,7 @@ class SuperAdminController extends Controller
 
         $admin = $request->user();
         $vendorRole = Role::where('name', Role::VENDOR)->firstOrFail();
-        $tempPassword = Str::random(10) . '@9A';
+        $tempPassword = CodeGeneratorService::properPassword($company->company_name);
 
         [$company, $vendorAdmin] = DB::transaction(function () use ($company, $admin, $vendorRole, $tempPassword) {
             $vendorCode = $company->vendor_code ?: CodeGeneratorService::vendorCode();
@@ -438,15 +438,254 @@ class SuperAdminController extends Controller
 
     public function institutions(): JsonResponse
     {
-        $institutions = Institution::withCount(['students', 'batches'])
+        $institutions = Institution::with(['adminUser.company:id,vendor_code'])
+            ->withCount(['students', 'batches'])
             ->latest()
-            ->get();
+            ->get()
+            ->map(function (Institution $inst) {
+                return [
+                    ...$inst->toArray(),
+                    'user_code' => $inst->adminUser?->user_code,
+                    'vendor_code' => $inst->adminUser?->company?->vendor_code,
+                    'logo_url' => $inst->logo_path ? url('/api/storage/' . ltrim($inst->logo_path, '/')) : null,
+                    'has_id_proof' => (bool) $inst->id_proof_path,
+                    'id_proof_url' => $inst->id_proof_path ? url("/api/super-admin/institutions/{$inst->id}/id-proof") : null,
+                ];
+            });
 
         return response()->json(['institutions' => $institutions]);
     }
 
     public function storeInstitution(Request $request): JsonResponse
     {
+        $type = $request->input('institution_type');
+
+        if ($type === 'institution') {
+            $data = $request->validate([
+                'institution_type' => ['required', Rule::in(['institution'])],
+                'company_name' => ['required', 'string', 'max:255'],
+                'contact_email' => ['required', 'email', 'max:255', 'unique:users,email', 'unique:companies,company_email'],
+                'phone' => ['required', 'string', 'max:40'],
+                'gst_number' => ['required', 'string', 'max:50'],
+                'name' => ['required', 'string', 'max:255'],
+                'logo_image' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp,svg', 'max:2048'],
+            ], [
+                'contact_email.unique' => 'This email address is already registered with another account.',
+            ]);
+
+            $logoPath = $request->hasFile('logo_image')
+                ? $request->file('logo_image')->store('institution_logos', 'public')
+                : null;
+
+            $vendorRole = Role::where('name', Role::VENDOR)->firstOrFail();
+            $plainPassword = CodeGeneratorService::properPassword($data['company_name']);
+            $email = strtolower(trim($data['contact_email']));
+
+            [$institution, $company, $adminUser] = DB::transaction(function () use ($data, $logoPath, $vendorRole, $plainPassword, $email, $request) {
+                $institution = Institution::create([
+                    'institution_code' => CodeGeneratorService::institutionCode(),
+                    'name' => trim($data['name']),
+                    'company_name' => trim($data['company_name']),
+                    'institution_type' => 'institution',
+                    'contact_email' => $email,
+                    'phone' => trim($data['phone']),
+                    'gst_number' => strtoupper(trim($data['gst_number'])),
+                    'logo_path' => $logoPath,
+                    'status' => 'active',
+                    'created_by' => $request->user()->id,
+                ]);
+
+                $vendorCode = CodeGeneratorService::vendorCode();
+                $company = Company::create([
+                    'vendor_code' => $vendorCode,
+                    'company_name' => trim($data['company_name']),
+                    'company_email' => $email,
+                    'company_logo' => $logoPath,
+                    'company_type' => 'vendor',
+                    'organization_type' => 'Institution',
+                    'subscription_status' => 'active',
+                    'status' => 'active',
+                    'contact_person' => trim($data['name']),
+                    'phone' => trim($data['phone']),
+                    'gst_number' => strtoupper(trim($data['gst_number'])),
+                    'brand_color' => '#2638A8',
+                ]);
+
+                $adminUser = User::create([
+                    'user_code' => CodeGeneratorService::institutionUserCode('institution'),
+                    'company_id' => $company->id,
+                    'management_type' => 'institution',
+                    'institution_id' => $institution->id,
+                    'role_id' => $vendorRole->id,
+                    'name' => trim($data['name']),
+                    'email' => $email,
+                    'phone' => trim($data['phone']),
+                    'job_title' => 'Institution Administrator',
+                    'password' => Hash::make($plainPassword),
+                    'status' => 'active',
+                    'must_change_password' => false,
+                    'email_verified_at' => now(),
+                ]);
+
+                return [$institution, $company, $adminUser];
+            });
+
+            $loginUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/') . '/login';
+            $emailResult = TenantAccessService::sendMailSafe(
+                $adminUser->email,
+                new PlatformNotificationMail(
+                    mailSubject: "PCS LearnSphere — Institution Login Credentials ({$adminUser->user_code})",
+                    recipientName: $adminUser->name,
+                    heading: 'Your Institution Account is Ready',
+                    lines: [
+                        "Your institution {$institution->company_name} has been registered on PCS LearnSphere.",
+                        "Use the User ID (or Vendor ID) and Password below to sign in on the Vendor login tab.",
+                    ],
+                    actionLabel: 'Sign In to PCS LearnSphere',
+                    actionUrl: $loginUrl,
+                    highlightBox: "User ID: {$adminUser->user_code}\nVendor ID: {$company->vendor_code}\nPassword: {$plainPassword}\nLogin URL: {$loginUrl}"
+                ),
+                'institution_created',
+                [
+                    'company_id' => $company->id,
+                    'recipient_user_id' => $adminUser->id,
+                    'related_type' => Institution::class,
+                    'related_id' => $institution->id,
+                ]
+            );
+
+            AuditLogService::record('institution.created', "Institution '{$institution->company_name}' ({$institution->institution_code}) created and credentials mailed to {$adminUser->email}.", $request->user()->id, $company->id, Institution::class, $institution->id, ['user_code' => $adminUser->user_code, 'email_status' => $emailResult['status']], $request);
+
+            return response()->json([
+                'message' => $emailResult['sent']
+                    ? "Institution created. User ID ({$adminUser->user_code}) & Password emailed to {$adminUser->email}."
+                    : "Institution created ({$adminUser->user_code}), but email delivery needs attention: " . ($emailResult['message'] ?? 'Check Email Logs.'),
+                'email_delivery' => $emailResult,
+                'institution' => [
+                    ...$institution->toArray(),
+                    'user_code' => $adminUser->user_code,
+                    'vendor_code' => $company->vendor_code,
+                    'logo_url' => $institution->logo_path ? url('/api/storage/' . ltrim($institution->logo_path, '/')) : null,
+                    'has_id_proof' => false,
+                    'id_proof_url' => null,
+                ],
+            ], 201);
+        }
+
+        if ($type === 'college_management') {
+            $data = $request->validate([
+                'institution_type' => ['required', Rule::in(['college_management'])],
+                'contact_person' => ['required', 'string', 'max:255'],
+                'contact_email' => ['required', 'email', 'max:255', 'unique:users,email', 'unique:companies,company_email'],
+                'phone' => ['required', 'string', 'max:40'],
+                'college_name' => ['required', 'string', 'max:255'],
+                'id_proof' => ['required', 'file', 'mimes:pdf,png,jpg,jpeg,doc,docx', 'max:10240'],
+            ], [
+                'contact_email.unique' => 'This email address is already registered with another account.',
+                'id_proof.required' => 'Please upload the college work ID proof for the contact person.',
+            ]);
+
+            $proofFile = $request->file('id_proof');
+            $proofPath = $proofFile->store('institution_id_proofs', 'local');
+            $proofName = $proofFile->getClientOriginalName();
+
+            $vendorRole = Role::where('name', Role::VENDOR)->firstOrFail();
+            $plainPassword = CodeGeneratorService::properPassword($data['college_name']);
+            $email = strtolower(trim($data['contact_email']));
+
+            [$institution, $company, $adminUser] = DB::transaction(function () use ($data, $proofPath, $proofName, $vendorRole, $plainPassword, $email, $request) {
+                $institution = Institution::create([
+                    'institution_code' => CodeGeneratorService::institutionCode(),
+                    'name' => trim($data['college_name']),
+                    'college_name' => trim($data['college_name']),
+                    'institution_type' => 'college_management',
+                    'contact_person' => trim($data['contact_person']),
+                    'contact_email' => $email,
+                    'phone' => trim($data['phone']),
+                    'id_proof_path' => $proofPath,
+                    'id_proof_name' => $proofName,
+                    'status' => 'active',
+                    'created_by' => $request->user()->id,
+                ]);
+
+                $vendorCode = CodeGeneratorService::vendorCode();
+                $company = Company::create([
+                    'vendor_code' => $vendorCode,
+                    'company_name' => trim($data['college_name']),
+                    'company_email' => $email,
+                    'company_type' => 'vendor',
+                    'organization_type' => 'College',
+                    'subscription_status' => 'active',
+                    'status' => 'active',
+                    'contact_person' => trim($data['contact_person']),
+                    'phone' => trim($data['phone']),
+                    'proof_document_path' => $proofPath,
+                    'proof_document_name' => $proofName,
+                    'brand_color' => '#2638A8',
+                ]);
+
+                $adminUser = User::create([
+                    'user_code' => CodeGeneratorService::institutionUserCode('college_management'),
+                    'company_id' => $company->id,
+                    'management_type' => 'institution',
+                    'institution_id' => $institution->id,
+                    'role_id' => $vendorRole->id,
+                    'name' => trim($data['contact_person']),
+                    'email' => $email,
+                    'phone' => trim($data['phone']),
+                    'college_name' => trim($data['college_name']),
+                    'job_title' => 'College Management Coordinator',
+                    'password' => Hash::make($plainPassword),
+                    'status' => 'active',
+                    'must_change_password' => false,
+                    'email_verified_at' => now(),
+                ]);
+
+                return [$institution, $company, $adminUser];
+            });
+
+            $loginUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/') . '/login';
+            $emailResult = TenantAccessService::sendMailSafe(
+                $adminUser->email,
+                new PlatformNotificationMail(
+                    mailSubject: "PCS LearnSphere — College Management Login Credentials ({$adminUser->user_code})",
+                    recipientName: $adminUser->name,
+                    heading: 'Your College Management Account is Ready',
+                    lines: [
+                        "Your college {$institution->college_name} has been registered on PCS LearnSphere.",
+                        "Use the User ID (or Vendor ID) and Password below to sign in on the Vendor login tab.",
+                    ],
+                    actionLabel: 'Sign In to PCS LearnSphere',
+                    actionUrl: $loginUrl,
+                    highlightBox: "User ID: {$adminUser->user_code}\nVendor ID: {$company->vendor_code}\nPassword: {$plainPassword}\nLogin URL: {$loginUrl}"
+                ),
+                'college_management_created',
+                [
+                    'company_id' => $company->id,
+                    'recipient_user_id' => $adminUser->id,
+                    'related_type' => Institution::class,
+                    'related_id' => $institution->id,
+                ]
+            );
+
+            AuditLogService::record('institution.created', "College Management '{$institution->college_name}' ({$institution->institution_code}) created and credentials mailed to {$adminUser->email}.", $request->user()->id, $company->id, Institution::class, $institution->id, ['user_code' => $adminUser->user_code, 'email_status' => $emailResult['status']], $request);
+
+            return response()->json([
+                'message' => $emailResult['sent']
+                    ? "College Management created. User ID ({$adminUser->user_code}) & Password emailed to {$adminUser->email}."
+                    : "College Management created ({$adminUser->user_code}), but email delivery needs attention: " . ($emailResult['message'] ?? 'Check Email Logs.'),
+                'email_delivery' => $emailResult,
+                'institution' => [
+                    ...$institution->toArray(),
+                    'user_code' => $adminUser->user_code,
+                    'vendor_code' => $company->vendor_code,
+                    'logo_url' => null,
+                    'has_id_proof' => true,
+                    'id_proof_url' => url("/api/super-admin/institutions/{$institution->id}/id-proof"),
+                ],
+            ], 201);
+        }
+
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'institution_type' => ['required', Rule::in(['college', 'internship', 'campus', 'program'])],
@@ -478,14 +717,30 @@ class SuperAdminController extends Controller
         ], 201);
     }
 
+    public function viewInstitutionIdProof(Institution $institution): BinaryFileResponse|JsonResponse
+    {
+        if (! $institution->id_proof_path || ! Storage::disk('local')->exists($institution->id_proof_path)) {
+            return response()->json(['message' => 'College work ID proof not found.'], 404);
+        }
+
+        return response()->file(Storage::disk('local')->path($institution->id_proof_path), [
+            'Content-Disposition' => 'inline; filename="' . ($institution->id_proof_name ?: basename($institution->id_proof_path)) . '"',
+            'Cache-Control' => 'private, no-store, max-age=0',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
     public function updateInstitution(Request $request, Institution $institution): JsonResponse
     {
         $data = $request->validate([
             'name' => ['sometimes', 'string', 'max:255'],
-            'institution_type' => ['sometimes', Rule::in(['college', 'internship', 'campus', 'program'])],
+            'company_name' => ['nullable', 'string', 'max:255'],
+            'college_name' => ['nullable', 'string', 'max:255'],
+            'institution_type' => ['sometimes', Rule::in(['institution', 'college_management', 'college', 'internship', 'campus', 'program'])],
             'contact_person' => ['nullable', 'string', 'max:255'],
             'contact_email' => ['nullable', 'email', 'max:255'],
             'phone' => ['nullable', 'string', 'max:40'],
+            'gst_number' => ['nullable', 'string', 'max:50'],
             'city' => ['nullable', 'string', 'max:120'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'status' => ['sometimes', Rule::in(['active', 'inactive'])],
@@ -551,6 +806,8 @@ class SuperAdminController extends Controller
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             ...User::studentFieldValidationRules($isStudent, true),
             'job_title' => ['nullable', 'string', 'max:120'],
+            'employment_type' => ['nullable', Rule::in(['full_time', 'part_time'])],
+            'resume' => ['nullable', 'file', 'mimes:pdf,doc,docx,png,jpg,jpeg', 'max:10240'],
             'expertise' => ['nullable', 'string', 'max:255'],
             'availability_notes' => ['nullable', 'string', 'max:500'],
             'status' => ['sometimes', Rule::in(['active', 'inactive'])],
@@ -559,6 +816,14 @@ class SuperAdminController extends Controller
             'batch_id' => ['nullable', 'integer', 'exists:batches,id'],
             'password' => ['nullable', Password::min(8)],
         ], User::studentFieldValidationMessages());
+
+        $resumePath = null;
+        $resumeName = null;
+        if ($request->hasFile('resume')) {
+            $resumeFile = $request->file('resume');
+            $resumePath = $resumeFile->store('trainer_resumes', 'local');
+            $resumeName = $resumeFile->getClientOriginalName();
+        }
 
         $managementType = $data['management_type']
             ?? (! empty($data['institution_id']) ? 'institution' : (! empty($data['company_id']) ? 'vendor' : 'super_admin_managed'));
@@ -572,10 +837,10 @@ class SuperAdminController extends Controller
         }
 
         $role = Role::where('name', $data['role'])->firstOrFail();
-        $plainPassword = ! empty($data['password']) ? $data['password'] : (Str::random(10) . '@9A');
+        $plainPassword = ! empty($data['password']) ? $data['password'] : CodeGeneratorService::properPassword($data['name']);
         $prefix = $company->company_type === 'owner' ? 'PCS' : ($company->vendor_code ?? 'VND');
 
-        $user = DB::transaction(function () use ($data, $company, $managementType, $role, $plainPassword, $prefix, $request) {
+        $user = DB::transaction(function () use ($data, $company, $managementType, $role, $plainPassword, $prefix, $resumePath, $resumeName, $request) {
             $user = User::create([
                 'user_code' => CodeGeneratorService::userCode($prefix, $data['role']),
                 'company_id' => $company->id,
@@ -590,6 +855,9 @@ class SuperAdminController extends Controller
                 'purpose_of_joining' => $data['purpose_of_joining'] ?? null,
                 'course_id' => $data['course_id'] ?? null,
                 'job_title' => $data['job_title'] ?? null,
+                'employment_type' => $data['employment_type'] ?? null,
+                'resume_path' => $resumePath,
+                'resume_name' => $resumeName,
                 'expertise' => $data['expertise'] ?? null,
                 'availability_notes' => $data['availability_notes'] ?? null,
                 'password' => Hash::make($plainPassword),
@@ -826,7 +1094,7 @@ class SuperAdminController extends Controller
                     $skipped[] = ['email' => $row['email'], 'reason' => 'Email already exists'];
                     continue;
                 }
-                $plainPassword = Str::random(10) . '@9A';
+                $plainPassword = CodeGeneratorService::properPassword($row['name']);
                 $student = User::create([
                     'user_code' => CodeGeneratorService::studentCode(),
                     'company_id' => $ownerCompany->id,
@@ -932,6 +1200,8 @@ class SuperAdminController extends Controller
             'institution_id' => ['nullable', 'integer', 'exists:institutions,id'],
             ...User::studentFieldValidationRules($isStudent && ! $isVendorStudent, false),
             'job_title' => ['nullable', 'string', 'max:120'],
+            'employment_type' => ['nullable', Rule::in(['full_time', 'part_time'])],
+            'resume' => ['nullable', 'file', 'mimes:pdf,doc,docx,png,jpg,jpeg', 'max:10240'],
             'expertise' => ['nullable', 'string', 'max:255'],
             'availability_notes' => ['nullable', 'string', 'max:500'],
             'status' => ['sometimes', Rule::in(['active', 'inactive'])],
@@ -947,6 +1217,14 @@ class SuperAdminController extends Controller
 
         $data = $request->validate($rules, User::studentFieldValidationMessages());
 
+        $resumePath = $user->resume_path;
+        $resumeName = $user->resume_name;
+        if ($request->hasFile('resume')) {
+            $resumeFile = $request->file('resume');
+            $resumePath = $resumeFile->store('trainer_resumes', 'local');
+            $resumeName = $resumeFile->getClientOriginalName();
+        }
+
         $user->update([
             'name' => $data['name'],
             'email' => ! $isVendorStudent && array_key_exists('email', $data) ? strtolower(trim($data['email'])) : $user->email,
@@ -959,6 +1237,9 @@ class SuperAdminController extends Controller
             'purpose_of_joining' => array_key_exists('purpose_of_joining', $data) ? $data['purpose_of_joining'] : $user->purpose_of_joining,
             'course_id' => array_key_exists('course_id', $data) && $data['course_id'] ? (int) $data['course_id'] : $user->course_id,
             'job_title' => $data['job_title'] ?? $user->job_title,
+            'employment_type' => array_key_exists('employment_type', $data) ? $data['employment_type'] : $user->employment_type,
+            'resume_path' => $resumePath,
+            'resume_name' => $resumeName,
             'expertise' => $data['expertise'] ?? $user->expertise,
             'availability_notes' => $data['availability_notes'] ?? $user->availability_notes,
             'status' => $data['status'] ?? $user->status,
@@ -981,6 +1262,19 @@ class SuperAdminController extends Controller
         return response()->json([
             'message' => 'User details updated.',
             'user' => TenantAccessService::sanitizeStudentForViewer($user->fresh(['role', 'company', 'institution:id,institution_code,name,institution_type', 'course:id,title,course_code', 'taughtCourses:id,title,course_code']), $request->user()),
+        ]);
+    }
+
+    public function viewUserResume(User $user): BinaryFileResponse|JsonResponse
+    {
+        if (! $user->resume_path || ! Storage::disk('local')->exists($user->resume_path)) {
+            return response()->json(['message' => 'Trainer resume not found.'], 404);
+        }
+
+        return response()->file(Storage::disk('local')->path($user->resume_path), [
+            'Content-Disposition' => 'inline; filename="' . ($user->resume_name ?: basename($user->resume_path)) . '"',
+            'Cache-Control' => 'private, no-store, max-age=0',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 

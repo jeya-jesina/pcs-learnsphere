@@ -2,7 +2,8 @@ import { motion, useReducedMotion } from 'framer-motion';
 
 export function ProgressBar({ value = 0, label, showPercent = true, size = 'md', className = '' }) {
   const reduced = useReducedMotion();
-  const clamped = Math.max(0, Math.min(100, Number(value || 0)));
+  const parsed = Number(value);
+  const clamped = Math.max(0, Math.min(100, Number.isFinite(parsed) ? parsed : 0));
   const height = size === 'sm' ? 'h-1.5' : size === 'lg' ? 'h-3' : 'h-2';
 
   return (

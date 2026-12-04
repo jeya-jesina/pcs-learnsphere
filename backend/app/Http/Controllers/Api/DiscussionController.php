@@ -4,9 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Batch;
+use App\Models\BatchNote;
 use App\Models\Course;
 use App\Models\CourseDiscussion;
 use App\Models\DiscussionMessage;
+use App\Models\DiscussionPollVote;
 use App\Models\DiscussionRead;
 use App\Models\Enrollment;
 use App\Services\TenantAccessService;
@@ -23,14 +25,14 @@ class DiscussionController extends Controller
         $user = $request->user()->load('role');
 
         if ($user->isSuperAdmin()) {
-            $rooms = CourseDiscussion::with(['course:id,title', 'batch:id,name,batch_code'])->withCount('messages')->latest()->get();
+            $rooms = CourseDiscussion::with(['course:id,title,category_id', 'course.category:id,name', 'batch:id,name,batch_code,course_id'])->withCount('messages')->latest()->get();
         } elseif ($user->isVendor()) {
             $batchIds = Batch::where('owner_company_id', $user->company_id)
                 ->orWhereHas('participatingCompanies', fn ($q) => $q->where('companies.id', $user->company_id))
                 ->pluck('id');
             $courseIds = Course::where('company_id', $user->company_id)->pluck('id');
 
-            $rooms = CourseDiscussion::with(['course:id,title', 'batch:id,name,batch_code'])
+            $rooms = CourseDiscussion::with(['course:id,title,category_id', 'course.category:id,name', 'batch:id,name,batch_code,course_id'])
                 ->withCount('messages')
                 ->where(fn ($q) => $q->whereIn('batch_id', $batchIds)->orWhere(fn ($s) => $s->whereNull('batch_id')->whereIn('course_id', $courseIds)))
                 ->latest()
@@ -39,7 +41,7 @@ class DiscussionController extends Controller
             $batchIds = TenantAccessService::trainerBatchIds($user);
             $courseIds = TenantAccessService::trainerCourseIds($user);
 
-            $rooms = CourseDiscussion::with(['course:id,title', 'batch:id,name,batch_code'])
+            $rooms = CourseDiscussion::with(['course:id,title,category_id', 'course.category:id,name', 'batch:id,name,batch_code,course_id'])
                 ->withCount('messages')
                 ->where(fn ($q) => $q->whereIn('batch_id', $batchIds)->orWhere(fn ($s) => $s->whereNull('batch_id')->whereIn('course_id', $courseIds)))
                 ->latest()
@@ -53,7 +55,7 @@ class DiscussionController extends Controller
             $batchIds = $enrollments->pluck('batch_id')->filter()->unique();
             $courseIdsWithoutBatch = $enrollments->whereNull('batch_id')->pluck('course_id')->filter()->unique();
 
-            $rooms = CourseDiscussion::with(['course:id,title', 'batch:id,name,batch_code'])
+            $rooms = CourseDiscussion::with(['course:id,title,category_id', 'course.category:id,name', 'batch:id,name,batch_code,course_id'])
                 ->withCount('messages')
                 ->where(function ($q) use ($batchIds, $courseIdsWithoutBatch) {
                     if ($batchIds->isNotEmpty()) {
@@ -71,14 +73,18 @@ class DiscussionController extends Controller
         }
 
         $reads = DiscussionRead::where('user_id', $user->id)->get()->keyBy('discussion_id');
-        $formatted = $rooms->map(function (CourseDiscussion $room) use ($reads) {
+        $formatted = $rooms->map(function (CourseDiscussion $room) use ($reads, $user) {
             $lastReadId = $reads[$room->id]->last_read_message_id ?? 0;
             $unreadCount = DiscussionMessage::where('discussion_id', $room->id)
                 ->where('id', '>', $lastReadId)
                 ->count();
+            $participants = $this->batchParticipants($room, $user);
 
             return [
                 ...$room->toArray(),
+                'category_name' => $room->course?->category?->name,
+                'students_count' => count($participants['students']),
+                'participants' => $participants,
                 'unread_count' => $unreadCount,
             ];
         });
@@ -101,20 +107,15 @@ class DiscussionController extends Controller
             'user.role:id,name,display_name',
             'user.company:id,company_name',
             'parent.user:id,name',
-            'lesson:id,title',
+            'lesson:id,title,day_number',
+            'pollVotes.user:id,name,user_code',
         ])
             ->where('discussion_id', $discussion->id)
             ->when($type, fn ($q) => $q->where('message_type', $type))
             ->when($search, fn ($q) => $q->where('body', 'like', "%{$search}%"))
             ->orderBy('created_at')
             ->get()
-            ->map(function (DiscussionMessage $msg) {
-                return [
-                    ...$msg->toArray(),
-                    'has_attachment' => (bool) $msg->attachment_path,
-                    'attachment_url' => $msg->attachment_path ? url('/api/discussion-messages/' . $msg->id . '/attachment') : null,
-                ];
-            });
+            ->map(fn (DiscussionMessage $msg) => $this->formatMessage($msg, $user));
 
         $lastMsgId = $messages->last()['id'] ?? null;
         if ($lastMsgId) {
@@ -124,8 +125,11 @@ class DiscussionController extends Controller
             );
         }
 
+        $participants = $this->batchParticipants($discussion, $user);
+
         return response()->json([
-            'discussion' => $discussion->load(['course:id,title', 'batch:id,name,batch_code']),
+            'discussion' => $discussion->load(['course:id,title,category_id', 'course.category:id,name', 'batch:id,name,batch_code']),
+            'participants' => $participants,
             'messages' => $messages,
         ]);
     }
@@ -142,18 +146,46 @@ class DiscussionController extends Controller
         }
 
         $data = $request->validate([
-            'body' => ['required_without:attachment', 'nullable', 'string', 'max:4000'],
-            'message_type' => ['sometimes', Rule::in(['message', 'announcement', 'doubt', 'resource'])],
+            'body' => ['required_without_all:attachment,poll_question', 'nullable', 'string', 'max:4000'],
+            'message_type' => ['sometimes', Rule::in(['message', 'announcement', 'doubt', 'resource', 'poll'])],
             'parent_id' => ['nullable', 'integer', 'exists:discussion_messages,id'],
             'lesson_id' => ['nullable', 'integer', 'exists:lessons,id'],
             'assignment_id' => ['nullable', 'integer', 'exists:assignments,id'],
             'resource_url' => ['nullable', 'url', 'max:500'],
             'attachment' => ['nullable', 'file', 'mimes:pdf,doc,docx,ppt,pptx,txt,png,jpg,jpeg,zip,py,js,php', 'max:15360'],
+            'poll_question' => ['required_if:message_type,poll', 'nullable', 'string', 'max:500'],
+            'poll_options' => ['required_if:message_type,poll', 'nullable', 'array', 'min:2', 'max:6'],
+            'poll_options.*' => ['required', 'string', 'max:200'],
+            'day_number' => ['nullable', 'integer', 'min:1'],
+            'topic' => ['nullable', 'string', 'max:255'],
         ]);
 
         $type = $data['message_type'] ?? 'message';
-        if ($type === 'announcement' && $user->isStudent()) {
+        if (in_array($type, ['announcement', 'poll'], true) && $user->isStudent()) {
+            if ($type === 'poll') {
+                return response()->json(['message' => 'Only Trainers or Super Admin can create polls in the batch chat.'], 403);
+            }
             $type = 'message';
+        }
+
+        $pollData = null;
+        if ($type === 'poll') {
+            $options = collect($data['poll_options'] ?? [])
+                ->map(fn ($text) => trim((string) $text))
+                ->filter()
+                ->values();
+            if ($options->count() < 2) {
+                return response()->json(['message' => 'Please provide at least 2 poll options.'], 422);
+            }
+            $pollData = [
+                'question' => trim((string) $data['poll_question']),
+                'day_number' => ! empty($data['day_number']) ? (int) $data['day_number'] : null,
+                'topic' => ! empty($data['topic']) ? trim((string) $data['topic']) : null,
+                'options' => $options->map(fn ($text, $idx) => [
+                    'id' => 'opt_' . ($idx + 1),
+                    'text' => $text,
+                ])->all(),
+            ];
         }
 
         $attachmentPath = null;
@@ -171,10 +203,13 @@ class DiscussionController extends Controller
             'lesson_id' => $data['lesson_id'] ?? null,
             'assignment_id' => $data['assignment_id'] ?? null,
             'message_type' => $type,
-            'body' => trim((string) ($data['body'] ?? ($attachmentName ? "Shared resource: {$attachmentName}" : ''))),
+            'body' => $type === 'poll'
+                ? $pollData['question']
+                : trim((string) ($data['body'] ?? ($attachmentName ? "Shared resource: {$attachmentName}" : ''))),
             'resource_url' => $data['resource_url'] ?? null,
             'attachment_path' => $attachmentPath,
             'attachment_name' => $attachmentName,
+            'poll_data' => $pollData,
             'reactions' => [],
         ]);
 
@@ -183,15 +218,56 @@ class DiscussionController extends Controller
             ['last_read_message_id' => $message->id, 'last_read_at' => now()]
         );
 
-        $message->load(['user:id,user_code,name,role_id,company_id', 'user.role:id,name,display_name', 'user.company:id,company_name', 'parent.user:id,name', 'lesson:id,title']);
+        $message->load([
+            'user:id,user_code,name,role_id,company_id',
+            'user.role:id,name,display_name',
+            'user.company:id,company_name',
+            'parent.user:id,name',
+            'lesson:id,title,day_number',
+            'pollVotes.user:id,name,user_code',
+        ]);
 
         return response()->json([
-            'message' => [
-                ...$message->toArray(),
-                'has_attachment' => (bool) $message->attachment_path,
-                'attachment_url' => $message->attachment_path ? url('/api/discussion-messages/' . $message->id . '/attachment') : null,
-            ],
+            'message' => $this->formatMessage($message, $user),
         ], 201);
+    }
+
+    public function votePoll(Request $request, DiscussionMessage $message): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        if (! $this->canAccessDiscussion($user, $message->discussion)) {
+            return response()->json(['message' => 'Forbidden.'], 403);
+        }
+        if ($message->message_type !== 'poll' || empty($message->poll_data['options'])) {
+            return response()->json(['message' => 'This message is not an active poll.'], 422);
+        }
+
+        $data = $request->validate([
+            'option_id' => ['required', 'string', 'max:60'],
+        ]);
+
+        $validIds = collect($message->poll_data['options'])->pluck('id')->all();
+        if (! in_array($data['option_id'], $validIds, true)) {
+            return response()->json(['message' => 'Invalid poll option selected.'], 422);
+        }
+
+        DiscussionPollVote::updateOrCreate(
+            ['message_id' => $message->id, 'user_id' => $user->id],
+            ['option_id' => $data['option_id']]
+        );
+
+        $fresh = $message->fresh([
+            'user:id,user_code,name,role_id,company_id',
+            'user.role:id,name,display_name',
+            'user.company:id,company_name',
+            'parent.user:id,name',
+            'lesson:id,title,day_number',
+            'pollVotes.user:id,name,user_code',
+        ]);
+
+        return response()->json([
+            'message' => $this->formatMessage($fresh, $user),
+        ]);
     }
 
     public function attachmentView(Request $request, DiscussionMessage $message): BinaryFileResponse|JsonResponse
@@ -296,5 +372,90 @@ class DiscussionController extends Controller
         }
 
         return TenantAccessService::canAccessCourse($user, $discussion->course);
+    }
+
+    private function formatMessage(DiscussionMessage $msg, $viewer): array
+    {
+        $arr = $msg->toArray();
+        $arr['has_attachment'] = (bool) $msg->attachment_path;
+        $arr['attachment_url'] = $msg->attachment_path ? url('/api/discussion-messages/' . $msg->id . '/attachment') : null;
+
+        if ($msg->poll_data && is_array($msg->poll_data)) {
+            $votes = $msg->relationLoaded('pollVotes') ? $msg->pollVotes : $msg->pollVotes()->with('user:id,name,user_code')->get();
+            $totalVotes = $votes->count();
+            $myVote = $votes->firstWhere('user_id', $viewer->id);
+
+            $optionsWithStats = collect($msg->poll_data['options'] ?? [])->map(function ($opt) use ($votes, $totalVotes) {
+                $optVotes = $votes->where('option_id', $opt['id']);
+                $count = $optVotes->count();
+                return [
+                    'id' => $opt['id'],
+                    'text' => $opt['text'],
+                    'votes_count' => $count,
+                    'percentage' => $totalVotes > 0 ? (int) round(($count / $totalVotes) * 100) : 0,
+                    'voters' => $optVotes->map(fn ($v) => [
+                        'id' => $v->user_id,
+                        'name' => $v->user?->name,
+                        'user_code' => $v->user?->user_code,
+                    ])->values()->all(),
+                ];
+            })->all();
+
+            $arr['poll'] = [
+                'question' => $msg->poll_data['question'] ?? $msg->body,
+                'day_number' => $msg->poll_data['day_number'] ?? null,
+                'topic' => $msg->poll_data['topic'] ?? null,
+                'total_votes' => $totalVotes,
+                'my_vote_option_id' => $myVote?->option_id,
+                'options' => $optionsWithStats,
+            ];
+        }
+
+        return $arr;
+    }
+
+    private function batchParticipants(CourseDiscussion $discussion, $viewer): array
+    {
+        if (! $discussion->batch_id) {
+            return ['students' => [], 'trainers' => [], 'courses' => []];
+        }
+
+        $batch = Batch::with(['course.category:id,name', 'trainers:id,name,user_code'])->find($discussion->batch_id);
+        if (! $batch) {
+            return ['students' => [], 'trainers' => [], 'courses' => []];
+        }
+
+        $enrollments = Enrollment::with('user:id,name,user_code')
+            ->where('batch_id', $batch->id)
+            ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+            ->get()
+            ->unique('user_id');
+
+        if ($viewer->isVendor()) {
+            $enrollments = $enrollments->where('company_id', $viewer->company_id);
+        }
+
+        $students = $enrollments->map(fn ($en) => [
+            'id' => $en->user?->id,
+            'name' => $en->user?->name,
+            'user_code' => $en->user?->user_code,
+        ])->filter(fn ($s) => ! empty($s['id']))->values()->all();
+
+        $trainers = $batch->trainers->map(fn ($t) => [
+            'id' => $t->id,
+            'name' => $t->name,
+            'user_code' => $t->user_code,
+        ])->values()->all();
+
+        $categoryCourses = $batch->course?->category_id
+            ? Course::where('category_id', $batch->course->category_id)->orderBy('id')->get(['id', 'title', 'total_days'])->toArray()
+            : ($batch->course ? [['id' => $batch->course->id, 'title' => $batch->course->title, 'total_days' => $batch->course->total_days]] : []);
+
+        return [
+            'category_name' => $batch->course?->category?->name,
+            'courses' => $categoryCourses,
+            'students' => $students,
+            'trainers' => $trainers,
+        ];
     }
 }

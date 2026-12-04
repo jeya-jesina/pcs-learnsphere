@@ -91,4 +91,42 @@ class Batch extends Model
     {
         return $this->hasOne(CourseDiscussion::class, 'batch_id');
     }
+
+    /**
+     * Normalize class_days inputs (short or full weekday names Mon-Sun).
+     * Returns null if any entry is not a valid day of the week.
+     */
+    public static function normalizeClassDays(array $rawDays): ?array
+    {
+        $map = [
+            'mon' => 'Mon',
+            'monday' => 'Mon',
+            'tue' => 'Tue',
+            'tues' => 'Tue',
+            'tuesday' => 'Tue',
+            'wed' => 'Wed',
+            'wednesday' => 'Wed',
+            'thu' => 'Thu',
+            'thur' => 'Thu',
+            'thurs' => 'Thu',
+            'thursday' => 'Thu',
+            'fri' => 'Fri',
+            'friday' => 'Fri',
+            'sat' => 'Sat',
+            'saturday' => 'Sat',
+            'sun' => 'Sun',
+            'sunday' => 'Sun',
+        ];
+
+        $normalized = [];
+        foreach ($rawDays as $day) {
+            $key = strtolower(trim((string) $day));
+            if (! isset($map[$key])) {
+                return null;
+            }
+            $normalized[] = $map[$key];
+        }
+
+        return array_values(array_unique($normalized));
+    }
 }

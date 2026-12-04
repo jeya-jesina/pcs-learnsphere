@@ -149,14 +149,15 @@ class VendorController extends Controller
         }
 
         $role = Role::where('name', Role::STUDENT)->firstOrFail();
-        $plainPassword = ! empty($data['password']) ? $data['password'] : (Str::random(10) . '@9A');
+        $plainPassword = ! empty($data['password']) ? $data['password'] : CodeGeneratorService::properPassword($data['name']);
         $prefix = $company->vendor_code ?? 'VND';
 
         $user = DB::transaction(function () use ($data, $vendor, $company, $role, $plainPassword, $prefix, $course) {
             $user = User::create([
                 'user_code' => CodeGeneratorService::userCode($prefix, Role::STUDENT),
                 'company_id' => $vendor->company_id,
-                'management_type' => 'vendor',
+                'management_type' => $vendor->institution_id ? 'institution' : 'vendor',
+                'institution_id' => $vendor->institution_id,
                 'role_id' => $role->id,
                 'name' => $data['name'],
                 'email' => strtolower(trim($data['email'])),
@@ -295,7 +296,7 @@ class VendorController extends Controller
             return response()->json(['message' => 'Forbidden: you can only reset/resend credentials for your own Students.'], 403);
         }
 
-        $tempPassword = Str::random(10) . '@9A';
+        $tempPassword = CodeGeneratorService::properPassword($user->name);
         $user->update([
             'password' => Hash::make($tempPassword),
             'must_change_password' => true,
@@ -466,7 +467,7 @@ class VendorController extends Controller
                 continue;
             }
 
-            $tempPassword = Str::random(10) . '@9A';
+            $tempPassword = CodeGeneratorService::properPassword($row['name']);
             $user = User::create([
                 'user_code' => CodeGeneratorService::studentCode(),
                 'company_id' => $company->id,

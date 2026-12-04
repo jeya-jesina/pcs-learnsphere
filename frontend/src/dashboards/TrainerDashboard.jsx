@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BookOpen, Building2, ClipboardCheck, GraduationCap } from 'lucide-react';
+import { BookOpen, Building2, ClipboardCheck, GraduationCap, Layers } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import toast from 'react-hot-toast';
 import { Badge } from '../components/ui/Badge';
+import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { ErrorState } from '../components/ui/ErrorState';
 import { Select } from '../components/ui/Input';
@@ -57,7 +58,15 @@ export function TrainerDashboard() {
   if (loading) return <PageLoader />;
   if (error || !data) return <ErrorState message={error} onRetry={() => loadDashboard()} />;
 
-  const { stats, assigned_companies, upcoming_classes, pending_submissions, attendance_overview, course_progress_chart } = data;
+  const {
+    stats = {},
+    category_groups = [],
+    assigned_companies = [],
+    upcoming_classes = [],
+    pending_submissions = [],
+    attendance_overview = {},
+    course_progress_chart = [],
+  } = data;
   const uniqueCompanies = Array.from(
     new Map((assigned_companies || []).map((a) => [a.company?.id, a.company])).values()
   ).filter(Boolean);
@@ -79,35 +88,93 @@ export function TrainerDashboard() {
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <StatCard title="Assigned Courses" value={stats.assigned_courses} icon={BookOpen} />
-        <StatCard title="Assigned Companies" value={stats.assigned_companies} icon={Building2} />
-        <StatCard title="Total Students" value={stats.total_students} icon={GraduationCap} />
-        <StatCard title="Pending Evaluations" value={stats.pending_evaluations} subtitle={`${stats.upcoming_classes} upcoming classes`} icon={ClipboardCheck} />
+        <StatCard title="Assigned Courses" value={stats.assigned_courses ?? 0} icon={BookOpen} />
+        <StatCard title="Assigned Companies" value={stats.assigned_companies ?? 0} icon={Building2} />
+        <StatCard title="Total Students" value={stats.total_students ?? 0} icon={GraduationCap} />
+        <StatCard title="Pending Evaluations" value={stats.pending_evaluations ?? 0} subtitle={`${stats.upcoming_classes ?? 0} upcoming classes`} icon={ClipboardCheck} />
       </div>
+
+      {category_groups.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="font-display text-base font-bold text-[#11156B]">Assigned Courses & Curriculum</h2>
+              <p className="text-xs text-slate-500">All courses under your assigned batch categories</p>
+            </div>
+            <Link to="/trainer/courses" className="text-xs font-semibold text-[#2638A8] hover:underline">
+              View All →
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+            {category_groups.map((group) => (
+              <Card key={group.id} hover className="overflow-hidden flex flex-col justify-between">
+                <div>
+                  <div className="h-32 bg-gradient-to-br from-[#11156B] via-[#2638A8] to-[#4F6BED] p-4 flex flex-col justify-between text-white">
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge tone="blue">{group.name}</Badge>
+                    </div>
+                    <h3 className="font-display text-base font-extrabold line-clamp-2" title={group.course_names}>
+                      {group.course_names}
+                    </h3>
+                  </div>
+                  <div className="p-4 space-y-2 text-xs">
+                    <p className="text-slate-600 line-clamp-2">
+                      {group.description || `Includes ${group.course_names}.`}
+                    </p>
+                    <div className="flex items-center justify-between text-slate-500">
+                      <span>
+                        {group.courses_count} {group.courses_count === 1 ? 'Course' : 'Courses'} · {group.total_lessons}{' '}
+                        {group.total_lessons === 1 ? 'Lesson' : 'Lessons'}
+                      </span>
+                      <span className="font-semibold text-[#11156B]">
+                        {group.total_duration_days} {group.total_duration_days === 1 ? 'Day' : 'Days'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <div className="border-t border-[#EDF1FE] p-3.5 bg-[#F8FAFF]">
+                  <Link to={`/trainer/categories/${group.id}`} className="block">
+                    <Button size="sm" variant="primary" className="w-full">
+                      <Layers className="h-3.5 w-3.5" />
+                      Curriculum & Daily Plan
+                    </Button>
+                  </Link>
+                </div>
+              </Card>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card className="p-6 lg:col-span-2">
           <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Course Completion & Progress Overview</h2>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={course_progress_chart || []}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E9EDFF" />
-                <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748B' }} />
-                <YAxis domain={[0, 100]} tick={{ fontSize: 12, fill: '#64748B' }} />
-                <Tooltip contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }} />
-                <Bar dataKey="progress" name="Avg Progress %" fill="#2638A8" radius={[8, 8, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+          {course_progress_chart.length === 0 ? (
+            <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-[#E2E7FB] bg-[#F8FAFF] text-xs text-slate-500">
+              No batch progress data recorded yet.
+            </div>
+          ) : (
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={course_progress_chart}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E9EDFF" />
+                  <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748B' }} />
+                  <YAxis domain={[0, 100]} tick={{ fontSize: 12, fill: '#64748B' }} />
+                  <Tooltip contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }} />
+                  <Bar dataKey="progress" name="Avg Progress %" fill="#2638A8" radius={[8, 8, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </Card>
 
         <Card className="p-6">
           <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Attendance Summary</h2>
           <div className="space-y-3">
             {[
-              { label: 'Present', count: attendance_overview.present, tone: 'success' },
-              { label: 'Late', count: attendance_overview.late, tone: 'warning' },
-              { label: 'Absent', count: attendance_overview.absent, tone: 'danger' },
+              { label: 'Present', count: attendance_overview?.present ?? 0, tone: 'success' },
+              { label: 'Late', count: attendance_overview?.late ?? 0, tone: 'warning' },
+              { label: 'Absent', count: attendance_overview?.absent ?? 0, tone: 'danger' },
             ].map((item) => (
               <div key={item.label} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3.5">
                 <span className="text-sm font-semibold text-[#171A35]">{item.label}</span>

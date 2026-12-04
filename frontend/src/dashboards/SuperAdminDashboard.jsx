@@ -69,7 +69,7 @@ export function SuperAdminDashboard() {
   if (error || !data) return <ErrorState message={error} onRetry={() => loadDashboard()} />;
 
   const {
-    stats,
+    stats = {},
     recent_registrations = [],
     company_chart = [],
     upcoming_schedules = [],
@@ -100,54 +100,56 @@ export function SuperAdminDashboard() {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <StatCard
           title="Platform Courses & Batches"
-          value={`${stats.active_courses || 0} / ${stats.active_batches || 0}`}
-          subtitle={`${stats.total_courses || 0} courses · ${stats.total_batches || 0} total batches`}
+          value={`${stats.active_courses ?? 0} / ${stats.active_batches ?? 0}`}
+          subtitle={`${stats.total_courses ?? 0} courses · ${stats.total_batches ?? 0} total batches`}
           icon={Layers}
           delay={0}
         />
         <StatCard
           title="Vendor Companies"
-          value={stats.total_companies}
-          subtitle={`${stats.active_vendors} active · ${stats.suspended_vendors || 0} suspended`}
+          value={stats.total_companies ?? 0}
+          subtitle={`${stats.active_vendors ?? 0} active · ${stats.suspended_vendors ?? 0} suspended`}
           icon={Building2}
           delay={0.05}
         />
         <StatCard
           title="Trainers & All Students"
-          value={`${stats.total_trainers} / ${stats.total_students}`}
-          subtitle={`${stats.institution_students || 0} College/Internship across ${stats.institutions_count || 0} groups`}
+          value={`${stats.total_trainers ?? 0} / ${stats.total_students ?? 0}`}
+          subtitle={`${stats.institution_students ?? 0} College/Internship across ${stats.institutions_count ?? 0} groups`}
           icon={Users}
           delay={0.1}
         />
         <StatCard
           title="Pending Authorizations"
-          value={(stats.pending_vendor_applications || 0) + (stats.pending_class_updates || 0) + (stats.pending_reallocation_requests || 0)}
-          subtitle={`${stats.pending_vendor_applications || 0} vendors · ${stats.pending_class_updates || 0} class updates`}
+          value={(stats.pending_vendor_applications ?? 0) + (stats.pending_class_updates ?? 0) + (stats.pending_reallocation_requests ?? 0)}
+          subtitle={`${stats.pending_vendor_applications ?? 0} vendors · ${stats.pending_class_updates ?? 0} class updates`}
           icon={Share2}
           delay={0.15}
         />
         <StatCard
           title="Student Progress"
-          value={`${stats.overall_progress || 0}%`}
-          subtitle={`${stats.completion_rate || 0}% completion · ${stats.completed_students || 0} completed`}
+          value={stats.overall_progress ?? 0}
+          suffix="%"
+          subtitle={`${stats.completion_rate ?? 0}% completion · ${stats.completed_students ?? 0} completed`}
           icon={BookOpen}
         />
         <StatCard
           title="Attendance & Tasks"
-          value={`${stats.attendance_rate || 0}%`}
-          subtitle={`${stats.completed_task_submissions || 0} tasks done · Avg marks: ${stats.avg_task_marks || 0}`}
+          value={stats.attendance_rate ?? 0}
+          suffix="%"
+          subtitle={`${stats.completed_task_submissions ?? 0} tasks done · Avg marks: ${stats.avg_task_marks ?? 0}`}
           icon={CheckCircle2}
         />
         <StatCard
           title="Class Schedules"
-          value={stats.active_classes || 0}
+          value={stats.active_classes ?? 0}
           subtitle={`${upcoming_schedules.length} upcoming sessions`}
           icon={Calendar}
         />
         <StatCard
           title="Certificates & Feedback"
-          value={`${stats.certificates_issued || 0} / ${stats.feedback_submitted || 0}`}
-          subtitle={`Avg Rating: ${stats.average_course_rating || 0} / 5`}
+          value={`${stats.certificates_issued ?? 0} / ${stats.feedback_submitted ?? 0}`}
+          subtitle={`Avg Rating: ${stats.average_course_rating ?? 0} / 5`}
           icon={Award}
         />
       </div>
@@ -163,18 +165,24 @@ export function SuperAdminDashboard() {
               Full Reports →
             </Link>
           </div>
-          <div className="h-68">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={company_chart || []}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E9EDFF" />
-                <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748B' }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#64748B' }} />
-                <Tooltip contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }} />
-                <Bar dataKey="learners" name="Active Learners" fill="#2638A8" radius={[8, 8, 0, 0]} />
-                <Bar dataKey="batches" name="Batches" fill="#4F6BED" radius={[8, 8, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+          {company_chart.length === 0 ? (
+            <div className="flex h-68 items-center justify-center rounded-xl border border-dashed border-[#E2E7FB] bg-[#F8FAFF] text-xs text-slate-500">
+              No vendor company activity recorded yet.
+            </div>
+          ) : (
+            <div className="h-68">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={company_chart}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E9EDFF" />
+                  <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748B' }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#64748B' }} />
+                  <Tooltip contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }} />
+                  <Bar dataKey="learners" name="Active Learners" fill="#2638A8" radius={[8, 8, 0, 0]} />
+                  <Bar dataKey="batches" name="Batches" fill="#4F6BED" radius={[8, 8, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </Card>
 
         <Card className="p-6 flex flex-col justify-between">

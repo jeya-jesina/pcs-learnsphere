@@ -40,9 +40,6 @@ export function CompaniesPage() {
     contact_person: '',
     phone: '',
     address: '',
-    registration_number: '',
-    gst_number: '',
-    company_logo: null,
   });
 
   const loadCompanies = useCallback(async () => {
@@ -97,9 +94,7 @@ export function CompaniesPage() {
     try {
       const fd = new FormData();
       Object.entries(form).forEach(([k, v]) => {
-        if (k === 'company_logo') {
-          if (v) fd.append(k, v);
-        } else if (v !== '' && v !== null) {
+        if (v !== '' && v !== null) {
           fd.append(k, v);
         }
       });
@@ -120,7 +115,7 @@ export function CompaniesPage() {
         });
       }
       setCreateOpen(false);
-      setForm((p) => ({ ...p, company_name: '', company_email: '', contact_person: '', phone: '', address: '', registration_number: '', gst_number: '', company_logo: null }));
+      setForm({ company_name: '', company_email: '', contact_person: '', phone: '', address: '' });
       loadCompanies();
     } catch (err) {
       toast.error(getApiErrorMessage(err));
@@ -417,14 +412,8 @@ export function CompaniesPage() {
             <Input label="Admin Email" type="email" value={form.company_email} onChange={(e) => setForm({ ...form, company_email: e.target.value })} required />
             <Input label="Contact Person" value={form.contact_person} onChange={(e) => setForm({ ...form, contact_person: e.target.value })} required />
             <Input label="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} required />
-            <Input label="Registration No. (Optional)" value={form.registration_number} onChange={(e) => setForm({ ...form, registration_number: e.target.value })} />
-            <Input label="GST / Tax ID (Optional)" value={form.gst_number} onChange={(e) => setForm({ ...form, gst_number: e.target.value })} />
           </div>
           <Textarea label="Address" rows={2} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} required />
-          <div>
-            <label className="block text-xs font-medium text-[#171A35] mb-1">Company Logo</label>
-            <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={(e) => setForm({ ...form, company_logo: e.target.files?.[0] || null })} className="text-xs" />
-          </div>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
             <Button type="submit" loading={saving}>Create, Activate & Email</Button>

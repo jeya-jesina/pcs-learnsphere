@@ -30,7 +30,7 @@ Route::get('/public/certificates/verify/{certificateNumber}', [LearningActivityC
 // Public media serving ONLY for public branding assets (logos, avatars, course thumbnails)
 Route::get('/storage/{path}', function (string $path) {
     $cleanPath = ltrim($path, '/');
-    $allowedPrefixes = ['company_logos/', 'course_thumbnails/', 'avatars/'];
+    $allowedPrefixes = ['company_logos/', 'institution_logos/', 'course_thumbnails/', 'avatars/'];
     $allowed = false;
     foreach ($allowedPrefixes as $prefix) {
         if (str_starts_with($cleanPath, $prefix)) {
@@ -71,12 +71,15 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::post('/vendor-applications/{company}/reject', [SuperAdminController::class, 'rejectVendorApplication']);
             Route::get('/institutions', [SuperAdminController::class, 'institutions']);
             Route::post('/institutions', [SuperAdminController::class, 'storeInstitution']);
+            Route::get('/institutions/{institution}/id-proof', [SuperAdminController::class, 'viewInstitutionIdProof']);
             Route::put('/institutions/{institution}', [SuperAdminController::class, 'updateInstitution']);
             Route::post('/students/bulk', [SuperAdminController::class, 'bulkCreateInstitutionStudents']);
             Route::get('/users', [SuperAdminController::class, 'users']);
             Route::post('/users', [SuperAdminController::class, 'storeUser']);
             Route::get('/users/{user}', [SuperAdminController::class, 'userDetails']);
+            Route::get('/users/{user}/resume', [SuperAdminController::class, 'viewUserResume']);
             Route::put('/users/{user}', [SuperAdminController::class, 'updateUser']);
+            Route::post('/users/{user}', [SuperAdminController::class, 'updateUser']);
             Route::patch('/users/{user}/status', [SuperAdminController::class, 'updateUserStatus']);
             Route::get('/courses/{course}/monitor', [SuperAdminController::class, 'courseMonitor']);
             Route::get('/categories', [SuperAdminController::class, 'categories']);
@@ -127,6 +130,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
         // Courses, Modules, Lessons & Protected Resource Viewing (Super Admin manages Curriculum ONLY)
         Route::get('/categories', [CourseController::class, 'categories']);
+        Route::get('/categories/{category}', [CourseController::class, 'showCategory']);
         Route::get('/instructors', [CourseController::class, 'instructors']);
         Route::get('/courses', [CourseController::class, 'index']);
         Route::get('/courses/{course}', [CourseController::class, 'show']);
@@ -136,7 +140,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/courses/{course}', [CourseController::class, 'destroy'])->middleware('role:super_admin');
 
         Route::post('/courses/{course}/modules', [CourseController::class, 'storeModule'])->middleware('role:super_admin');
+        Route::post('/courses/{course}/lessons', [CourseController::class, 'storeCourseLesson'])->middleware('role:super_admin');
         Route::post('/modules/{module}/lessons', [CourseController::class, 'storeLesson'])->middleware('role:super_admin');
+        Route::put('/lessons/{lesson}', [CourseController::class, 'updateLesson'])->middleware('role:super_admin');
+        Route::post('/lessons/{lesson}', [CourseController::class, 'updateLesson'])->middleware('role:super_admin');
+        Route::delete('/lessons/{lesson}', [CourseController::class, 'destroyLesson'])->middleware('role:super_admin');
         Route::get('/lessons/{lesson}/resource', [CourseController::class, 'viewLessonResource']);
         Route::post('/lessons/{lesson}/topics', [CourseController::class, 'toggleTopic'])->middleware('role:student');
         Route::post('/lessons/{lesson}/complete', [CourseController::class, 'completeLesson'])->middleware('role:student');
@@ -222,6 +230,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/discussions/{discussion}/messages', [DiscussionController::class, 'messages']);
         Route::post('/discussions/{discussion}/messages', [DiscussionController::class, 'sendMessage']);
         Route::get('/discussion-messages/{message}/attachment', [DiscussionController::class, 'attachmentView']);
+        Route::post('/discussion-messages/{message}/vote', [DiscussionController::class, 'votePoll']);
         Route::patch('/discussion-messages/{message}', [DiscussionController::class, 'editMessage']);
         Route::delete('/discussion-messages/{message}', [DiscussionController::class, 'deleteMessage']);
         Route::post('/discussion-messages/{message}/react', [DiscussionController::class, 'reactMessage']);

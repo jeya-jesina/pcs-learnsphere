@@ -42,7 +42,8 @@ class BatchController extends Controller
         $courseId = $request->integer('course_id') ?: null;
 
         $query = Batch::with([
-            'course:id,title,course_code,company_id',
+            'course:id,title,course_code,category_id,company_id',
+            'course.category:id,name',
             'ownerCompany:id,company_name,vendor_code',
             'institution:id,institution_code,name,institution_type',
             'participatingCompanies:id,company_name,vendor_code',
@@ -72,11 +73,16 @@ class BatchController extends Controller
                 $totalPlanned = $batch->liveClasses()->count();
                 $completedClasses = $batch->liveClasses()->where('status', 'completed')->count();
                 $visibleEnrollmentsCount = $user->isVendor()
-                    ? $batch->enrollments()->where('company_id', $user->company_id)->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)->count()
-                    : ($user->isStudent() ? 1 : $batch->enrollments()->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)->count());
+                    ? $batch->enrollments()->where('company_id', $user->company_id)->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)->distinct('user_id')->count('user_id')
+                    : ($user->isStudent() ? 1 : $batch->enrollments()->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)->distinct('user_id')->count('user_id'));
+
+                $categoryCourses = $batch->course?->category_id
+                    ? Course::where('category_id', $batch->course->category_id)->orderBy('id')->get(['id', 'title', 'total_days'])
+                    : collect();
 
                 return [
                     ...$batch->toArray(),
+                    'category_courses' => $categoryCourses,
                     'visible_students_count' => $visibleEnrollmentsCount,
                     'completed_classes_count' => $completedClasses,
                     'planned_classes_count' => $totalPlanned,
@@ -95,12 +101,13 @@ class BatchController extends Controller
         }
 
         $data = $request->validate([
-            'course_id' => ['required', 'integer', 'exists:courses,id'],
+            'category_id' => ['nullable', 'integer', 'exists:course_categories,id'],
+            'course_id' => ['required_without:category_id', 'nullable', 'integer', 'exists:courses,id'],
             'offering_id' => ['nullable', 'integer', 'exists:company_course_offerings,id'],
             'owner_company_id' => ['nullable', 'integer', 'exists:companies,id'],
             'institution_id' => ['nullable', 'integer', 'exists:institutions,id'],
             'name' => ['required', 'string', 'max:255'],
-            'batch_type' => ['required', Rule::in(['single_company', 'cross_company', 'institution'])],
+            'batch_type' => ['nullable', Rule::in(['single_company', 'cross_company', 'institution'])],
             'schedule_summary' => ['nullable', 'string', 'max:255'],
             'class_days' => ['nullable', 'array'],
             'class_days.*' => ['string', 'max:20'],
@@ -121,40 +128,42 @@ class BatchController extends Controller
             'student_ids.*' => ['integer', 'exists:users,id'],
         ]);
 
-        // Enforce Saturday & Sunday ONLY class schedule
+        // Allow any selected class days between Monday and Sunday
         $rawDays = $data['class_days'] ?? ['Sat', 'Sun'];
         if (empty($rawDays)) {
             $rawDays = ['Sat', 'Sun'];
         }
-        $normalizedDays = [];
-        foreach ($rawDays as $day) {
-            $d = strtolower(trim((string) $day));
-            if (in_array($d, ['sat', 'saturday'], true)) {
-                $normalizedDays[] = 'Sat';
-            } elseif (in_array($d, ['sun', 'sunday'], true)) {
-                $normalizedDays[] = 'Sun';
-            } else {
-                return response()->json([
-                    'message' => 'Regular classes can only be scheduled on Saturday and Sunday (Monday to Friday are not allowed).',
-                    'errors' => ['class_days' => ['Only Saturday and Sunday are permitted for batch schedules.']],
-                ], 422);
-            }
-        }
-        $data['class_days'] = array_values(array_unique($normalizedDays));
-
-        $timezone = $data['timezone'] ?? 'Asia/Kolkata';
-        if (! empty($data['meeting_url']) && ! LiveClass::isWeekendInTimezone($data['start_date'] . ' ' . ($data['start_time'] ?? '10:00'), $timezone)) {
+        $normalizedDays = Batch::normalizeClassDays($rawDays);
+        if ($normalizedDays === null) {
             return response()->json([
-                'message' => 'Initial class session date must fall on Saturday or Sunday.',
-                'errors' => ['start_date' => ['Class sessions can only be scheduled on Saturday or Sunday.']],
+                'message' => 'Class days must contain valid weekdays between Monday and Sunday.',
+                'errors' => ['class_days' => ['Invalid weekday provided. Allowed values: Mon, Tue, Wed, Thu, Fri, Sat, Sun.']],
             ], 422);
         }
+        $data['class_days'] = $normalizedDays;
 
-        $course = Course::with('trainers')->findOrFail($data['course_id']);
+        $timezone = $data['timezone'] ?? 'Asia/Kolkata';
 
-        // Validate trainers are mapped as eligible for this course
+        $categoryId = ! empty($data['category_id']) ? (int) $data['category_id'] : null;
+        $categoryCourseIds = $categoryId
+            ? Course::where('category_id', $categoryId)->orderBy('id')->pluck('id')
+            : collect();
+
+        if (empty($data['course_id'])) {
+            if ($categoryCourseIds->isEmpty()) {
+                return response()->json(['message' => 'Selected category has no courses yet. Please add a course first.'], 422);
+            }
+            $data['course_id'] = (int) $categoryCourseIds->first();
+        }
+
+        $course = Course::with(['trainers', 'instructor.role'])->findOrFail($data['course_id']);
+        $targetCourseIdsForEnroll = $categoryCourseIds->isNotEmpty()
+            ? $categoryCourseIds
+            : collect([$course->id]);
+
+        // Validate trainers are mapped as eligible for this course (or any course in the category)
         $trainerIds = collect($data['trainer_ids'] ?? [])->unique()->values();
-        $mappedIds = $course->trainers->pluck('id')->merge($course->instructor_id ? [$course->instructor_id] : [])->unique();
+        $mappedIds = $this->eligibleTrainerIdsForCourse($course, $categoryId);
         foreach ($trainerIds as $tid) {
             $trainer = User::with('role')->findOrFail($tid);
             if ($trainer->role?->name !== Role::TRAINER) {
@@ -178,22 +187,36 @@ class BatchController extends Controller
             : trim($daysText . ($timeText ? " · {$timeText} ({$timezone})" : ''));
 
         $studentIds = collect($data['student_ids'] ?? [])->unique()->values();
+        $studentCompanyIds = collect();
         foreach ($studentIds as $sid) {
             $student = User::with('role')->findOrFail($sid);
             if ($student->role?->name !== Role::STUDENT) {
                 return response()->json(['message' => "{$student->name} is not a Student."], 422);
             }
             $hasCourseMatch = $student->course_id === null
-                || (int) $student->course_id === (int) $course->id
-                || Enrollment::where('user_id', $student->id)->where('course_id', $course->id)->exists();
+                || $targetCourseIdsForEnroll->contains((int) $student->course_id)
+                || Enrollment::where('user_id', $student->id)->whereIn('course_id', $targetCourseIdsForEnroll)->exists();
             if (! $hasCourseMatch) {
                 return response()->json([
-                    'message' => "Student {$student->name} ({$student->user_code}) is registered for a different course and is not eligible for '{$course->title}'.",
+                    'message' => "Student {$student->name} ({$student->user_code}) is registered for a different course/category and is not eligible for '{$course->title}'.",
                 ], 422);
             }
+            $studentCompanyIds->push($student->company_id);
         }
 
-        $batch = DB::transaction(function () use ($data, $user, $course, $ownerCompanyId, $timezone, $scheduleSummary, $trainerIds, $studentIds) {
+        $uniqueCompanyCount = collect($data['company_ids'] ?? [])
+            ->push($ownerCompanyId)
+            ->merge($studentCompanyIds)
+            ->filter()
+            ->unique()
+            ->count();
+
+        $resolvedBatchType = $data['batch_type']
+            ?? (! empty($data['institution_id']) && $user->isSuperAdmin()
+                ? 'institution'
+                : ($uniqueCompanyCount > 1 ? 'cross_company' : 'single_company'));
+
+        $batch = DB::transaction(function () use ($data, $user, $course, $targetCourseIdsForEnroll, $ownerCompanyId, $resolvedBatchType, $timezone, $scheduleSummary, $trainerIds, $studentIds) {
             $batch = Batch::create([
                 'course_id' => $course->id,
                 'offering_id' => $data['offering_id'] ?? null,
@@ -201,7 +224,7 @@ class BatchController extends Controller
                 'institution_id' => $user->isSuperAdmin() ? ($data['institution_id'] ?? null) : null,
                 'batch_code' => CodeGeneratorService::batchCode(),
                 'name' => $data['name'],
-                'batch_type' => $data['batch_type'],
+                'batch_type' => $resolvedBatchType,
                 'schedule_summary' => $scheduleSummary,
                 'class_days' => $data['class_days'] ?? [],
                 'start_time' => $data['start_time'] ?? null,
@@ -230,26 +253,31 @@ class BatchController extends Controller
                 $student = User::findOrFail($sid);
                 $companyIds->push($student->company_id);
 
-                Enrollment::updateOrCreate(
-                    ['user_id' => $student->id, 'course_id' => $course->id],
-                    [
-                        'company_id' => $student->company_id,
-                        'batch_id' => $batch->id,
-                        'status' => 'active',
-                        'reviewed_by' => $user->id,
-                        'reviewed_at' => now(),
-                        'enrolled_at' => now(),
-                    ]
-                );
+                foreach ($targetCourseIdsForEnroll as $enrollCourseId) {
+                    Enrollment::updateOrCreate(
+                        ['user_id' => $student->id, 'course_id' => (int) $enrollCourseId],
+                        [
+                            'company_id' => $student->company_id,
+                            'batch_id' => $batch->id,
+                            'status' => 'active',
+                            'reviewed_by' => $user->id,
+                            'reviewed_at' => now(),
+                            'enrolled_at' => now(),
+                        ]
+                    );
+                }
             }
 
             $batch->participatingCompanies()->sync($companyIds->unique()->values());
+
+            $course->loadMissing('category');
+            $discussionTitle = ($course->category?->name ?? $course->title) . " · {$batch->name}";
 
             CourseDiscussion::firstOrCreate(
                 ['course_id' => $course->id, 'batch_id' => $batch->id],
                 [
                     'company_id' => $batch->owner_company_id,
-                    'title' => "{$course->title} · {$batch->name}",
+                    'title' => $discussionTitle,
                     'is_locked' => false,
                 ]
             );
@@ -260,13 +288,19 @@ class BatchController extends Controller
                 $endAt = ! empty($data['end_time'])
                     ? Carbon::parse($data['start_date'] . ' ' . $data['end_time'], $timezone)->utc()
                     : $scheduledAt->copy()->addMinutes(60);
+                $firstLesson = \App\Models\Lesson::where('course_id', $course->id)
+                    ->orderByRaw('COALESCE(day_number, sort_order, id) ASC')
+                    ->orderBy('sort_order')
+                    ->first();
 
                 LiveClass::create([
                     'company_id' => $batch->owner_company_id,
                     'course_id' => $course->id,
                     'batch_id' => $batch->id,
+                    'lesson_id' => $firstLesson?->id,
+                    'topic_title' => $firstLesson?->title,
                     'trainer_id' => (int) $trainerIds->first(),
-                    'title' => "{$course->title} — Batch Kickoff Session",
+                    'title' => ($course->category?->name ?? $course->title) . ' — ' . ($firstLesson?->day_number ? "Day {$firstLesson->day_number}: {$firstLesson->title}" : 'Batch Kickoff Session'),
                     'platform' => $data['platform'] ?? 'zoom',
                     'meeting_url' => $data['meeting_url'],
                     'scheduled_at' => $scheduledAt,
@@ -341,6 +375,7 @@ class BatchController extends Controller
             return response()->json(['message' => 'Only PCS Super Admin can list batch-eligible students.'], 403);
         }
 
+        $categoryId = $request->integer('category_id') ?: null;
         $courseId = $request->integer('course_id') ?: null;
         $search = $request->string('search')->toString();
 
@@ -353,7 +388,14 @@ class BatchController extends Controller
             ->whereHas('role', fn ($q) => $q->where('name', Role::STUDENT))
             ->where('status', 'active');
 
-        if ($courseId) {
+        if ($categoryId) {
+            $categoryCourseIds = Course::where('category_id', $categoryId)->pluck('id');
+            $query->where(function ($q) use ($categoryCourseIds) {
+                $q->whereNull('course_id')
+                    ->orWhereIn('course_id', $categoryCourseIds)
+                    ->orWhereHas('enrollments', fn ($en) => $en->whereIn('course_id', $categoryCourseIds));
+            });
+        } elseif ($courseId) {
             $query->where(function ($q) use ($courseId) {
                 $q->where('course_id', $courseId)
                     ->orWhereHas('enrollments', fn ($en) => $en->where('course_id', $courseId));
@@ -381,7 +423,7 @@ class BatchController extends Controller
         }
 
         $batch->load([
-            'course' => fn ($q) => $q->with(['modules.lessons', 'company:id,company_name', 'instructor:id,user_code,name']),
+            'course' => fn ($q) => $q->with(['category:id,name,description', 'modules.lessons', 'company:id,company_name', 'instructor:id,user_code,name']),
             'ownerCompany:id,company_name,vendor_code',
             'institution:id,institution_code,name,institution_type',
             'participatingCompanies:id,company_name,vendor_code',
@@ -398,7 +440,7 @@ class BatchController extends Controller
         } elseif ($user->isStudent()) {
             $studentsQuery->where('user_id', $user->id);
         }
-        $enrollments = $studentsQuery->get();
+        $enrollments = $studentsQuery->get()->unique('user_id')->values();
         $visibleStudentIds = $enrollments->pluck('user_id')->all();
 
         $liveClasses = LiveClass::with(['trainer:id,user_code,name', 'replacementTrainer:id,user_code,name', 'lesson:id,title,day_number'])
@@ -562,8 +604,13 @@ class BatchController extends Controller
             return $row;
         })->values();
 
+        $categoryCurriculum = $batch->course?->category
+            ? CourseController::buildCategoryCurriculumData($batch->course->category, $user, $batch)
+            : null;
+
         return response()->json([
             'batch' => $batch,
+            'category_curriculum' => $categoryCurriculum,
             'enrollments' => $sanitizedEnrollments,
             'live_classes' => $liveClasses,
             'attendance_records' => $attendance,
@@ -606,8 +653,8 @@ class BatchController extends Controller
             'trainer_ids.*' => ['integer', 'exists:users,id'],
         ]);
 
-        $course = $batch->course()->with('trainers')->firstOrFail();
-        $mappedIds = $course->trainers->pluck('id')->merge($course->instructor_id ? [$course->instructor_id] : [])->unique();
+        $course = $batch->course()->with(['trainers', 'instructor.role'])->firstOrFail();
+        $mappedIds = $this->eligibleTrainerIdsForCourse($course, $course->category_id);
 
         $syncData = [];
         foreach ($data['trainer_ids'] as $idx => $tid) {
@@ -628,6 +675,31 @@ class BatchController extends Controller
             'message' => 'Batch trainers updated.',
             'batch' => $batch->fresh(['trainers:id,user_code,name,email,expertise']),
         ]);
+    }
+
+    private function eligibleTrainerIdsForCourse(Course $course, ?int $categoryId = null)
+    {
+        if ($categoryId) {
+            return Course::with(['trainers', 'instructor.role'])
+                ->where('category_id', $categoryId)
+                ->get()
+                ->flatMap(function (Course $c) {
+                    $ids = $c->trainers->pluck('id');
+                    if ($c->instructor?->isTrainer()) {
+                        $ids = $ids->push($c->instructor_id);
+                    }
+                    return $ids;
+                })
+                ->unique()
+                ->values();
+        }
+
+        $ids = $course->trainers->pluck('id');
+        if ($course->instructor?->isTrainer()) {
+            $ids = $ids->push($course->instructor_id);
+        }
+
+        return $ids->unique()->values();
     }
 
     public function addStudent(Request $request, Batch $batch): JsonResponse

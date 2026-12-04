@@ -55,6 +55,7 @@ const StudentCertificatesPage = lazyPage(() => import('./pages/student/StudentCe
 
 const CourseManagementPage = lazyPage(() => import('./pages/courses/CourseManagementPage'), 'CourseManagementPage');
 const CourseDetailPlayerPage = lazyPage(() => import('./pages/courses/CourseDetailPlayerPage'), 'CourseDetailPlayerPage');
+const CategoryCurriculumPage = lazyPage(() => import('./pages/courses/CategoryCurriculumPage'), 'CategoryCurriculumPage');
 const BatchesPage = lazyPage(() => import('./pages/shared/BatchesPage'), 'BatchesPage');
 const BatchDetailsPage = lazyPage(() => import('./pages/shared/BatchDetailsPage'), 'BatchDetailsPage');
 const CourseDiscussionsPage = lazyPage(() => import('./pages/shared/CourseDiscussionsPage'), 'CourseDiscussionsPage');
@@ -153,6 +154,7 @@ export default function App() {
                   <Route path="reallocation-requests" element={<ReallocationRequestsPage />} />
                   <Route path="courses" element={<CourseManagementPage />} />
                   <Route path="courses/:courseId" element={<CourseDetailPlayerPage />} />
+                  <Route path="categories/:categoryId" element={<CategoryCurriculumPage />} />
                   <Route path="batches" element={<BatchesPage />} />
                   <Route path="batches/:batchId" element={<BatchDetailsPage />} />
                   <Route path="discussions" element={<CourseDiscussionsPage />} />
@@ -179,6 +181,7 @@ export default function App() {
                   <Route path="students/:userId/edit" element={<VendorStudentsPage initialMode="edit" />} />
                   <Route path="courses" element={<CourseManagementPage />} />
                   <Route path="courses/:courseId" element={<CourseDetailPlayerPage />} />
+                  <Route path="categories/:categoryId" element={<CategoryCurriculumPage />} />
                   <Route path="batches" element={<BatchesPage />} />
                   <Route path="batches/:batchId" element={<BatchDetailsPage />} />
                   <Route path="discussions" element={<CourseDiscussionsPage />} />
@@ -199,6 +202,7 @@ export default function App() {
                   <Route path="dashboard" element={<TrainerDashboard />} />
                   <Route path="courses" element={<CourseManagementPage />} />
                   <Route path="courses/:courseId" element={<CourseDetailPlayerPage />} />
+                  <Route path="categories/:categoryId" element={<CategoryCurriculumPage />} />
                   <Route path="batches" element={<BatchesPage />} />
                   <Route path="batches/:batchId" element={<BatchDetailsPage />} />
                   <Route path="live-classes" element={<TrainerLiveClassesPage />} />
@@ -220,6 +224,7 @@ export default function App() {
                   <Route path="dashboard" element={<StudentDashboard />} />
                   <Route path="courses" element={<StudentCoursesPage />} />
                   <Route path="courses/:courseId" element={<CourseDetailPlayerPage />} />
+                  <Route path="categories/:categoryId" element={<CategoryCurriculumPage />} />
                   <Route path="batches" element={<BatchesPage />} />
                   <Route path="batches/:batchId" element={<BatchDetailsPage />} />
                   <Route path="live-classes" element={<StudentLiveClassesPage />} />

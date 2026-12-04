@@ -22,6 +22,7 @@ class DiscussionMessage extends Model
         'resource_url',
         'attachment_path',
         'attachment_name',
+        'poll_data',
         'reactions',
         'is_pinned',
         'edited_at',
@@ -30,6 +31,7 @@ class DiscussionMessage extends Model
     protected function casts(): array
     {
         return [
+            'poll_data' => 'array',
             'reactions' => 'array',
             'is_pinned' => 'boolean',
             'edited_at' => 'datetime',
@@ -64,5 +66,10 @@ class DiscussionMessage extends Model
     public function assignment(): BelongsTo
     {
         return $this->belongsTo(Assignment::class);
+    }
+
+    public function pollVotes(): HasMany
+    {
+        return $this->hasMany(DiscussionPollVote::class, 'message_id');
     }
 }

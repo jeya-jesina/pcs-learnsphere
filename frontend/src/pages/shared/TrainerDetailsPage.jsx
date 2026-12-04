@@ -88,8 +88,14 @@ export function TrainerDetailsPage() {
               <div><span className="text-slate-500">Status:</span> <Badge status={trainer.status}>{trainer.status}</Badge></div>
               <div><span className="text-slate-500">Email:</span> <span className="font-semibold">{trainer.email}</span></div>
               <div><span className="text-slate-500">Phone:</span> <span className="font-semibold">{trainer.phone || '—'}</span></div>
+              <div>
+                <span className="text-slate-500">Employment Type:</span>{' '}
+                <span className="font-semibold">
+                  {trainer.employment_type === 'part_time' ? 'Part-Time' : trainer.employment_type === 'full_time' ? 'Full-Time' : '—'}
+                </span>
+              </div>
               <div><span className="text-slate-500">Expertise:</span> <span className="font-semibold">{trainer.expertise || '—'}</span></div>
-              <div><span className="text-slate-500">Availability:</span> <span className="font-semibold">{trainer.availability_notes || '—'}</span></div>
+              <div><span className="text-slate-500">Resume:</span> <span className="font-semibold">{trainer.resume_name || (trainer.has_resume ? 'Uploaded' : '—')}</span></div>
             </div>
           </Card>
           <Card className="p-5 space-y-2 text-xs">
