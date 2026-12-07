@@ -115,7 +115,7 @@ class AuthController extends Controller
             'message' => 'Login successful.',
             'token' => $token,
             'user' => $this->formatUser($user->fresh(['role', 'company'])),
-            'redirect_to' => $user->must_change_password ? '/setup-password' : $this->resolveRedirect($user),
+            'redirect_to' => $this->requiresFirstPasswordSetup($user) ? '/setup-password' : $this->resolveRedirect($user),
         ]);
     }
 
@@ -377,7 +377,7 @@ class AuthController extends Controller
     public function setupFirstPassword(Request $request): JsonResponse
     {
         $user = $request->user();
-        if (! $user->must_change_password) {
+        if (! $this->requiresFirstPasswordSetup($user)) {
             return response()->json([
                 'message' => 'Password setup is only available on first login with temporary credentials. Use Forgot Password to reset your password.',
             ], 403);
@@ -415,7 +415,7 @@ class AuthController extends Controller
         return response()->json([
             'user' => $this->formatUser($user),
             'unread_notifications' => $unreadCount,
-            'redirect_to' => $user->must_change_password ? '/setup-password' : $this->resolveRedirect($user),
+            'redirect_to' => $this->requiresFirstPasswordSetup($user) ? '/setup-password' : $this->resolveRedirect($user),
         ]);
     }
 
@@ -530,7 +530,7 @@ class AuthController extends Controller
             'institution_id' => $user->institution_id,
             'institution' => $user->institution,
             'status' => $user->status,
-            'must_change_password' => (bool) $user->must_change_password,
+            'must_change_password' => $this->requiresFirstPasswordSetup($user),
             'last_login_at' => $user->last_login_at,
             'notification_preferences' => $user->notification_preferences ?? ['email' => true, 'in_app' => true],
             'role_id' => $user->role_id,
@@ -549,6 +549,14 @@ class AuthController extends Controller
                 'brand_color' => $user->company->brand_color,
             ] : null,
         ];
+    }
+
+    private function requiresFirstPasswordSetup(User $user): bool
+    {
+        $user->loadMissing('role');
+
+        return (bool) $user->must_change_password
+            && ! in_array($user->role?->name, [Role::TRAINER, Role::STUDENT], true);
     }
 
     private function resolveRedirect(User $user): string

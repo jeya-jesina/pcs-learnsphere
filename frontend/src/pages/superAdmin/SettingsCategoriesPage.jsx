@@ -129,7 +129,9 @@ export function SettingsCategoriesPage() {
                 <div key={cat.id} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] px-4 py-3">
                   <div>
                     <p className="text-sm font-bold text-[#11156B]">{cat.name}</p>
-                    <p className="text-xs text-slate-500">{cat.courses_count} courses · {cat.description || '—'}</p>
+                    <p className="text-xs text-slate-500">
+                      {cat.courses_count || 0} {(cat.courses_count || 0) === 1 ? 'course' : 'courses'} · {cat.modules_count ?? 0} {(cat.modules_count ?? 0) === 1 ? 'module' : 'modules'} · {cat.description || '—'}
+                    </p>
                   </div>
                   <button
                     type="button"

@@ -15,6 +15,7 @@ use App\Models\Payment;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\AuditLogService;
+use App\Services\BatchScheduleConflictService;
 use App\Services\CodeGeneratorService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
@@ -159,6 +160,32 @@ class EnrollmentPaymentController extends Controller
         $daysText = implode(' / ', $data['class_days']);
         $timeText = ! empty($data['start_time']) ? ($data['start_time'] . (! empty($data['end_time']) ? ' - ' . $data['end_time'] : '')) : 'TBA';
         $scheduleSummary = $data['schedule_summary'] ?? "{$daysText} · {$timeText} ({$timezone})";
+
+        $candidateSchedule = ! empty($data['batch_id'])
+            ? Batch::findOrFail($data['batch_id'])
+            : [
+                'status' => 'active',
+                'start_date' => $data['start_date'],
+                'end_date' => $data['end_date'] ?? null,
+                'class_days' => $data['class_days'] ?? [],
+                'start_time' => $data['start_time'] ?? null,
+                'end_time' => $data['end_time'] ?? null,
+                'timezone' => $timezone,
+            ];
+        $ignoreBatchId = ! empty($data['batch_id']) ? (int) $data['batch_id'] : null;
+
+        if ($trainerConflict = BatchScheduleConflictService::findTrainerConflict($trainer->id, $candidateSchedule, $ignoreBatchId)) {
+            return response()->json([
+                'message' => BatchScheduleConflictService::formatTrainerConflictMessage($trainer, $trainerConflict),
+            ], 422);
+        }
+
+        $studentUser = User::find($enrollment->user_id);
+        if ($studentUser && ($studentConflict = BatchScheduleConflictService::findStudentConflict($studentUser->id, $candidateSchedule, $ignoreBatchId))) {
+            return response()->json([
+                'message' => BatchScheduleConflictService::formatStudentConflictMessage($studentUser, $studentConflict),
+            ], 422);
+        }
 
         [$batch, $createdNewBatch] = DB::transaction(function () use ($data, $enrollment, $course, $trainer, $admin, $timezone, $scheduleSummary) {
             $createdNew = false;

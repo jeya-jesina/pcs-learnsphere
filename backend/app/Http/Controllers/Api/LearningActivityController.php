@@ -494,7 +494,7 @@ class LearningActivityController extends Controller
         $data = $request->validate([
             'records' => ['nullable', 'array'],
             'records.*.student_id' => ['required', 'integer', 'exists:users,id'],
-            'records.*.status' => ['required', Rule::in(['present', 'absent', 'late', 'approved_leave', 'excused', 'on_leave'])],
+            'records.*.status' => ['required', Rule::in(['present', 'absent', 'late', 'approved_leave', 'excused', 'on_leave', 'joined_pending'])],
             'records.*.remarks' => ['nullable', 'string', 'max:255'],
             'mark_topic_completed' => ['sometimes', 'boolean'],
             'topic_covered' => ['nullable', 'string', 'max:255'],
@@ -547,7 +547,11 @@ class LearningActivityController extends Controller
                 if (! $enrollment) {
                     continue;
                 }
-                $attStatus = in_array($rec['status'], ['excused', 'on_leave'], true) ? 'approved_leave' : $rec['status'];
+                $attStatus = match ($rec['status']) {
+                    'excused', 'on_leave' => 'approved_leave',
+                    'joined_pending' => 'present',
+                    default => $rec['status'],
+                };
                 Attendance::updateOrCreate(
                     ['live_class_id' => $liveClass->id, 'student_id' => $rec['student_id']],
                     [
@@ -1008,7 +1012,8 @@ class LearningActivityController extends Controller
                 'student_id' => $student->id,
                 'user_code' => $student->user_code,
                 'name' => $student->name,
-                'status' => $rec?->status ?? 'present',
+                'status' => (! $rec?->status || $rec->status === 'joined_pending') ? 'present' : $rec->status,
+                'join_status' => $rec?->join_status ?? 'not_joined',
                 'remarks' => $rec?->remarks ?? '',
             ];
             if (array_key_exists('email', $sanitized)) {
@@ -1037,7 +1042,7 @@ class LearningActivityController extends Controller
         $data = $request->validate([
             'records' => ['required', 'array'],
             'records.*.student_id' => ['required', 'integer', 'exists:users,id'],
-            'records.*.status' => ['required', Rule::in(['present', 'absent', 'late', 'approved_leave', 'excused', 'on_leave'])],
+            'records.*.status' => ['required', Rule::in(['present', 'absent', 'late', 'approved_leave', 'excused', 'on_leave', 'joined_pending'])],
             'records.*.remarks' => ['nullable', 'string', 'max:255'],
         ]);
 
@@ -1052,7 +1057,11 @@ class LearningActivityController extends Controller
             if (! $enrollment) {
                 continue;
             }
-            $attStatus = in_array($rec['status'], ['excused', 'on_leave'], true) ? 'approved_leave' : $rec['status'];
+            $attStatus = match ($rec['status']) {
+                'excused', 'on_leave' => 'approved_leave',
+                'joined_pending' => 'present',
+                default => $rec['status'],
+            };
             Attendance::updateOrCreate(
                 ['live_class_id' => $liveClass->id, 'student_id' => $rec['student_id']],
                 [

@@ -94,13 +94,29 @@ export function StudentDashboard() {
     stats = {},
     continue_learning,
     enrollments = [],
-    category_groups = [],
+    courses = [],
     upcoming_classes = [],
     pending_assignments = [],
     certificates = [],
     recent_quiz_attempts = [],
     recent_lessons = [],
   } = data;
+
+  const displayCourses = courses.length > 0
+    ? courses
+    : enrollments.map((en) => ({
+        id: en.course_id,
+        title: en.course?.title,
+        module_names: en.course?.title,
+        description: en.course?.description,
+        category: en.course?.category,
+        modules_count: 1,
+        lessons_count: 0,
+        duration_days: 0,
+        progress_percent: en.progress_percent,
+        status: en.status,
+      }));
+  const primaryCourse = displayCourses[0] || null;
 
   return (
     <div className="space-y-6">
@@ -128,15 +144,16 @@ export function StudentDashboard() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              {category_groups.length > 0 ? (
-                <Link to={`/student/categories/${category_groups[0].id}?mode=learn`}>
+              {primaryCourse ? (
+                <Link to={`/student/courses/${primaryCourse.id}?mode=learn`}>
                   <Button className="bg-white text-[#11156B] hover:bg-[#E9EDFF]">
                     <PlayCircle className="h-4 w-4" />
-                    Resume: {category_groups[0].name}
+                    Resume: {(primaryCourse.module_names || primaryCourse.title || '').slice(0, 28)}
+                    {(primaryCourse.module_names || primaryCourse.title || '').length > 28 ? '…' : ''}
                   </Button>
                 </Link>
               ) : continue_learning ? (
-                <Link to={continue_learning.course?.category_id ? `/student/categories/${continue_learning.course.category_id}?mode=learn` : `/student/courses/${continue_learning.course_id}`}>
+                <Link to={`/student/courses/${continue_learning.course_id}?mode=learn`}>
                   <Button className="bg-white text-[#11156B] hover:bg-[#E9EDFF]">
                     <PlayCircle className="h-4 w-4" />
                     Resume: {continue_learning.course?.title?.slice(0, 28)}
@@ -223,40 +240,37 @@ export function StudentDashboard() {
         />
       </div>
 
-          {/* Continue Learning Spotlight */}
-      {(category_groups.length > 0 || continue_learning) && (
+      {/* Continue Learning Spotlight */}
+      {(primaryCourse || continue_learning) && (
         <Card className="p-6 border-[#C7D2FE]">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
             <div className="space-y-2 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone="blue">Continue Learning</Badge>
+                {primaryCourse?.category?.name && (
+                  <Badge tone="navy">{primaryCourse.category.name}</Badge>
+                )}
                 <span className="text-xs text-slate-500">
-                  {category_groups[0]
-                    ? `${category_groups[0].courses_count} Courses · ${category_groups[0].total_duration_days} Days`
-                    : `${continue_learning.course?.category?.name} · ${continue_learning.course?.duration}`}
+                  {primaryCourse
+                    ? `${primaryCourse.modules_count || 1} ${(primaryCourse.modules_count || 1) === 1 ? 'Module' : 'Modules'} · ${primaryCourse.duration_days || 0} Days`
+                    : `${continue_learning.course?.category?.name || ''} · ${continue_learning.course?.duration || ''}`}
                 </span>
               </div>
               <h2 className="font-display text-xl font-extrabold text-[#11156B]">
-                {category_groups[0]?.name || continue_learning.course?.title}
+                {primaryCourse?.module_names || primaryCourse?.title || continue_learning.course?.title}
               </h2>
               <p className="text-xs text-slate-500">
-                {category_groups[0]
-                  ? `Courses: ${category_groups[0].course_names}`
-                  : `Instructor: ${continue_learning.course?.instructor?.name || ''}`}
+                {primaryCourse?.description || `Instructor: ${continue_learning?.course?.instructor?.name || ''}`}
               </p>
               <div className="max-w-lg pt-1">
                 <ProgressBar
-                  value={category_groups[0]?.progress_percent ?? continue_learning?.progress_percent ?? 0}
-                  label="Category Curriculum Progress"
+                  value={primaryCourse?.progress_percent ?? continue_learning?.progress_percent ?? 0}
+                  label="Course Curriculum Progress"
                 />
               </div>
             </div>
             <Link
-              to={
-                category_groups[0]
-                  ? `/student/categories/${category_groups[0].id}`
-                  : `/student/courses/${continue_learning.course_id}`
-              }
+              to={`/student/courses/${primaryCourse?.id || continue_learning.course_id}`}
               className="shrink-0"
             >
               <Button size="lg" className="w-full md:w-auto">
@@ -275,14 +289,14 @@ export function StudentDashboard() {
           <Card className="p-6">
             <div className="mb-4 flex items-center justify-between">
               <div>
-                <h2 className="font-display text-lg font-bold text-[#11156B]">My Batch Categories & Courses</h2>
-                <p className="text-xs text-slate-500">All courses included in your assigned batch curriculum</p>
+                <h2 className="font-display text-lg font-bold text-[#11156B]">My Batch Courses & Modules</h2>
+                <p className="text-xs text-slate-500">All courses and modules included in your assigned batch curriculum</p>
               </div>
               <Link to="/student/courses" className="text-xs font-semibold text-[#2638A8] hover:underline">
                 View All →
               </Link>
             </div>
-            {category_groups.length === 0 && enrollments.length === 0 ? (
+            {displayCourses.length === 0 ? (
               <EmptyState
                 title="No batch courses assigned yet"
                 description="Once Super Admin allocates you to a Batch, your scheduled sessions, lessons, and tasks will appear here."
@@ -294,56 +308,50 @@ export function StudentDashboard() {
               />
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {(category_groups.length > 0 ? category_groups : enrollments.map((en) => ({
-                  id: en.course?.category_id || en.course_id,
-                  name: en.course?.category?.name || 'Course',
-                  description: en.course?.description,
-                  course_names: en.course?.title,
-                  courses_count: 1,
-                  total_lessons: 0,
-                  total_duration_days: 0,
-                  progress_percent: en.progress_percent,
-                  status: en.status,
-                  is_fallback_course: !en.course?.category_id,
-                  course_id: en.course_id,
-                }))).map((group) => (
-                  <Card key={group.id} hover className="overflow-hidden flex flex-col justify-between">
-                    <div>
-                      <div className="h-32 bg-gradient-to-br from-[#11156B] via-[#2638A8] to-[#4F6BED] p-4 flex flex-col justify-between text-white">
-                        <div className="flex items-center justify-between gap-2">
-                          <Badge tone="blue">{group.name}</Badge>
-                          <Badge status={group.status || 'active'}>{group.status || 'active'}</Badge>
+                {displayCourses.map((course) => {
+                  const displayTitle = course.module_names || course.title;
+                  const modsCount = Number(course.modules_count || 1);
+                  const lessonsCount = Number(course.lessons_count || 0);
+                  const durationDays = Number(course.duration_days ?? course.total_days ?? 0);
+                  return (
+                    <Card key={course.id} hover className="overflow-hidden flex flex-col justify-between">
+                      <div>
+                        <div className="h-32 bg-gradient-to-br from-[#11156B] via-[#2638A8] to-[#4F6BED] p-4 flex flex-col justify-between text-white">
+                          <div className="flex items-center justify-between gap-2">
+                            <Badge tone="blue">{course.category?.name || 'Course'}</Badge>
+                            <Badge status={course.status || 'active'}>{course.status || 'active'}</Badge>
+                          </div>
+                          <h3 className="font-display text-base font-extrabold line-clamp-2" title={displayTitle}>
+                            {displayTitle}
+                          </h3>
                         </div>
-                        <h3 className="font-display text-base font-extrabold line-clamp-2" title={group.course_names}>
-                          {group.course_names}
-                        </h3>
-                      </div>
-                      <div className="p-4 space-y-2 text-xs">
-                        <p className="text-slate-600 line-clamp-2">
-                          {group.description || `Includes ${group.course_names}.`}
-                        </p>
-                        <div className="flex items-center justify-between text-slate-500">
-                          <span>
-                            {group.courses_count} {group.courses_count === 1 ? 'Course' : 'Courses'}
-                            {group.total_lessons > 0 ? ` · ${group.total_lessons} Lessons` : ''}
-                          </span>
-                          <span className="font-semibold text-[#11156B]">
-                            {group.total_duration_days} {group.total_duration_days === 1 ? 'Day' : 'Days'}
-                          </span>
+                        <div className="p-4 space-y-2 text-xs">
+                          <p className="text-slate-600 line-clamp-2">
+                            {course.description || `Includes ${displayTitle}.`}
+                          </p>
+                          <div className="flex items-center justify-between text-slate-500">
+                            <span>
+                              {modsCount} {modsCount === 1 ? 'Module' : 'Modules'}
+                              {lessonsCount > 0 ? ` · ${lessonsCount} Lessons` : ''}
+                            </span>
+                            <span className="font-semibold text-[#11156B]">
+                              {durationDays} {durationDays === 1 ? 'Day' : 'Days'}
+                            </span>
+                          </div>
+                          <ProgressBar value={course.progress_percent || 0} size="sm" />
                         </div>
-                        <ProgressBar value={group.progress_percent || 0} size="sm" />
                       </div>
-                    </div>
-                    <div className="border-t border-[#EDF1FE] p-3.5 bg-[#F8FAFF]">
-                      <Link to={group.is_fallback_course ? `/student/courses/${group.course_id}` : `/student/categories/${group.id}`} className="block">
-                        <Button size="sm" variant="primary" className="w-full">
-                          <Layers className="h-3.5 w-3.5" />
-                          Curriculum & Daily Plan
-                        </Button>
-                      </Link>
-                    </div>
-                  </Card>
-                ))}
+                      <div className="border-t border-[#EDF1FE] p-3.5 bg-[#F8FAFF]">
+                        <Link to={`/student/courses/${course.id}`} className="block">
+                          <Button size="sm" variant="primary" className="w-full">
+                            <Layers className="h-3.5 w-3.5" />
+                            Curriculum & Daily Plan
+                          </Button>
+                        </Link>
+                      </div>
+                    </Card>
+                  );
+                })}
               </div>
             )}
           </Card>

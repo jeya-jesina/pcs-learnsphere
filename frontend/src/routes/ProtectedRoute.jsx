@@ -1,7 +1,7 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import { PageLoader } from '../components/ui/Skeleton';
 import { useAuth } from '../hooks/useAuth';
-import { getHomePathForUser } from '../utils/formatters';
+import { getHomePathForUser, requiresPasswordSetup } from '../utils/formatters';
 
 export function ProtectedRoute({ children, allowedRoles, allowTempPassword = false }) {
   const { user, loading } = useAuth();
@@ -19,7 +19,7 @@ export function ProtectedRoute({ children, allowedRoles, allowTempPassword = fal
     return <Navigate to="/login" replace />;
   }
 
-  if (!allowTempPassword && user.must_change_password && !location.pathname.startsWith('/setup-password')) {
+  if (!allowTempPassword && requiresPasswordSetup(user) && !location.pathname.startsWith('/setup-password')) {
     return <Navigate to="/setup-password" replace />;
   }
 

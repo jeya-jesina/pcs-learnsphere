@@ -20,9 +20,13 @@ export function formatDate(dateString, includeTime = false) {
   });
 }
 
+export function requiresPasswordSetup(user) {
+  return Boolean(user?.must_change_password) && user?.role !== 'trainer' && user?.role !== 'student';
+}
+
 export function getHomePathForUser(user) {
   if (!user) return '/login';
-  if (user.must_change_password) return '/profile?force_password_change=1';
+  if (requiresPasswordSetup(user)) return '/profile?force_password_change=1';
   if (user.role === 'super_admin') return '/super-admin/dashboard';
   if (user.role === 'vendor') {
     return '/vendor/dashboard';

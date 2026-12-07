@@ -60,7 +60,7 @@ export function TrainerDashboard() {
 
   const {
     stats = {},
-    category_groups = [],
+    courses = [],
     assigned_companies = [],
     upcoming_classes = [],
     pending_submissions = [],
@@ -94,54 +94,60 @@ export function TrainerDashboard() {
         <StatCard title="Pending Evaluations" value={stats.pending_evaluations ?? 0} subtitle={`${stats.upcoming_classes ?? 0} upcoming classes`} icon={ClipboardCheck} />
       </div>
 
-      {category_groups.length > 0 && (
+      {courses.length > 0 && (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="font-display text-base font-bold text-[#11156B]">Assigned Courses & Curriculum</h2>
-              <p className="text-xs text-slate-500">All courses under your assigned batch categories</p>
+              <h2 className="font-display text-base font-bold text-[#11156B]">Assigned Courses & Modules</h2>
+              <p className="text-xs text-slate-500">Courses and modules included in your assigned cohorts</p>
             </div>
             <Link to="/trainer/courses" className="text-xs font-semibold text-[#2638A8] hover:underline">
               View All →
             </Link>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-            {category_groups.map((group) => (
-              <Card key={group.id} hover className="overflow-hidden flex flex-col justify-between">
-                <div>
-                  <div className="h-32 bg-gradient-to-br from-[#11156B] via-[#2638A8] to-[#4F6BED] p-4 flex flex-col justify-between text-white">
-                    <div className="flex items-center justify-between gap-2">
-                      <Badge tone="blue">{group.name}</Badge>
+            {courses.map((course) => {
+              const displayTitle = course.module_names || course.title;
+              const modsCount = Number(course.modules_count || 1);
+              const lessonsCount = Number(course.lessons_count || 0);
+              const durationDays = Number(course.duration_days ?? course.total_days ?? 0);
+              return (
+                <Card key={course.id} hover className="overflow-hidden flex flex-col justify-between">
+                  <div>
+                    <div className="h-32 bg-gradient-to-br from-[#11156B] via-[#2638A8] to-[#4F6BED] p-4 flex flex-col justify-between text-white">
+                      <div className="flex items-center justify-between gap-2">
+                        <Badge tone="blue">{course.category?.name || 'Course'}</Badge>
+                      </div>
+                      <h3 className="font-display text-base font-extrabold line-clamp-2" title={displayTitle}>
+                        {displayTitle}
+                      </h3>
                     </div>
-                    <h3 className="font-display text-base font-extrabold line-clamp-2" title={group.course_names}>
-                      {group.course_names}
-                    </h3>
-                  </div>
-                  <div className="p-4 space-y-2 text-xs">
-                    <p className="text-slate-600 line-clamp-2">
-                      {group.description || `Includes ${group.course_names}.`}
-                    </p>
-                    <div className="flex items-center justify-between text-slate-500">
-                      <span>
-                        {group.courses_count} {group.courses_count === 1 ? 'Course' : 'Courses'} · {group.total_lessons}{' '}
-                        {group.total_lessons === 1 ? 'Lesson' : 'Lessons'}
-                      </span>
-                      <span className="font-semibold text-[#11156B]">
-                        {group.total_duration_days} {group.total_duration_days === 1 ? 'Day' : 'Days'}
-                      </span>
+                    <div className="p-4 space-y-2 text-xs">
+                      <p className="text-slate-600 line-clamp-2">
+                        {course.description || `Includes ${displayTitle}.`}
+                      </p>
+                      <div className="flex items-center justify-between text-slate-500">
+                        <span>
+                          {modsCount} {modsCount === 1 ? 'Module' : 'Modules'} · {lessonsCount}{' '}
+                          {lessonsCount === 1 ? 'Lesson' : 'Lessons'}
+                        </span>
+                        <span className="font-semibold text-[#11156B]">
+                          {durationDays} {durationDays === 1 ? 'Day' : 'Days'}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className="border-t border-[#EDF1FE] p-3.5 bg-[#F8FAFF]">
-                  <Link to={`/trainer/categories/${group.id}`} className="block">
-                    <Button size="sm" variant="primary" className="w-full">
-                      <Layers className="h-3.5 w-3.5" />
-                      Curriculum & Daily Plan
-                    </Button>
-                  </Link>
-                </div>
-              </Card>
-            ))}
+                  <div className="border-t border-[#EDF1FE] p-3.5 bg-[#F8FAFF]">
+                    <Link to={`/trainer/courses/${course.id}`} className="block">
+                      <Button size="sm" variant="primary" className="w-full">
+                        <Layers className="h-3.5 w-3.5" />
+                        Curriculum & Daily Plan
+                      </Button>
+                    </Link>
+                  </div>
+                </Card>
+              );
+            })}
           </div>
         </div>
       )}

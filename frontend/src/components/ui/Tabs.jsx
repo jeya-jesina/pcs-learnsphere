@@ -1,19 +1,23 @@
-export function Tabs({ tabs = [], activeTab, onChange, className = '' }) {
+export function Tabs({ tabs, items, activeTab, activeKey, onChange, className = '' }) {
+  const resolvedTabs = tabs || items || [];
+  const resolvedActive = activeTab ?? activeKey;
+
   return (
     <div
       role="tablist"
       className={`inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E7FB] bg-[#F5F7FF] p-1 ${className}`}
     >
-      {tabs.map((tab) => {
-        const isActive = activeTab === tab.value;
+      {resolvedTabs.map((tab) => {
+        const tabValue = tab.value ?? tab.key;
+        const isActive = resolvedActive === tabValue;
         const Icon = tab.icon;
         return (
           <button
-            key={tab.value}
+            key={tabValue}
             type="button"
             role="tab"
             aria-selected={isActive}
-            onClick={() => onChange(tab.value)}
+            onClick={() => onChange(tabValue)}
             className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
               isActive
                 ? 'bg-white text-[#11156B] shadow-xs'

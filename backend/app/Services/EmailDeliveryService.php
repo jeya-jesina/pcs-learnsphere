@@ -144,16 +144,11 @@ class EmailDeliveryService
             }
 
             $tempPassword = CodeGeneratorService::properPassword($targetUser->company?->company_name ?: $targetUser->name);
+            $requiresPasswordSetup = ! in_array($targetUser->role?->name, [Role::TRAINER, Role::STUDENT], true);
             $targetUser->update([
                 'password' => Hash::make($tempPassword),
-                'must_change_password' => true,
+                'must_change_password' => $requiresPasswordSetup,
             ]);
-
-            $setupToken = Str::random(48);
-            \Illuminate\Support\Facades\DB::table('password_reset_tokens')->updateOrInsert(
-                ['email' => $targetUser->email],
-                ['token' => Hash::make($setupToken), 'created_at' => now()]
-            );
 
             $isVendor = $targetUser->role?->name === Role::VENDOR;
             $loginIdLabel = match ($targetUser->role?->name) {
@@ -165,7 +160,23 @@ class EmailDeliveryService
             $loginIdValue = $isVendor
                 ? ($targetUser->company?->vendor_code ?? $targetUser->user_code)
                 : $targetUser->user_code;
-            $setupUrl = $frontendUrl . '/forgot-password?email=' . urlencode($targetUser->email) . '&token=' . urlencode($setupToken);
+
+            if ($requiresPasswordSetup) {
+                $setupToken = Str::random(48);
+                \Illuminate\Support\Facades\DB::table('password_reset_tokens')->updateOrInsert(
+                    ['email' => $targetUser->email],
+                    ['token' => Hash::make($setupToken), 'created_at' => now()]
+                );
+                $actionUrl = $frontendUrl . '/forgot-password?email=' . urlencode($targetUser->email) . '&token=' . urlencode($setupToken);
+                $actionLabel = 'Set Password / Sign In';
+                $instructionLine = "Use your {$loginIdLabel} ({$loginIdValue}) and the temporary password below to sign in, or set your permanent password using the secure setup link.";
+                $highlightBox = "{$loginIdLabel}: {$loginIdValue}\nTemporary Password: {$tempPassword}\nSetup Link: {$actionUrl}";
+            } else {
+                $actionUrl = $frontendUrl . '/login';
+                $actionLabel = 'Sign In to PCS LearnSphere';
+                $instructionLine = "Use your {$loginIdLabel} ({$loginIdValue}) and the password below to sign in.";
+                $highlightBox = "{$loginIdLabel}: {$loginIdValue}\nPassword: {$tempPassword}\nLogin URL: {$actionUrl}";
+            }
 
             $mailable = new PlatformNotificationMail(
                 mailSubject: $log->subject,
@@ -173,11 +184,11 @@ class EmailDeliveryService
                 heading: $log->heading ?? 'Your PCS LearnSphere Credentials',
                 lines: [
                     "Your account under {$targetUser->company?->company_name} is active on PCS LearnSphere.",
-                    "Use your {$loginIdLabel} ({$loginIdValue}) and the temporary password below to sign in, or set your permanent password using the secure setup link.",
+                    $instructionLine,
                 ],
-                actionLabel: 'Set Password / Sign In',
-                actionUrl: $setupUrl,
-                highlightBox: "{$loginIdLabel}: {$loginIdValue}\nTemporary Password: {$tempPassword}\nSetup Link: {$setupUrl}"
+                actionLabel: $actionLabel,
+                actionUrl: $actionUrl,
+                highlightBox: $highlightBox
             );
 
             $result = self::send($targetUser->email, $mailable, $log->event_type, [

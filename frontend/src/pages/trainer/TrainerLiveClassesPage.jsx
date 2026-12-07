@@ -66,7 +66,10 @@ export function TrainerLiveClassesPage() {
   const openCompleteWorkflow = async (liveClass) => {
     try {
       const { data } = await api.get(`/live-classes/${liveClass.id}/attendance`);
-      setRoster(data.roster || []);
+      setRoster((data.roster || []).map((r) => ({
+        ...r,
+        status: !r.status || r.status === 'joined_pending' ? 'present' : r.status,
+      })));
       setCompleteModal(liveClass);
       const startDt = liveClass.scheduled_at ? new Date(liveClass.scheduled_at) : new Date();
       const dayNum = liveClass.current_day_number || liveClass.lesson?.day_number || '';

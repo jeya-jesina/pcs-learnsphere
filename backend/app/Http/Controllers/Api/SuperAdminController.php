@@ -30,6 +30,7 @@ use App\Models\TrainerAssignment;
 use App\Models\TrainerLeave;
 use App\Models\User;
 use App\Services\AuditLogService;
+use App\Services\BatchScheduleConflictService;
 use App\Services\CodeGeneratorService;
 use App\Services\EmailDeliveryService;
 use App\Services\TenantAccessService;
@@ -732,25 +733,128 @@ class SuperAdminController extends Controller
 
     public function updateInstitution(Request $request, Institution $institution): JsonResponse
     {
+        $adminUser = $institution->adminUser()->with('company')->first();
+        $company = $adminUser?->company;
+
         $data = $request->validate([
             'name' => ['sometimes', 'string', 'max:255'],
             'company_name' => ['nullable', 'string', 'max:255'],
             'college_name' => ['nullable', 'string', 'max:255'],
             'institution_type' => ['sometimes', Rule::in(['institution', 'college_management', 'college', 'internship', 'campus', 'program'])],
             'contact_person' => ['nullable', 'string', 'max:255'],
-            'contact_email' => ['nullable', 'email', 'max:255'],
+            'contact_email' => [
+                'nullable',
+                'email',
+                'max:255',
+                Rule::unique('users', 'email')->ignore($adminUser?->id),
+                Rule::unique('companies', 'company_email')->ignore($company?->id),
+            ],
             'phone' => ['nullable', 'string', 'max:40'],
             'gst_number' => ['nullable', 'string', 'max:50'],
             'city' => ['nullable', 'string', 'max:120'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'status' => ['sometimes', Rule::in(['active', 'inactive'])],
+            'logo_image' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp,svg', 'max:2048'],
+            'id_proof' => ['nullable', 'file', 'mimes:pdf,png,jpg,jpeg,doc,docx', 'max:10240'],
+        ], [
+            'contact_email.unique' => 'This email address is already registered with another account.',
         ]);
 
-        $institution->update($data);
+        if ($request->hasFile('logo_image')) {
+            $data['logo_path'] = $request->file('logo_image')->store('institution_logos', 'public');
+        }
+        if ($request->hasFile('id_proof')) {
+            $proofFile = $request->file('id_proof');
+            $data['id_proof_path'] = $proofFile->store('institution_id_proofs', 'local');
+            $data['id_proof_name'] = $proofFile->getClientOriginalName();
+        }
+        unset($data['logo_image'], $data['id_proof']);
+
+        if (isset($data['contact_email'])) {
+            $data['contact_email'] = strtolower(trim($data['contact_email']));
+        }
+        if (($institution->institution_type === 'college_management' || ($data['institution_type'] ?? null) === 'college_management') && ! empty($data['college_name']) && empty($data['name'])) {
+            $data['name'] = trim($data['college_name']);
+        }
+
+        DB::transaction(function () use ($institution, $adminUser, $company, $data) {
+            $institution->update($data);
+
+            if ($company) {
+                $companyUpdates = [];
+                if (array_key_exists('company_name', $data) && $data['company_name']) {
+                    $companyUpdates['company_name'] = $data['company_name'];
+                } elseif (array_key_exists('college_name', $data) && $data['college_name']) {
+                    $companyUpdates['company_name'] = $data['college_name'];
+                }
+                if (! empty($data['contact_email'])) {
+                    $companyUpdates['company_email'] = $data['contact_email'];
+                }
+                if (array_key_exists('contact_person', $data) && $data['contact_person']) {
+                    $companyUpdates['contact_person'] = $data['contact_person'];
+                } elseif (array_key_exists('name', $data) && $data['name'] && $institution->institution_type === 'institution') {
+                    $companyUpdates['contact_person'] = $data['name'];
+                }
+                if (array_key_exists('phone', $data)) {
+                    $companyUpdates['phone'] = $data['phone'];
+                }
+                if (array_key_exists('gst_number', $data)) {
+                    $companyUpdates['gst_number'] = $data['gst_number'];
+                }
+                if (array_key_exists('logo_path', $data)) {
+                    $companyUpdates['company_logo'] = $data['logo_path'];
+                }
+                if (array_key_exists('id_proof_path', $data)) {
+                    $companyUpdates['proof_document_path'] = $data['id_proof_path'];
+                    $companyUpdates['proof_document_name'] = $data['id_proof_name'];
+                }
+                if (array_key_exists('status', $data)) {
+                    $companyUpdates['status'] = $data['status'] === 'active' ? 'active' : 'suspended';
+                }
+                if ($companyUpdates !== []) {
+                    $company->update($companyUpdates);
+                }
+            }
+
+            if ($adminUser) {
+                $userUpdates = [];
+                if ($institution->institution_type === 'college_management') {
+                    if (! empty($data['contact_person'])) {
+                        $userUpdates['name'] = $data['contact_person'];
+                    }
+                    if (! empty($data['college_name'])) {
+                        $userUpdates['college_name'] = $data['college_name'];
+                    }
+                } elseif (! empty($data['name'])) {
+                    $userUpdates['name'] = $data['name'];
+                }
+                if (! empty($data['contact_email'])) {
+                    $userUpdates['email'] = $data['contact_email'];
+                }
+                if (array_key_exists('phone', $data)) {
+                    $userUpdates['phone'] = $data['phone'];
+                }
+                if (array_key_exists('status', $data)) {
+                    $userUpdates['status'] = $data['status'];
+                }
+                if ($userUpdates !== []) {
+                    $adminUser->update($userUpdates);
+                }
+            }
+        });
+
+        $fresh = $institution->fresh(['adminUser.company:id,vendor_code'])->loadCount(['students', 'batches']);
 
         return response()->json([
             'message' => 'Institution updated.',
-            'institution' => $institution->fresh(),
+            'institution' => [
+                ...$fresh->toArray(),
+                'user_code' => $fresh->adminUser?->user_code,
+                'vendor_code' => $fresh->adminUser?->company?->vendor_code,
+                'logo_url' => $fresh->logo_path ? url('/api/storage/' . ltrim($fresh->logo_path, '/')) : null,
+                'has_id_proof' => (bool) $fresh->id_proof_path,
+                'id_proof_url' => $fresh->id_proof_path ? url("/api/super-admin/institutions/{$fresh->id}/id-proof") : null,
+            ],
         ]);
     }
 
@@ -840,7 +944,9 @@ class SuperAdminController extends Controller
         $plainPassword = ! empty($data['password']) ? $data['password'] : CodeGeneratorService::properPassword($data['name']);
         $prefix = $company->company_type === 'owner' ? 'PCS' : ($company->vendor_code ?? 'VND');
 
-        $user = DB::transaction(function () use ($data, $company, $managementType, $role, $plainPassword, $prefix, $resumePath, $resumeName, $request) {
+        $requiresPasswordSetup = ! in_array($data['role'], [Role::TRAINER, Role::STUDENT], true);
+
+        $user = DB::transaction(function () use ($data, $company, $managementType, $role, $plainPassword, $prefix, $resumePath, $resumeName, $requiresPasswordSetup, $request) {
             $user = User::create([
                 'user_code' => CodeGeneratorService::userCode($prefix, $data['role']),
                 'company_id' => $company->id,
@@ -862,7 +968,7 @@ class SuperAdminController extends Controller
                 'availability_notes' => $data['availability_notes'] ?? null,
                 'password' => Hash::make($plainPassword),
                 'status' => $data['status'] ?? 'active',
-                'must_change_password' => true,
+                'must_change_password' => $requiresPasswordSetup,
                 'email_verified_at' => now(),
             ]);
 
@@ -917,13 +1023,23 @@ class SuperAdminController extends Controller
         $institution = $user->institution_id ? Institution::find($user->institution_id) : null;
         $orgLabel = $institution ? $institution->name : $company->company_name;
 
-        $setupToken = Str::random(48);
-        DB::table('password_reset_tokens')->updateOrInsert(
-            ['email' => $user->email],
-            ['token' => Hash::make($setupToken), 'created_at' => now()]
-        );
         $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
-        $setupUrl = "{$frontendUrl}/forgot-password?email=" . urlencode($user->email) . '&token=' . urlencode($setupToken);
+        if ($requiresPasswordSetup) {
+            $setupToken = Str::random(48);
+            DB::table('password_reset_tokens')->updateOrInsert(
+                ['email' => $user->email],
+                ['token' => Hash::make($setupToken), 'created_at' => now()]
+            );
+            $actionUrl = "{$frontendUrl}/forgot-password?email=" . urlencode($user->email) . '&token=' . urlencode($setupToken);
+            $actionLabel = 'Set Password / Sign In';
+            $credentialLine = "Sign in using your {$idLabel} ({$user->user_code}) and temporary password below (or use the secure setup link). Do NOT use email as your login username.";
+            $highlightBox = "{$idLabel}: {$user->user_code}\nProgram / Organization: {$orgLabel}\nTemporary Password: {$plainPassword}\nSetup Link: {$actionUrl}";
+        } else {
+            $actionUrl = "{$frontendUrl}/login";
+            $actionLabel = 'Sign In to PCS LearnSphere';
+            $credentialLine = "Sign in using your {$idLabel} ({$user->user_code}) and password below. Do NOT use email as your login username.";
+            $highlightBox = "{$idLabel}: {$user->user_code}\nProgram / Organization: {$orgLabel}\nPassword: {$plainPassword}\nLogin URL: {$actionUrl}";
+        }
 
         $emailResult = TenantAccessService::sendMailSafe(
             $user->email,
@@ -933,11 +1049,11 @@ class SuperAdminController extends Controller
                 heading: 'Your PCS LearnSphere Account is Ready',
                 lines: [
                     "An account has been created for you under {$orgLabel} with role: {$role->display_name}.",
-                    "Sign in using your {$idLabel} ({$user->user_code}) and temporary password below (or use the secure setup link). Do NOT use email as your login username.",
+                    $credentialLine,
                 ],
-                actionLabel: 'Set Password / Sign In',
-                actionUrl: $setupUrl,
-                highlightBox: "{$idLabel}: {$user->user_code}\nProgram / Organization: {$orgLabel}\nTemporary Password: {$plainPassword}\nSetup Link: {$setupUrl}"
+                actionLabel: $actionLabel,
+                actionUrl: $actionUrl,
+                highlightBox: $highlightBox
             ),
             $eventType,
             [
@@ -1009,6 +1125,30 @@ class SuperAdminController extends Controller
                 $mappedIds = $course->trainers->pluck('id')->merge($course->instructor_id ? [$course->instructor_id] : [])->unique();
                 if ($mappedIds->isNotEmpty() && ! $mappedIds->contains($trainer->id)) {
                     return response()->json(['message' => "Trainer {$trainer->name} is not qualified for '{$course->title}'."], 422);
+                }
+            }
+
+            if (! empty($data['batch_id'])) {
+                $existingBatch = Batch::findOrFail($data['batch_id']);
+                if ($conflict = BatchScheduleConflictService::findTrainerConflict($trainer->id, $existingBatch, $existingBatch->id)) {
+                    return response()->json([
+                        'message' => BatchScheduleConflictService::formatTrainerConflictMessage($trainer, $conflict),
+                    ], 422);
+                }
+            } elseif ($course && ! empty($data['batch_name'])) {
+                $candidateSchedule = [
+                    'status' => 'active',
+                    'start_date' => $data['start_date'] ?? now()->toDateString(),
+                    'end_date' => $data['end_date'] ?? null,
+                    'class_days' => $data['class_days'] ?? [],
+                    'start_time' => $data['start_time'] ?? null,
+                    'end_time' => $data['end_time'] ?? null,
+                    'timezone' => $data['timezone'] ?? 'Asia/Kolkata',
+                ];
+                if ($conflict = BatchScheduleConflictService::findTrainerConflict($trainer->id, $candidateSchedule)) {
+                    return response()->json([
+                        'message' => BatchScheduleConflictService::formatTrainerConflictMessage($trainer, $conflict),
+                    ], 422);
                 }
             }
         }
@@ -1107,7 +1247,7 @@ class SuperAdminController extends Controller
                     'job_title' => $institution ? ucfirst($institution->institution_type) . ' Student' : 'Direct Learner',
                     'password' => Hash::make($plainPassword),
                     'status' => 'active',
-                    'must_change_password' => true,
+                    'must_change_password' => false,
                     'email_verified_at' => now(),
                 ]);
 
@@ -1140,11 +1280,11 @@ class SuperAdminController extends Controller
                     heading: 'Welcome to PCS LearnSphere',
                     lines: [
                         "Your Student account under {$orgLabel} is active." . ($batch ? " You are enrolled in Batch: {$batch->name} ({$batch->batch_code})." : ''),
-                        "Sign in with your Student ID ({$student->user_code}) and temporary password below.",
+                        "Sign in with your Student ID ({$student->user_code}) and password below.",
                     ],
                     actionLabel: 'Sign In with Student ID',
                     actionUrl: "{$frontendUrl}/login",
-                    highlightBox: "Student ID: {$student->user_code}\nProgram: {$orgLabel}" . ($batch ? "\nBatch: {$batch->name}" : '') . "\nTemporary Password: {$item['plain_password']}"
+                    highlightBox: "Student ID: {$student->user_code}\nProgram: {$orgLabel}" . ($batch ? "\nBatch: {$batch->name}" : '') . "\nPassword: {$item['plain_password']}"
                 ),
                 'student_created',
                 ['company_id' => $ownerCompany->id, 'recipient_user_id' => $student->id, 'related_type' => User::class, 'related_id' => $student->id]
@@ -1379,8 +1519,20 @@ class SuperAdminController extends Controller
 
     public function categories(): JsonResponse
     {
+        $categories = CourseCategory::withCount('courses')
+            ->with(['courses' => fn ($q) => $q->withCount('modules')])
+            ->orderBy('name')
+            ->get()
+            ->map(function (CourseCategory $cat) {
+                $modulesCount = $cat->courses->sum('modules_count');
+                $arr = $cat->toArray();
+                unset($arr['courses']);
+                $arr['modules_count'] = (int) $modulesCount;
+                return $arr;
+            });
+
         return response()->json([
-            'categories' => CourseCategory::withCount('courses')->orderBy('name')->get(),
+            'categories' => $categories,
         ]);
     }
 

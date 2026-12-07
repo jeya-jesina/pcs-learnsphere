@@ -255,8 +255,8 @@ class LearnSphereTest extends TestCase
             'owner_company_id' => $abcVendor->company_id,
             'start_date' => $sat->toDateString(),
             'class_days' => ['Sat', 'Sun'],
-            'start_time' => '10:00',
-            'end_time' => '11:00',
+            'start_time' => '14:00',
+            'end_time' => '15:00',
             'trainer_ids' => [$arunTrainer->id],
             'student_ids' => [$student->id],
         ])->assertCreated();

@@ -293,7 +293,11 @@ class DashboardController extends Controller
         $courseIds = TenantAccessService::trainerCourseIds($trainer);
         $batchIds = TenantAccessService::trainerBatchIds($trainer);
 
-        $coursesQuery = Course::with(['company:id,company_name', 'category:id,name,description'])
+        $coursesQuery = Course::with([
+            'company:id,company_name',
+            'category:id,name,description',
+            'modules' => fn ($q) => $q->orderBy('sort_order'),
+        ])
             ->withCount(['modules', 'lessons'])
             ->whereIn('id', $courseIds)
             ->orderBy('id');
@@ -302,20 +306,31 @@ class DashboardController extends Controller
             $coursesQuery->where('company_id', $companyId);
         }
 
-        $courses = $coursesQuery->get();
+        $courses = $coursesQuery->get()->map(function (Course $c) {
+            $moduleTitles = $c->modules
+                ->pluck('title')
+                ->map(fn ($t) => trim((string) $t))
+                ->filter(fn ($t) => $t !== '' && $t !== 'Daily Lesson Plan & Curriculum')
+                ->values();
+            $arr = $c->toArray();
+            $arr['module_names'] = $moduleTitles->isNotEmpty() ? $moduleTitles->implode(', ') : $c->title;
+            $arr['duration_days'] = CourseController::courseDurationDays($c) ?: (int) $c->lessons_count;
+            return $arr;
+        });
 
         $trainerCategoryGroups = $courses
-            ->filter(fn (Course $c) => $c->category !== null)
+            ->filter(fn (array $c) => ! empty($c['category']))
             ->groupBy('category_id')
             ->map(function ($catCourses) {
-                $cat = $catCourses->first()->category;
-                $totalDays = $catCourses->sum(fn (Course $c) => CourseController::courseDurationDays($c));
+                $cat = $catCourses->first()['category'];
+                $totalDays = $catCourses->sum(fn (array $c) => (int) ($c['duration_days'] ?? 0));
                 return [
-                    'id' => $cat->id,
-                    'name' => $cat->name,
-                    'description' => $cat->description,
-                    'course_names' => $catCourses->pluck('title')->filter()->implode(', '),
+                    'id' => $cat['id'],
+                    'name' => $cat['name'],
+                    'description' => $cat['description'] ?? null,
+                    'course_names' => $catCourses->pluck('module_names')->filter()->implode(', '),
                     'courses_count' => $catCourses->count(),
+                    'modules_count' => $catCourses->sum('modules_count'),
                     'total_lessons' => $catCourses->sum('lessons_count'),
                     'total_duration_days' => $totalDays,
                     'courses' => $catCourses->values(),
@@ -421,8 +436,12 @@ class DashboardController extends Controller
         $enrolledBatchIds = $enrollments->pluck('batch_id')->filter()->unique();
 
         $accessibleCourses = $enrolledCourseIds->isNotEmpty()
-            ? Course::with(['category:id,name,description', 'instructor:id,name'])
-                ->withCount('lessons')
+            ? Course::with([
+                'category:id,name,description',
+                'instructor:id,name',
+                'modules' => fn ($q) => $q->orderBy('sort_order'),
+            ])
+                ->withCount(['modules', 'lessons'])
                 ->whereIn('id', $enrolledCourseIds)
                 ->orderBy('id')
                 ->get()
@@ -435,6 +454,33 @@ class DashboardController extends Controller
                 $batchByCategory[$en->course->category_id] = $en;
             }
         }
+
+        $studentCourses = $accessibleCourses->map(function (Course $c) use ($enrollmentsByCourse, $batchByCategory, $student) {
+            $en = $enrollmentsByCourse->get($c->id) ?? ($c->category_id ? ($batchByCategory[$c->category_id] ?? null) : null);
+            $lessonsCount = (int) $c->lessons_count;
+            $completedCount = $lessonsCount > 0
+                ? LessonProgress::where('user_id', $student->id)
+                    ->where('course_id', $c->id)
+                    ->where('is_completed', true)
+                    ->count()
+                : 0;
+            $progressPct = $lessonsCount > 0
+                ? (int) round(($completedCount / $lessonsCount) * 100)
+                : (int) ($en?->progress_percent ?? 0);
+            $moduleTitles = $c->modules
+                ->pluck('title')
+                ->map(fn ($t) => trim((string) $t))
+                ->filter(fn ($t) => $t !== '' && $t !== 'Daily Lesson Plan & Curriculum')
+                ->values();
+            $arr = $c->toArray();
+            $arr['module_names'] = $moduleTitles->isNotEmpty() ? $moduleTitles->implode(', ') : $c->title;
+            $arr['duration_days'] = CourseController::courseDurationDays($c) ?: $lessonsCount;
+            $arr['progress_percent'] = $progressPct;
+            $arr['status'] = $en?->status ?? 'active';
+            $arr['batch_id'] = $en?->batch_id;
+            $arr['batch_name'] = $en?->batch?->name;
+            return $arr;
+        })->values();
 
         $studentCategoryGroups = $accessibleCourses
             ->filter(fn (Course $c) => $c->category !== null)
@@ -459,6 +505,7 @@ class DashboardController extends Controller
                     'description' => $cat->description,
                     'course_names' => $catCourses->pluck('title')->filter()->implode(', '),
                     'courses_count' => $catCourses->count(),
+                    'modules_count' => $catCourses->sum('modules_count'),
                     'total_lessons' => $totalLessons,
                     'total_duration_days' => $catCourses->sum(fn (Course $c) => CourseController::courseDurationDays($c)),
                     'progress_percent' => $progressPct,
@@ -556,6 +603,7 @@ class DashboardController extends Controller
             ],
             'continue_learning' => $continueLearning,
             'enrollments' => $enrollments,
+            'courses' => $studentCourses,
             'category_groups' => $studentCategoryGroups,
             'pending_requests' => $pendingRequests,
             'upcoming_classes' => $upcomingClasses,

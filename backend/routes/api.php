@@ -73,6 +73,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::post('/institutions', [SuperAdminController::class, 'storeInstitution']);
             Route::get('/institutions/{institution}/id-proof', [SuperAdminController::class, 'viewInstitutionIdProof']);
             Route::put('/institutions/{institution}', [SuperAdminController::class, 'updateInstitution']);
+            Route::post('/institutions/{institution}', [SuperAdminController::class, 'updateInstitution']);
             Route::post('/students/bulk', [SuperAdminController::class, 'bulkCreateInstitutionStudents']);
             Route::get('/users', [SuperAdminController::class, 'users']);
             Route::post('/users', [SuperAdminController::class, 'storeUser']);
@@ -140,6 +141,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/courses/{course}', [CourseController::class, 'destroy'])->middleware('role:super_admin');
 
         Route::post('/courses/{course}/modules', [CourseController::class, 'storeModule'])->middleware('role:super_admin');
+        Route::put('/modules/{module}', [CourseController::class, 'updateModule'])->middleware('role:super_admin');
+        Route::post('/modules/{module}', [CourseController::class, 'updateModule'])->middleware('role:super_admin');
+        Route::delete('/modules/{module}', [CourseController::class, 'destroyModule'])->middleware('role:super_admin');
         Route::post('/courses/{course}/lessons', [CourseController::class, 'storeCourseLesson'])->middleware('role:super_admin');
         Route::post('/modules/{module}/lessons', [CourseController::class, 'storeLesson'])->middleware('role:super_admin');
         Route::put('/lessons/{lesson}', [CourseController::class, 'updateLesson'])->middleware('role:super_admin');

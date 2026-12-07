@@ -26,6 +26,7 @@ use App\Models\TrainerLeave;
 use App\Models\TrainerReplacement;
 use App\Models\User;
 use App\Services\AuditLogService;
+use App\Services\BatchScheduleConflictService;
 use App\Services\CodeGeneratorService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
@@ -44,6 +45,7 @@ class BatchController extends Controller
         $query = Batch::with([
             'course:id,title,course_code,category_id,company_id',
             'course.category:id,name',
+            'course.modules:id,course_id,title',
             'ownerCompany:id,company_name,vendor_code',
             'institution:id,institution_code,name,institution_type',
             'participatingCompanies:id,company_name,vendor_code',
@@ -80,9 +82,14 @@ class BatchController extends Controller
                     ? Course::where('category_id', $batch->course->category_id)->orderBy('id')->get(['id', 'title', 'total_days'])
                     : collect();
 
+                $batchModules = ($batch->course?->modules ?? collect())
+                    ->filter(fn ($m) => $m->title !== 'Daily Lesson Plan & Curriculum')
+                    ->values();
+
                 return [
                     ...$batch->toArray(),
                     'category_courses' => $categoryCourses,
+                    'batch_modules' => $batchModules,
                     'visible_students_count' => $visibleEnrollmentsCount,
                     'completed_classes_count' => $completedClasses,
                     'planned_classes_count' => $totalPlanned,
@@ -145,11 +152,12 @@ class BatchController extends Controller
         $timezone = $data['timezone'] ?? 'Asia/Kolkata';
 
         $categoryId = ! empty($data['category_id']) ? (int) $data['category_id'] : null;
+        $explicitCourseProvided = ! empty($data['course_id']);
         $categoryCourseIds = $categoryId
             ? Course::where('category_id', $categoryId)->orderBy('id')->pluck('id')
             : collect();
 
-        if (empty($data['course_id'])) {
+        if (! $explicitCourseProvided) {
             if ($categoryCourseIds->isEmpty()) {
                 return response()->json(['message' => 'Selected category has no courses yet. Please add a course first.'], 422);
             }
@@ -157,13 +165,23 @@ class BatchController extends Controller
         }
 
         $course = Course::with(['trainers', 'instructor.role'])->findOrFail($data['course_id']);
-        $targetCourseIdsForEnroll = $categoryCourseIds->isNotEmpty()
+        $targetCourseIdsForEnroll = (! $explicitCourseProvided && $categoryCourseIds->isNotEmpty())
             ? $categoryCourseIds
             : collect([$course->id]);
 
-        // Validate trainers are mapped as eligible for this course (or any course in the category)
+        $candidateSchedule = [
+            'status' => $data['status'] ?? 'active',
+            'start_date' => $data['start_date'],
+            'end_date' => $data['end_date'] ?? null,
+            'class_days' => $data['class_days'] ?? [],
+            'start_time' => $data['start_time'] ?? null,
+            'end_time' => $data['end_time'] ?? null,
+            'timezone' => $timezone,
+        ];
+
+        // Validate trainers are mapped as eligible for this course (or any course in the category) and have no same-time batch conflict
         $trainerIds = collect($data['trainer_ids'] ?? [])->unique()->values();
-        $mappedIds = $this->eligibleTrainerIdsForCourse($course, $categoryId);
+        $mappedIds = $this->eligibleTrainerIdsForCourse($course, $explicitCourseProvided ? null : $categoryId);
         foreach ($trainerIds as $tid) {
             $trainer = User::with('role')->findOrFail($tid);
             if ($trainer->role?->name !== Role::TRAINER) {
@@ -172,6 +190,11 @@ class BatchController extends Controller
             if ($mappedIds->isNotEmpty() && ! $mappedIds->contains($trainer->id)) {
                 return response()->json([
                     'message' => "Trainer {$trainer->name} is not mapped as an eligible trainer for '{$course->title}'.",
+                ], 422);
+            }
+            if ($conflict = BatchScheduleConflictService::findTrainerConflict($trainer->id, $candidateSchedule)) {
+                return response()->json([
+                    'message' => BatchScheduleConflictService::formatTrainerConflictMessage($trainer, $conflict),
                 ], 422);
             }
         }
@@ -199,6 +222,11 @@ class BatchController extends Controller
             if (! $hasCourseMatch) {
                 return response()->json([
                     'message' => "Student {$student->name} ({$student->user_code}) is registered for a different course/category and is not eligible for '{$course->title}'.",
+                ], 422);
+            }
+            if ($conflict = BatchScheduleConflictService::findStudentConflict($student->id, $candidateSchedule)) {
+                return response()->json([
+                    'message' => BatchScheduleConflictService::formatStudentConflictMessage($student, $conflict),
                 ], 422);
             }
             $studentCompanyIds->push($student->company_id);
@@ -410,7 +438,42 @@ class BatchController extends Controller
             });
         }
 
-        $students = $query->orderBy('name')->get()->map(fn (User $s) => TenantAccessService::sanitizeStudentForViewer($s, $user));
+        $students = $query->orderBy('name')->get()->map(function (User $s) use ($user, $request) {
+            $arr = TenantAccessService::sanitizeStudentForViewer($s, $user);
+            $excludeBatchId = $request->integer('exclude_batch_id') ?: null;
+            $startTime = $request->input('start_time');
+
+            if ($startTime || $excludeBatchId) {
+                $candidateSchedule = null;
+                if ($excludeBatchId && ! $startTime) {
+                    $candidateSchedule = Batch::find($excludeBatchId);
+                } else {
+                    $rawDays = $request->input('class_days', []);
+                    if (is_string($rawDays)) {
+                        $rawDays = array_filter(array_map('trim', explode(',', $rawDays)));
+                    }
+                    $candidateSchedule = [
+                        'status' => 'active',
+                        'start_date' => $request->input('start_date') ?: now()->toDateString(),
+                        'end_date' => $request->input('end_date') ?: null,
+                        'class_days' => is_array($rawDays) ? $rawDays : [],
+                        'start_time' => $startTime,
+                        'end_time' => $request->input('end_time') ?: null,
+                        'timezone' => $request->input('timezone') ?: 'Asia/Kolkata',
+                    ];
+                }
+
+                if ($candidateSchedule) {
+                    $conflict = BatchScheduleConflictService::findStudentConflict((int) $s->id, $candidateSchedule, $excludeBatchId);
+                    $arr['has_schedule_conflict'] = $conflict !== null;
+                    $arr['conflict_message'] = $conflict
+                        ? BatchScheduleConflictService::formatStudentConflictMessage($s, $conflict)
+                        : null;
+                }
+            }
+
+            return $arr;
+        });
 
         return response()->json(['students' => $students]);
     }
@@ -532,7 +595,27 @@ class BatchController extends Controller
                 ->latest('class_date')
                 ->get();
 
-        $totalLessons = $batch->course?->modules->sum(fn ($m) => $m->lessons->count()) ?? 0;
+        $courseModules = $batch->course?->modules ?? collect();
+        $hasNamedCourseModules = $courseModules->count() > 1
+            || ($courseModules->count() === 1 && $courseModules->first()->title !== 'Daily Lesson Plan & Curriculum');
+
+        $categoryCurriculum = $hasNamedCourseModules
+            ? $this->buildBatchCourseModulesCurriculum($batch, $user, $liveClasses)
+            : ($batch->course?->category
+                ? CourseController::buildCategoryCurriculumData($batch->course->category, $user, $batch)
+                : null);
+        $categoryCourseIds = collect($categoryCurriculum['modules'] ?? [])
+            ->map(fn ($m) => $m['course_id'] ?? $m['id'] ?? null)
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+        if (empty($categoryCourseIds) && $batch->course_id) {
+            $categoryCourseIds = [$batch->course_id];
+        }
+
+        $totalLessons = (int) ($categoryCurriculum['total_lessons_count']
+            ?? ($batch->course?->modules->sum(fn ($m) => $m->lessons->count()) ?? 0));
         $completedLessonIds = $liveClasses->where('topic_completed', true)->pluck('lesson_id')->filter()->unique();
         $plannedClasses = $liveClasses->count();
         $completedClasses = $liveClasses->where('status', 'completed')->count();
@@ -547,7 +630,7 @@ class BatchController extends Controller
             return $arr;
         })->values();
 
-        $studentBreakdown = $enrollments->map(function (Enrollment $en) use ($user, $liveClasses, $attendance, $dailyTasks, $assignments, $studentLeaves, $totalLessons) {
+        $studentBreakdown = $enrollments->map(function (Enrollment $en) use ($user, $liveClasses, $attendance, $dailyTasks, $assignments, $studentLeaves, $totalLessons, $categoryCourseIds) {
             $sid = $en->user_id;
             $attRows = $attendance->where('student_id', $sid);
             $presentCount = $attRows->whereIn('status', ['present', 'late'])->count();
@@ -559,7 +642,7 @@ class BatchController extends Controller
                 : 0;
 
             $completedTopicsCount = LessonProgress::where('user_id', $sid)
-                ->where('course_id', $en->course_id)
+                ->whereIn('course_id', $categoryCourseIds ?: [$en->course_id])
                 ->where('is_completed', true)
                 ->count();
 
@@ -603,10 +686,6 @@ class BatchController extends Controller
 
             return $row;
         })->values();
-
-        $categoryCurriculum = $batch->course?->category
-            ? CourseController::buildCategoryCurriculumData($batch->course->category, $user, $batch)
-            : null;
 
         return response()->json([
             'batch' => $batch,
@@ -665,6 +744,11 @@ class BatchController extends Controller
             if ($mappedIds->isNotEmpty() && ! $mappedIds->contains($trainer->id)) {
                 return response()->json(['message' => "Trainer {$trainer->name} is not mapped as an eligible trainer for {$course->title}."], 422);
             }
+            if ($conflict = BatchScheduleConflictService::findTrainerConflict($trainer->id, $batch, $batch->id)) {
+                return response()->json([
+                    'message' => BatchScheduleConflictService::formatTrainerConflictMessage($trainer, $conflict),
+                ], 422);
+            }
             $syncData[$trainer->id] = ['is_primary' => $idx === 0, 'assigned_by' => $user->id];
         }
 
@@ -700,6 +784,137 @@ class BatchController extends Controller
         }
 
         return $ids->unique()->values();
+    }
+
+    private function buildBatchCourseModulesCurriculum(Batch $batch, User $user, $liveClasses): array
+    {
+        $course = $batch->course;
+        $course->loadMissing([
+            'category:id,name,description',
+            'modules' => fn ($q) => $q->orderBy('sort_order')->orderBy('id'),
+            'modules.lessons' => fn ($q) => $q
+                ->orderByRaw('COALESCE(day_number, sort_order, id) ASC')
+                ->orderBy('sort_order')
+                ->orderBy('id'),
+        ]);
+
+        $completedLessonIds = collect();
+        $progressByLesson = collect();
+        if ($user->isStudent()) {
+            $progressByLesson = LessonProgress::where('user_id', $user->id)
+                ->where('course_id', $course->id)
+                ->get()
+                ->keyBy('lesson_id');
+            $completedLessonIds = $progressByLesson
+                ->filter(fn ($p) => (bool) $p->is_completed)
+                ->keys()
+                ->map(fn ($id) => (int) $id)
+                ->values();
+        } else {
+            $completedLessonIds = $liveClasses
+                ->filter(fn ($lc) => (bool) ($lc['topic_completed'] ?? false) || ($lc['status'] ?? '') === 'completed')
+                ->pluck('lesson_id')
+                ->filter()
+                ->unique()
+                ->map(fn ($id) => (int) $id)
+                ->values();
+        }
+
+        $currentActiveLessonId = null;
+        $nextUpcomingLessonId = null;
+        foreach ($course->modules as $mod) {
+            foreach ($mod->lessons as $lItem) {
+                if (! $completedLessonIds->contains((int) $lItem->id)) {
+                    if ($currentActiveLessonId === null) {
+                        $currentActiveLessonId = (int) $lItem->id;
+                    } elseif ($nextUpcomingLessonId === null) {
+                        $nextUpcomingLessonId = (int) $lItem->id;
+                        break 2;
+                    }
+                }
+            }
+        }
+
+        $modules = $course->modules->values()->map(function ($mod, int $idx) use ($user, $progressByLesson, $completedLessonIds, $currentActiveLessonId, $nextUpcomingLessonId, $course) {
+            $lessons = $mod->lessons->values()->map(function ($lesson) use ($user, $progressByLesson, $completedLessonIds, $currentActiveLessonId, $nextUpcomingLessonId) {
+                $prog = $progressByLesson->get($lesson->id);
+                $isCompleted = $completedLessonIds->contains((int) $lesson->id);
+
+                if ($user->isStudent()) {
+                    if ($isCompleted) {
+                        $lessonStatus = 'completed';
+                        $canView = true;
+                    } elseif ((int) $lesson->id === $currentActiveLessonId || $lesson->is_preview) {
+                        $lessonStatus = 'in_progress';
+                        $canView = true;
+                    } elseif ((int) $lesson->id === $nextUpcomingLessonId) {
+                        $lessonStatus = 'upcoming';
+                        $canView = false;
+                    } else {
+                        $lessonStatus = 'locked';
+                        $canView = false;
+                    }
+                } else {
+                    $lessonStatus = $isCompleted ? 'completed' : ((int) $lesson->id === $currentActiveLessonId ? 'in_progress' : 'upcoming');
+                    $canView = true;
+                }
+
+                return [
+                    'id' => $lesson->id,
+                    'course_id' => $lesson->course_id,
+                    'module_id' => $lesson->module_id,
+                    'title' => $lesson->title,
+                    'lesson_type' => $lesson->lesson_type === 'video' ? 'notes' : $lesson->lesson_type,
+                    'duration_minutes' => $lesson->duration_minutes,
+                    'sort_order' => $lesson->sort_order,
+                    'day_number' => $lesson->day_number,
+                    'is_preview' => $lesson->is_preview,
+                    'is_mandatory' => $lesson->is_mandatory,
+                    'is_completed' => $isCompleted,
+                    'lesson_status' => $lessonStatus,
+                    'progress_status' => $lessonStatus,
+                    'completed_topics' => $canView ? ($prog?->completed_topics ?? []) : [],
+                    'locked' => ! $canView,
+                    'content' => $canView ? $lesson->content : null,
+                    'notes_content' => $canView ? ($lesson->notes_content ?? $lesson->content) : null,
+                    'topics' => $canView ? ($lesson->topics ?? []) : [],
+                    'subtopics' => $canView ? ($lesson->subtopics ?? []) : [],
+                    'learning_objectives' => $canView ? $lesson->learning_objectives : null,
+                    'expected_completion' => $canView ? $lesson->expected_completion : null,
+                    'external_links' => $canView ? ($lesson->external_links ?? []) : [],
+                    'has_document' => (bool) $lesson->document_path,
+                    'document_url' => $canView && $lesson->document_path ? url('/api/lessons/' . $lesson->id . '/resource') : null,
+                ];
+            });
+
+            return [
+                'module_number' => $idx + 1,
+                'id' => $mod->id,
+                'course_id' => $course->id,
+                'title' => $mod->title,
+                'description' => $mod->description,
+                'duration_days' => $lessons->count(),
+                'lessons_count' => $lessons->count(),
+                'completed_lessons_count' => $lessons->where('is_completed', true)->count(),
+                'lessons' => $lessons,
+            ];
+        });
+
+        return [
+            'category' => $course->category ? [
+                'id' => $course->category->id,
+                'name' => $course->category->name,
+                'description' => $course->category->description,
+            ] : null,
+            'course_id' => $course->id,
+            'course_title' => $course->title,
+            'modules_count' => $modules->count(),
+            'total_duration_days' => CourseController::courseDurationDays($course) ?: $modules->sum('lessons_count'),
+            'total_lessons_count' => $modules->sum('lessons_count'),
+            'completed_lessons_count' => $modules->sum('completed_lessons_count'),
+            'has_full_access' => true,
+            'modules' => $modules,
+        ];
     }
 
     public function addStudent(Request $request, Batch $batch): JsonResponse
@@ -743,6 +958,11 @@ class BatchController extends Controller
             }
             if ($currentCount >= (int) $batch->max_capacity) {
                 return response()->json(['message' => 'Batch has reached maximum capacity.'], 422);
+            }
+            if ($conflict = BatchScheduleConflictService::findStudentConflict($student->id, $batch, $batch->id)) {
+                return response()->json([
+                    'message' => BatchScheduleConflictService::formatStudentConflictMessage($student, $conflict),
+                ], 422);
             }
 
             $enrollment = Enrollment::updateOrCreate(

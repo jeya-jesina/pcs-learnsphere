@@ -183,6 +183,7 @@ export function BatchDetailsPage() {
         params: {
           batch_type: data?.batch?.batch_type || 'cross_company',
           course_id: data?.batch?.course_id,
+          exclude_batch_id: data?.batch?.id,
         },
       });
       setEligibleStudents(sRes.students || []);
@@ -213,7 +214,12 @@ export function BatchDetailsPage() {
     setAssignTrainersOpen(true);
     setSelectedTrainers((data?.batch?.trainers || []).map((t) => String(t.id)));
     try {
-      const { data: tRes } = await api.get('/instructors', { params: { course_id: data?.batch?.course_id } });
+      const { data: tRes } = await api.get('/instructors', {
+        params: {
+          course_id: data?.batch?.course_id,
+          exclude_batch_id: data?.batch?.id,
+        },
+      });
       setEligibleTrainers(tRes.instructors || []);
     } catch (err) {
       toast.error(getApiErrorMessage(err));
@@ -284,7 +290,10 @@ export function BatchDetailsPage() {
     setCompleteModal(session);
     try {
       const { data: attRes } = await api.get(`/live-classes/${session.id}/attendance`);
-      setCompleteRecords(attRes.roster || []);
+      setCompleteRecords((attRes.roster || []).map((r) => ({
+        ...r,
+        status: !r.status || r.status === 'joined_pending' ? 'present' : r.status,
+      })));
     } catch {
       setCompleteRecords((data.enrollments || []).map((en) => ({
         student_id: en.user_id,
@@ -1358,17 +1367,33 @@ export function BatchDetailsPage() {
             {eligibleStudents
               .filter((s) => !studentQuery || `${s.name} ${s.user_code} ${s.company?.company_name}`.toLowerCase().includes(studentQuery.toLowerCase()))
               .map((s) => (
-                <label key={s.id} className="flex items-center gap-2 text-xs cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={selectedStudents.includes(String(s.id))}
-                    onChange={() => {
-                      const val = String(s.id);
-                      setSelectedStudents((p) => (p.includes(val) ? p.filter((x) => x !== val) : [...p, val]));
-                    }}
-                  />
-                  <span className="font-semibold text-[#11156B]">{s.name}</span>
-                  <span className="text-slate-500">({s.user_code} · {s.company?.company_name})</span>
+                <label
+                  key={s.id}
+                  className={`flex items-center justify-between gap-2 text-xs rounded-lg px-2 py-1 cursor-pointer ${
+                    s.has_schedule_conflict ? 'bg-rose-50/80 border border-rose-200' : ''
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={selectedStudents.includes(String(s.id))}
+                      onChange={() => {
+                        const val = String(s.id);
+                        if (s.has_schedule_conflict && !selectedStudents.includes(val)) {
+                          toast.error(s.conflict_message || 'Already this student is added to another batch at the same time.');
+                          return;
+                        }
+                        setSelectedStudents((p) => (p.includes(val) ? p.filter((x) => x !== val) : [...p, val]));
+                      }}
+                    />
+                    <span className="font-semibold text-[#11156B]">{s.name}</span>
+                    <span className="text-slate-500">({s.user_code} · {s.company?.company_name})</span>
+                  </span>
+                  {s.has_schedule_conflict && (
+                    <span className="text-[10px] font-semibold text-rose-700 shrink-0" title={s.conflict_message}>
+                      Same time batch
+                    </span>
+                  )}
                 </label>
               ))}
           </div>
@@ -1383,16 +1408,32 @@ export function BatchDetailsPage() {
         <form onSubmit={handleSaveTrainers} className="space-y-4">
           <div className="max-h-56 overflow-y-auto rounded-xl border border-[#d8dff8] p-3 space-y-1.5 bg-[#F8FAFF]">
             {eligibleTrainers.map((t) => (
-              <label key={t.id} className="flex items-center gap-2 text-xs cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={selectedTrainers.includes(String(t.id))}
-                  onChange={() => {
-                    const id = String(t.id);
-                    setSelectedTrainers((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
-                  }}
-                />
-                <span className="font-semibold text-[#11156B]">{t.name} ({t.user_code})</span>
+              <label
+                key={t.id}
+                className={`flex items-center justify-between gap-2 text-xs rounded-lg px-2 py-1 cursor-pointer ${
+                  t.has_schedule_conflict ? 'bg-rose-50/80 border border-rose-200' : ''
+                }`}
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <input
+                    type="checkbox"
+                    checked={selectedTrainers.includes(String(t.id))}
+                    onChange={() => {
+                      const id = String(t.id);
+                      if (t.has_schedule_conflict && !selectedTrainers.includes(id)) {
+                        toast.error(t.conflict_message || 'Already this trainer is added to another batch at the same time.');
+                        return;
+                      }
+                      setSelectedTrainers((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+                    }}
+                  />
+                  <span className="font-semibold text-[#11156B]">{t.name} ({t.user_code})</span>
+                </span>
+                {t.has_schedule_conflict && (
+                  <span className="text-[10px] font-semibold text-rose-700 shrink-0" title={t.conflict_message}>
+                    Same time batch
+                  </span>
+                )}
               </label>
             ))}
           </div>

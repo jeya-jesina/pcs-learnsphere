@@ -167,20 +167,20 @@ class EnterpriseLmsEndToEndTest extends TestCase
         $studentCode = $studentRes->json('user.user_code');
         $this->assertStringStartsWith('STD-', $studentCode);
 
-        // Extract Trainer & Student temp passwords from faked Mailables
+        // Extract Trainer & Student passwords from faked Mailables
         $trainerPass = null;
         $studentPass = null;
         Mail::sent(PlatformNotificationMail::class, function (PlatformNotificationMail $mail) use (&$trainerPass, &$studentPass) {
-            if ($mail->hasTo('meera.trainer@pcs.test') && preg_match('/Temporary Password:\s*(\S+)/', (string) $mail->highlightBox, $m)) {
+            if ($mail->hasTo('meera.trainer@pcs.test') && preg_match('/(?:Temporary )?Password:\s*(\S+)/', (string) $mail->highlightBox, $m)) {
                 $trainerPass = $m[1];
             }
-            if ($mail->hasTo('surya.student@apexglobal.test') && preg_match('/Temporary Password:\s*(\S+)/', (string) $mail->highlightBox, $m)) {
+            if ($mail->hasTo('surya.student@apexglobal.test') && preg_match('/(?:Temporary )?Password:\s*(\S+)/', (string) $mail->highlightBox, $m)) {
                 $studentPass = $m[1];
             }
             return true;
         });
 
-        // 5. Trainer & Student email login rejected, ID login succeeds
+        // 5. Trainer & Student email login rejected, ID login succeeds directly without forced password change
         $this->postJson('/api/auth/login', [
             'login_id' => 'meera.trainer@pcs.test',
             'role' => 'trainer',
@@ -193,7 +193,8 @@ class EnterpriseLmsEndToEndTest extends TestCase
             'password' => $trainerPass,
         ])->assertOk()
             ->assertJsonPath('user.role', 'trainer')
-            ->assertJsonPath('user.must_change_password', true);
+            ->assertJsonPath('user.must_change_password', false)
+            ->assertJsonPath('redirect_to', '/trainer/dashboard');
 
         $this->postJson('/api/auth/login', [
             'login_id' => 'surya.student@apexglobal.test',
@@ -207,7 +208,8 @@ class EnterpriseLmsEndToEndTest extends TestCase
             'password' => $studentPass,
         ])->assertOk()
             ->assertJsonPath('user.role', 'student')
-            ->assertJsonPath('user.must_change_password', true);
+            ->assertJsonPath('user.must_change_password', false)
+            ->assertJsonPath('redirect_to', '/student/dashboard');
 
         $this->assertSame($vendorCompanyId, User::where('user_code', $studentCode)->value('company_id'));
     }
@@ -415,8 +417,8 @@ class EnterpriseLmsEndToEndTest extends TestCase
             'owner_company_id' => $abcCompany->id,
             'start_date' => $sat->toDateString(),
             'class_days' => ['Sat', 'Sun'],
-            'start_time' => '10:00',
-            'end_time' => '12:00',
+            'start_time' => '14:00',
+            'end_time' => '16:00',
             'timezone' => 'Asia/Kolkata',
             'trainer_ids' => [$arunTrainer->id],
             'student_ids' => [$abcStudent->id],
@@ -454,8 +456,8 @@ class EnterpriseLmsEndToEndTest extends TestCase
             'start_date' => now()->toDateString(),
             'end_date' => now()->addDays(30)->toDateString(),
             'class_days' => ['Sat', 'Sun'],
-            'start_time' => '10:00',
-            'end_time' => '12:00',
+            'start_time' => '14:00',
+            'end_time' => '16:00',
             'timezone' => 'Asia/Kolkata',
             'trainer_ids' => [$arunTrainer->id],
             'student_ids' => [$abcStudent->id, $xyzStudent->id],
@@ -924,8 +926,8 @@ class EnterpriseLmsEndToEndTest extends TestCase
             'start_date' => $sat->toDateString(),
             'end_date' => $sat->copy()->addDays(28)->toDateString(),
             'class_days' => ['Sat', 'Sun'],
-            'start_time' => '10:00',
-            'end_time' => '12:00',
+            'start_time' => '14:00',
+            'end_time' => '16:00',
             'timezone' => 'Asia/Kolkata',
             'platform' => 'google_meet',
             'meeting_url' => 'https://meet.google.com/k8s-coh-001',
@@ -977,8 +979,8 @@ class EnterpriseLmsEndToEndTest extends TestCase
             'start_date' => now()->toDateString(),
             'end_date' => now()->addDays(45)->toDateString(),
             'class_days' => ['Sat', 'Sun'],
-            'start_time' => '10:00',
-            'end_time' => '12:00',
+            'start_time' => '14:00',
+            'end_time' => '16:00',
             'timezone' => 'Asia/Kolkata',
             'platform' => 'google_meet',
             'meeting_url' => 'https://meet.google.com/xyz-abcd-efg',
@@ -1156,7 +1158,7 @@ class EnterpriseLmsEndToEndTest extends TestCase
                 return false;
             }
             $this->assertStringContainsString("Trainer ID: {$trainerCode}", (string) $mail->highlightBox);
-            if (preg_match('/Temporary Password:\s*(Prakash@\d{4})/', (string) $mail->highlightBox, $m)) {
+            if (preg_match('/(?:Temporary )?Password:\s*(Prakash@\d{4})/', (string) $mail->highlightBox, $m)) {
                 $trainerPassword = $m[1];
                 return true;
             }

@@ -51,7 +51,6 @@ export function BatchesPage() {
 
   const [form, setForm] = useState({
     category_id: '',
-    course_id: '',
     name: '',
     start_date: new Date().toISOString().slice(0, 10),
     end_date: '',
@@ -83,11 +82,9 @@ export function BatchesPage() {
         }
         const defaultCat = groups.find((g) => (g.courses || []).length > 0) || groups[0];
         if (!defaultCat) return p;
-        const firstCourse = (defaultCat.courses || [])[0];
         return {
           ...p,
           category_id: String(defaultCat.id),
-          course_id: firstCourse ? String(firstCourse.id) : '',
         };
       });
     } catch (err) {
@@ -104,14 +101,23 @@ export function BatchesPage() {
   }, [loadData]);
 
   useEffect(() => {
-    if (!isAdmin || (!form.category_id && !form.course_id)) {
+    if (!isAdmin || !form.category_id) {
       setEligibleTrainers([]);
       setEligibleStudents([]);
       return;
     }
+    const scheduleParams = {
+      category_id: form.category_id || undefined,
+      start_date: form.start_date || undefined,
+      end_date: form.end_date || undefined,
+      class_days: (form.class_days || []).join(',') || undefined,
+      start_time: form.start_time || undefined,
+      end_time: form.end_time || undefined,
+      timezone: form.timezone || undefined,
+    };
     Promise.all([
-      api.get('/instructors', { params: { category_id: form.category_id || undefined, course_id: form.course_id || undefined } }),
-      api.get('/batches/eligible-students', { params: { category_id: form.category_id || undefined, course_id: form.course_id || undefined } }),
+      api.get('/instructors', { params: scheduleParams }),
+      api.get('/batches/eligible-students', { params: scheduleParams }),
     ])
       .then(([instRes, studRes]) => {
         setEligibleTrainers(instRes.data.instructors || []);
@@ -121,7 +127,16 @@ export function BatchesPage() {
         setEligibleTrainers([]);
         setEligibleStudents([]);
       });
-  }, [form.category_id, form.course_id, isAdmin]);
+  }, [
+    form.category_id,
+    form.start_date,
+    form.end_date,
+    form.class_days,
+    form.start_time,
+    form.end_time,
+    form.timezone,
+    isAdmin,
+  ]);
 
   const toggleArr = (field, val) => {
     setForm((p) => ({
@@ -131,12 +146,9 @@ export function BatchesPage() {
   };
 
   const handleCategoryChange = (nextCategoryId) => {
-    const cat = categoryGroups.find((g) => String(g.id) === String(nextCategoryId));
-    const firstCourse = (cat?.courses || [])[0];
     setForm((p) => ({
       ...p,
       category_id: nextCategoryId,
-      course_id: firstCourse ? String(firstCourse.id) : '',
       trainer_ids: [],
       student_ids: [],
     }));
@@ -144,7 +156,8 @@ export function BatchesPage() {
 
   const handleCreateBatch = async (e) => {
     e.preventDefault();
-    if (!form.category_id || !form.course_id) {
+    const selectedCategory = categoryGroups.find((g) => String(g.id) === String(form.category_id));
+    if (!form.category_id || !selectedCategory || (selectedCategory.courses || []).length === 0) {
       toast.error('Please select a category that has at least one course.');
       return;
     }
@@ -153,7 +166,6 @@ export function BatchesPage() {
       const { data } = await api.post('/batches', {
         ...form,
         category_id: Number(form.category_id),
-        course_id: Number(form.course_id),
         max_capacity: Number(form.max_capacity),
         trainer_ids: form.trainer_ids.map(Number),
         student_ids: form.student_ids.map(Number),
@@ -224,9 +236,12 @@ export function BatchesPage() {
                     <p className="text-xs font-mono text-[#4F6BED]">
                       {batch.batch_code} · {batch.course?.category?.name || batch.course?.title}
                     </p>
-                    {batch.category_courses?.length > 0 && (
-                      <p className="text-[11px] font-medium text-slate-600 mt-0.5 line-clamp-1" title={batch.category_courses.map((c) => c.title).join(', ')}>
-                        Courses: {batch.category_courses.map((c) => c.title).join(', ')}
+                    {(batch.batch_modules?.length > 0 || batch.course?.title) && (
+                      <p
+                        className="text-[11px] font-medium text-slate-600 mt-0.5 line-clamp-1"
+                        title={batch.batch_modules?.length > 0 ? batch.batch_modules.map((m) => m.title).join(', ') : batch.course?.title}
+                      >
+                        Modules: {batch.batch_modules?.length > 0 ? batch.batch_modules.map((m) => m.title).join(', ') : batch.course?.title}
                       </p>
                     )}
                   </div>
@@ -272,11 +287,14 @@ export function BatchesPage() {
             <Input label="Batch Name" placeholder="e.g. Python Enterprise Batch A" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
             <Select label="Category" value={form.category_id} onChange={(e) => handleCategoryChange(e.target.value)} required>
               {categoryGroups.length === 0 && <option value="">No categories available</option>}
-              {categoryGroups.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name} ({cat.modules_count} {cat.modules_count === 1 ? 'Course' : 'Courses'})
-                </option>
-              ))}
+              {categoryGroups.map((cat) => {
+                const modTotal = (cat.courses || []).reduce((s, c) => s + Number(c.modules_count || 1), 0);
+                return (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name} ({modTotal} {modTotal === 1 ? 'Module' : 'Modules'})
+                  </option>
+                );
+              })}
             </Select>
           </div>
 
@@ -287,8 +305,8 @@ export function BatchesPage() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-            <Input label="Start Time" type="time" value={form.start_time} onChange={(e) => setForm({ ...form, start_time: e.target.value })} />
-            <Input label="End Time" type="time" value={form.end_time} onChange={(e) => setForm({ ...form, end_time: e.target.value })} />
+            <Input label="Start Time" type="time" value={form.start_time} onChange={(e) => setForm({ ...form, start_time: e.target.value })} required />
+            <Input label="End Time" type="time" value={form.end_time} onChange={(e) => setForm({ ...form, end_time: e.target.value })} required />
             <Select label="Time Zone" value={form.timezone} onChange={(e) => setForm({ ...form, timezone: e.target.value })}>
               <option value="Asia/Kolkata">Asia/Kolkata (IST)</option>
               <option value="UTC">UTC</option>
@@ -328,14 +346,32 @@ export function BatchesPage() {
                 <p className="text-xs text-rose-600">No trainers mapped to this course yet.</p>
               ) : (
                 eligibleTrainers.map((t) => (
-                  <label key={t.id} className="flex items-center gap-2 text-xs cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={form.trainer_ids.includes(String(t.id))}
-                      onChange={() => toggleArr('trainer_ids', String(t.id))}
-                    />
-                    <span className="font-semibold text-[#11156B]">{t.name}</span>
-                    <span className="text-slate-400">({t.user_code})</span>
+                  <label
+                    key={t.id}
+                    className={`flex items-start justify-between gap-2 text-xs rounded-lg px-2 py-1 cursor-pointer ${
+                      t.has_schedule_conflict ? 'bg-rose-50/80 border border-rose-200' : ''
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={form.trainer_ids.includes(String(t.id))}
+                        onChange={() => {
+                          if (t.has_schedule_conflict && !form.trainer_ids.includes(String(t.id))) {
+                            toast.error(t.conflict_message || 'Already this trainer is added to another batch at the same time.');
+                            return;
+                          }
+                          toggleArr('trainer_ids', String(t.id));
+                        }}
+                      />
+                      <span className="font-semibold text-[#11156B] truncate">{t.name}</span>
+                      <span className="text-slate-400 shrink-0">({t.user_code})</span>
+                    </span>
+                    {t.has_schedule_conflict && (
+                      <span className="text-[10px] font-semibold text-rose-700 shrink-0" title={t.conflict_message}>
+                        Same time batch
+                      </span>
+                    )}
                   </label>
                 ))
               )}
@@ -355,14 +391,32 @@ export function BatchesPage() {
             </div>
             <div className="max-h-36 overflow-y-auto rounded-xl border border-[#d8dff8] bg-[#F8FAFF] p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
               {visibleStudentsForForm.map((s) => (
-                <label key={s.id} className="flex items-center gap-2 text-xs cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={form.student_ids.includes(String(s.id))}
-                    onChange={() => toggleArr('student_ids', String(s.id))}
-                  />
-                  <span className="truncate font-medium text-[#11156B]">{s.name}</span>
-                  <span className="text-[10px] text-slate-400 truncate">({s.user_code} · {s.company?.company_name})</span>
+                <label
+                  key={s.id}
+                  className={`flex items-center justify-between gap-2 text-xs rounded-lg px-2 py-1 cursor-pointer ${
+                    s.has_schedule_conflict ? 'bg-rose-50/80 border border-rose-200' : ''
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={form.student_ids.includes(String(s.id))}
+                      onChange={() => {
+                        if (s.has_schedule_conflict && !form.student_ids.includes(String(s.id))) {
+                          toast.error(s.conflict_message || 'Already this student is added to another batch at the same time.');
+                          return;
+                        }
+                        toggleArr('student_ids', String(s.id));
+                      }}
+                    />
+                    <span className="truncate font-medium text-[#11156B]">{s.name}</span>
+                    <span className="text-[10px] text-slate-400 truncate">({s.user_code} · {s.company?.company_name})</span>
+                  </span>
+                  {s.has_schedule_conflict && (
+                    <span className="text-[10px] font-semibold text-rose-700 shrink-0" title={s.conflict_message}>
+                      Same time
+                    </span>
+                  )}
                 </label>
               ))}
             </div>

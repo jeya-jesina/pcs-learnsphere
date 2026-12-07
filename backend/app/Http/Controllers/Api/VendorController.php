@@ -169,7 +169,7 @@ class VendorController extends Controller
                 'job_title' => $data['job_title'] ?? 'Learner',
                 'password' => Hash::make($plainPassword),
                 'status' => $data['status'] ?? 'active',
-                'must_change_password' => true,
+                'must_change_password' => false,
                 'email_verified_at' => now(),
             ]);
 
@@ -185,13 +185,8 @@ class VendorController extends Controller
             return $user;
         });
 
-        $setupToken = Str::random(48);
-        DB::table('password_reset_tokens')->updateOrInsert(
-            ['email' => $user->email],
-            ['token' => Hash::make($setupToken), 'created_at' => now()]
-        );
         $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
-        $setupUrl = "{$frontendUrl}/forgot-password?email=" . urlencode($user->email) . '&token=' . urlencode($setupToken);
+        $loginUrl = "{$frontendUrl}/login";
 
         $emailResult = TenantAccessService::sendMailSafe(
             $user->email,
@@ -201,11 +196,11 @@ class VendorController extends Controller
                 heading: 'Your Student Account is Active',
                 lines: [
                     "You have been registered under {$company->company_name} on PCS LearnSphere for Course: {$course->title}.",
-                    "Sign in using your Student ID ({$user->user_code}) and the temporary password below (or use the secure setup link to set your own password first). Do NOT use email as your login username.",
+                    "Sign in using your Student ID ({$user->user_code}) and the password below. Do NOT use email as your login username.",
                 ],
-                actionLabel: 'Set Password / Sign In',
-                actionUrl: $setupUrl,
-                highlightBox: "Student ID: {$user->user_code}\nOrganization: {$company->company_name}\nCourse: {$course->title}\nTemporary Password: {$plainPassword}\nSetup Link: {$setupUrl}"
+                actionLabel: 'Sign In to PCS LearnSphere',
+                actionUrl: $loginUrl,
+                highlightBox: "Student ID: {$user->user_code}\nOrganization: {$company->company_name}\nCourse: {$course->title}\nPassword: {$plainPassword}\nLogin URL: {$loginUrl}"
             ),
             'student_created',
             [
@@ -299,31 +294,25 @@ class VendorController extends Controller
         $tempPassword = CodeGeneratorService::properPassword($user->name);
         $user->update([
             'password' => Hash::make($tempPassword),
-            'must_change_password' => true,
+            'must_change_password' => false,
         ]);
 
-        $setupToken = Str::random(48);
-        DB::table('password_reset_tokens')->updateOrInsert(
-            ['email' => $user->email],
-            ['token' => Hash::make($setupToken), 'created_at' => now()]
-        );
-
         $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
-        $setupUrl = "{$frontendUrl}/forgot-password?email=" . urlencode($user->email) . '&token=' . urlencode($setupToken);
+        $loginUrl = "{$frontendUrl}/login";
 
         $emailResult = TenantAccessService::sendMailSafe(
             $user->email,
             new PlatformNotificationMail(
-                mailSubject: "PCS LearnSphere — Student Login ID & Password Setup ({$user->user_code})",
+                mailSubject: "PCS LearnSphere — Student Login ID & Password ({$user->user_code})",
                 recipientName: $user->name,
                 heading: 'Student Access Reset / Credential Delivery',
                 lines: [
-                    "{$vendor->company->company_name} has issued fresh login setup instructions for your PCS LearnSphere Student account.",
-                    "Sign in using your Student ID ({$user->user_code}) and the fresh temporary password below, or use the secure password setup link.",
+                    "{$vendor->company->company_name} has issued fresh login credentials for your PCS LearnSphere Student account.",
+                    "Sign in using your Student ID ({$user->user_code}) and the password below.",
                 ],
-                actionLabel: 'Set New Password / Sign In',
-                actionUrl: $setupUrl,
-                highlightBox: "Student ID: {$user->user_code}\nTemporary Password: {$tempPassword}\nSetup Link: {$setupUrl}"
+                actionLabel: 'Sign In to PCS LearnSphere',
+                actionUrl: $loginUrl,
+                highlightBox: "Student ID: {$user->user_code}\nPassword: {$tempPassword}\nLogin URL: {$loginUrl}"
             ),
             'student_credentials_resent',
             ['company_id' => $vendor->company_id, 'recipient_user_id' => $user->id, 'related_type' => User::class, 'related_id' => $user->id]
@@ -483,7 +472,7 @@ class VendorController extends Controller
                 'job_title' => $row['job_title'] ?? 'Learner',
                 'password' => Hash::make($tempPassword),
                 'status' => 'active',
-                'must_change_password' => true,
+                'must_change_password' => false,
                 'email_verified_at' => now(),
             ]);
 
@@ -495,11 +484,11 @@ class VendorController extends Controller
                     heading: 'Your Student Account Has Been Created',
                     lines: [
                         "Welcome to {$company->company_name} on PCS LearnSphere.",
-                        "Sign in using your Student ID ({$user->user_code}) and temporary password below.",
+                        "Sign in using your Student ID ({$user->user_code}) and password below.",
                     ],
                     actionLabel: 'Sign In',
                     actionUrl: rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/') . '/login',
-                    highlightBox: "Student ID: {$user->user_code}\nTemporary Password: {$tempPassword}"
+                    highlightBox: "Student ID: {$user->user_code}\nPassword: {$tempPassword}"
                 ),
                 'student_created',
                 ['company_id' => $company->id, 'recipient_user_id' => $user->id, 'related_type' => User::class, 'related_id' => $user->id]

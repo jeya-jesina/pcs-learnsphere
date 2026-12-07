@@ -6,7 +6,7 @@ import toast from 'react-hot-toast';
 import { AuthSplitLayout } from '../../components/auth/AuthSplitLayout';
 import { Input } from '../../components/ui/Input';
 import { useAuth } from '../../hooks/useAuth';
-import { getApiErrorMessage, getHomePathForUser } from '../../utils/formatters';
+import { getApiErrorMessage, getHomePathForUser, requiresPasswordSetup } from '../../utils/formatters';
 
 const LOGIN_ROLES = [
   {
@@ -72,7 +72,7 @@ export function LoginPage() {
         remember,
       });
       toast.success(`Welcome back, ${res.user.name}`);
-      const target = res.user?.must_change_password
+      const target = requiresPasswordSetup(res.user)
         ? '/setup-password'
         : (res.redirect_to || getHomePathForUser(res.user));
       navigate(target, { replace: true });

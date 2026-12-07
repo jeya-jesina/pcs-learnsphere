@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { KeyRound, Lock, LogOut, ShieldCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { AuthSplitLayout } from '../../components/auth/AuthSplitLayout';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { useAuth } from '../../hooks/useAuth';
-import { getApiErrorMessage, getHomePathForUser } from '../../utils/formatters';
+import { getApiErrorMessage, getHomePathForUser, requiresPasswordSetup } from '../../utils/formatters';
 
 export function SetupPasswordPage() {
   const { user, setupFirstPassword, logout } = useAuth();
@@ -15,6 +15,10 @@ export function SetupPasswordPage() {
   const [password, setPassword] = useState('');
   const [passwordConfirmation, setPasswordConfirmation] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  if (user && !requiresPasswordSetup(user)) {
+    return <Navigate to={getHomePathForUser(user)} replace />;
+  }
 
   const handleSubmit = async (e) => {
     e.preventDefault();

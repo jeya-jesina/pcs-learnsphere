@@ -16,6 +16,7 @@ use App\Models\TrainerAvailability;
 use App\Models\TrainerRequest;
 use App\Models\User;
 use App\Services\AuditLogService;
+use App\Services\BatchScheduleConflictService;
 use App\Services\CodeGeneratorService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
@@ -255,6 +256,27 @@ class TrainerSharingController extends Controller
             }
         }
 
+        if (! empty($data['batch_id']) && ! empty($data['trainer_id']) && in_array($data['status'], ['approved', 'assigned'], true)) {
+            $targetBatch = Batch::find($data['batch_id']);
+            $candidateTrainer = User::find($data['trainer_id']);
+            if ($targetBatch && $candidateTrainer) {
+                $candidateSchedule = [
+                    'status' => $targetBatch->status,
+                    'start_date' => $data['start_date'] ?? $targetBatch->start_date,
+                    'end_date' => $data['end_date'] ?? $targetBatch->end_date,
+                    'class_days' => $data['class_days'] ?? $targetBatch->class_days ?? [],
+                    'start_time' => $data['start_time'] ?? $targetBatch->start_time,
+                    'end_time' => $data['end_time'] ?? $targetBatch->end_time,
+                    'timezone' => $data['timezone'] ?? $targetBatch->timezone ?? 'Asia/Kolkata',
+                ];
+                if ($conflict = BatchScheduleConflictService::findTrainerConflict($candidateTrainer->id, $candidateSchedule, $targetBatch->id)) {
+                    return response()->json([
+                        'message' => BatchScheduleConflictService::formatTrainerConflictMessage($candidateTrainer, $conflict),
+                    ], 422);
+                }
+            }
+        }
+
         $assignment = null;
         $batch = null;
 
@@ -487,6 +509,15 @@ class TrainerSharingController extends Controller
         }
 
         $targetCompany = Company::findOrFail($data['company_id']);
+
+        if (! empty($data['batch_id'])) {
+            $existingBatch = Batch::find($data['batch_id']);
+            if ($existingBatch && ($conflict = BatchScheduleConflictService::findTrainerConflict($trainer->id, $existingBatch, $existingBatch->id))) {
+                return response()->json([
+                    'message' => BatchScheduleConflictService::formatTrainerConflictMessage($trainer, $conflict),
+                ], 422);
+            }
+        }
 
         $assignment = DB::transaction(function () use ($data, $trainer, $admin, $targetCompany) {
             $endDate = $data['end_date'] ?? now()->addDays(30)->toDateString();
