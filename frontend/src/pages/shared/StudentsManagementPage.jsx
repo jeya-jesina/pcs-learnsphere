@@ -205,7 +205,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
     if (!degree) errors.degree = 'Degree is required.';
     if (!form.course_id && !editingStudent) errors.course_id = 'Course selection is required.';
 
-    if (!['Internship', 'Project'].includes(form.purpose_of_joining)) {
+    if (!['Internship', 'Project', 'Course'].includes(form.purpose_of_joining)) {
       errors.purpose_of_joining = 'Please select a valid purpose of joining.';
     }
 
@@ -451,7 +451,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
                     <td className="px-4 py-3">
                       <p className="font-semibold text-[#11156B] text-[11px]">{s.course?.title || '—'}</p>
                       {s.purpose_of_joining ? (
-                        <Badge tone={s.purpose_of_joining === 'Internship' ? 'blue' : 'navy'}>{s.purpose_of_joining}</Badge>
+                        <Badge tone={s.purpose_of_joining === 'Internship' ? 'blue' : s.purpose_of_joining === 'Course' ? 'green' : 'navy'}>{s.purpose_of_joining}</Badge>
                       ) : (
                         <span className="text-slate-400">—</span>
                       )}
@@ -569,6 +569,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
               <option value="">Select purpose...</option>
               <option value="Internship">Internship</option>
               <option value="Project">Project</option>
+              <option value="Course">Course</option>
             </Select>
           </div>
           <Select

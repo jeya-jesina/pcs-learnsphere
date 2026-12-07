@@ -15,7 +15,7 @@ class User extends Authenticatable
     /** @use HasFactory<UserFactory> */
     use HasApiTokens, HasFactory, Notifiable;
 
-    public const PURPOSES_OF_JOINING = ['Internship', 'Project'];
+    public const PURPOSES_OF_JOINING = ['Internship', 'Project', 'Course'];
 
     protected $fillable = [
         'user_code',
@@ -78,7 +78,7 @@ class User extends Authenticatable
             'college_name.required' => 'College name is required.',
             'degree.required' => 'Degree is required.',
             'purpose_of_joining.required' => 'Purpose of joining is required.',
-            'purpose_of_joining.in' => 'Purpose of joining must be either Internship or Project.',
+            'purpose_of_joining.in' => 'Purpose of joining must be Internship, Project, or Course.',
             'course_id.required' => 'Course details selection is required.',
             'course_id.exists' => 'Selected course does not exist.',
         ];

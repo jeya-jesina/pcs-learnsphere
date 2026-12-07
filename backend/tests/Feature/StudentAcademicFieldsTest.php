@@ -186,10 +186,10 @@ class StudentAcademicFieldsTest extends TestCase
             'phone' => '+91 97890 44556',
             'degree' => 'M.Sc Data Science',
             'course_id' => $course->id,
-            'purpose_of_joining' => 'Internship',
+            'purpose_of_joining' => 'Course',
         ])->assertOk()
             ->assertJsonPath('user.college_name', 'TCE Madurai')
             ->assertJsonPath('user.degree', 'M.Sc Data Science')
-            ->assertJsonPath('user.purpose_of_joining', 'Internship');
+            ->assertJsonPath('user.purpose_of_joining', 'Course');
     }
 }

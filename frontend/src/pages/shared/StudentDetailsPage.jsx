@@ -95,7 +95,7 @@ export function StudentDetailsPage() {
               <div>
                 <span className="text-slate-500">Purpose of Joining:</span>{' '}
                 {student.purpose_of_joining ? (
-                  <Badge tone={student.purpose_of_joining === 'Internship' ? 'blue' : 'navy'}>{student.purpose_of_joining}</Badge>
+                  <Badge tone={student.purpose_of_joining === 'Internship' ? 'blue' : student.purpose_of_joining === 'Course' ? 'green' : 'navy'}>{student.purpose_of_joining}</Badge>
                 ) : (
                   <span className="font-semibold">—</span>
                 )}
