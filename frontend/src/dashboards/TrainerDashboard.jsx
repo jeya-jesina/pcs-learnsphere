@@ -218,11 +218,11 @@ export function TrainerDashboard() {
 
         <Card className="p-6">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-display text-base font-bold text-[#11156B]">Pending Assignment Evaluations</h2>
+            <h2 className="font-display text-base font-bold text-[#11156B]">Pending Task Evaluations</h2>
             <Link to="/trainer/assignments" className="text-xs font-semibold text-[#2638A8] hover:underline">Evaluate →</Link>
           </div>
           {pending_submissions.length === 0 ? (
-            <p className="text-xs text-slate-500">All submitted assignments have been graded!</p>
+            <p className="text-xs text-slate-500">All submitted tasks have been graded!</p>
           ) : (
             <div className="space-y-3">
               {pending_submissions.map((sub) => (

@@ -924,7 +924,7 @@ export function CourseDetailPlayerPage() {
                       { value: 'notes', label: 'Lesson Notes & Material', icon: FileText },
                       { value: 'topics', label: `Daily Topics (${activeLesson.topics?.length || activeLesson.subtopics?.length || 0})`, icon: CheckCircle2 },
                       { value: 'resources', label: `Links & Docs (${(activeLesson.external_links?.length || 0) + (activeLesson.has_document ? 1 : 0)})`, icon: ExternalLink },
-                      { value: 'activities', label: 'Tasks, Quizzes & Live', icon: ClipboardCheck },
+                      { value: 'activities', label: 'Tasks', icon: ClipboardCheck },
                     ]}
                   />
 
@@ -1019,7 +1019,7 @@ export function CourseDetailPlayerPage() {
                       {(course.daily_tasks || []).map((t) => (
                         <div key={`task-${t.id}`} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3.5 text-xs">
                           <div>
-                            <p className="font-bold text-[#11156B]">Daily Task: {t.title}</p>
+                            <p className="font-bold text-[#11156B]">Task: {t.title}</p>
                             <p className="text-slate-500">Due: {formatDate(t.due_date)}</p>
                           </div>
                           {user?.role === 'student' && (
@@ -1029,34 +1029,8 @@ export function CourseDetailPlayerPage() {
                           )}
                         </div>
                       ))}
-                      {(course.assignments || []).map((a) => (
-                        <div key={`assign-${a.id}`} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3.5 text-xs">
-                          <div>
-                            <p className="font-bold text-[#11156B]">Assignment: {a.title}</p>
-                            <p className="text-slate-500">Due: {formatDate(a.due_date)}</p>
-                          </div>
-                          {user?.role === 'student' && (
-                            <Button size="sm" variant="outline" onClick={() => navigate('/student/assessments')}>
-                              Open
-                            </Button>
-                          )}
-                        </div>
-                      ))}
-                      {(course.quizzes || []).map((q) => (
-                        <div key={`quiz-${q.id}`} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3.5 text-xs">
-                          <div>
-                            <p className="font-bold text-[#11156B]">Quiz: {q.title}</p>
-                            <p className="text-slate-500">{q.time_limit_minutes} mins · Pass {q.passing_score}%</p>
-                          </div>
-                          {user?.role === 'student' && (
-                            <Button size="sm" variant="outline" onClick={() => navigate('/student/assessments')}>
-                              Take Quiz
-                            </Button>
-                          )}
-                        </div>
-                      ))}
-                      {(course.daily_tasks || []).length === 0 && (course.assignments || []).length === 0 && (course.quizzes || []).length === 0 && (
-                        <p className="text-xs text-slate-500">No tasks, assignments, or quizzes linked yet.</p>
+                      {(course.daily_tasks || []).length === 0 && (
+                        <p className="text-xs text-slate-500">No tasks linked yet.</p>
                       )}
                     </div>
                   )}

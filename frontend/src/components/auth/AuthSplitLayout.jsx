@@ -11,7 +11,7 @@ const HIGHLIGHTS = [
   {
     icon: BookOpen,
     title: 'Expert Trainers & Structured Courses',
-    description: 'Guided modules, live sessions, quizzes, and practical assignments.',
+    description: 'Guided modules, live sessions, and practical tasks.',
   },
   {
     icon: Award,

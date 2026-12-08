@@ -91,7 +91,7 @@ export function StudentCertificatesPage() {
         <EmptyState
           icon={Award}
           title="No certificates earned yet"
-          description="Complete all required lessons and assessments in an enrolled course to earn your official PCS LearnSphere certificate."
+          description="Complete all required lessons and tasks in an enrolled course to earn your official PCS LearnSphere certificate."
           action={
             <Link to="/student/courses">
               <Button size="sm">Go to My Courses</Button>

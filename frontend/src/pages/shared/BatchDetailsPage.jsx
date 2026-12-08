@@ -597,7 +597,7 @@ export function BatchDetailsPage() {
     { key: 'schedule', label: `Class Schedule (${data.live_classes?.length || 0})` },
     ...(!isStudent ? [{ key: 'class_updates', label: `Class Updates (${data.class_updates?.length || 0})` }] : []),
     { key: 'attendance', label: 'Attendance' },
-    { key: 'tasks', label: `Tasks & Assignments (${(data.daily_tasks?.length || 0) + (data.assignments?.length || 0)})` },
+    { key: 'tasks', label: `Tasks (${data.daily_tasks?.length || 0})` },
     { key: 'notes', label: `Notes & Resources (${data.batch_notes?.length || 0})` },
     { key: 'chat', label: 'Batch Group Chat' },
     { key: 'progress', label: 'Student Progress' },
@@ -1027,11 +1027,11 @@ export function BatchDetailsPage() {
         </Card>
       )}
 
-      {/* 7. TASKS & ASSIGNMENTS */}
+      {/* 7. TASKS */}
       {tab === 'tasks' && (
         <Card className="p-5 space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="font-bold text-[#11156B] flex items-center gap-2"><ClipboardCheck className="h-4 w-4 text-[#2638A8]" /> Tasks & Assignments</h3>
+            <h3 className="font-bold text-[#11156B] flex items-center gap-2"><ClipboardCheck className="h-4 w-4 text-[#2638A8]" /> Tasks</h3>
             {canTeach && (
               <Button size="sm" onClick={() => setTaskModalOpen(true)}>
                 <Plus className="h-3.5 w-3.5" /> Assign Batch Task
@@ -1201,7 +1201,7 @@ export function BatchDetailsPage() {
       {/* 10. STUDENT PROGRESS & 11. MARKS */}
       {(tab === 'progress' || tab === 'marks') && (
         <Card className="p-5">
-          <h3 className="font-bold text-[#11156B] mb-3">{tab === 'progress' ? 'Individual Student Progress' : 'Student Assessment & Task Marks'}</h3>
+          <h3 className="font-bold text-[#11156B] mb-3">{tab === 'progress' ? 'Individual Student Progress' : 'Student Task Marks'}</h3>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-[#F6F8FC] text-[#5c638a] border-b border-[#E2E7FB]">
@@ -1211,7 +1211,6 @@ export function BatchDetailsPage() {
                   <th className="px-4 py-2.5">Topics Covered</th>
                   <th className="px-4 py-2.5">Tasks Completed</th>
                   <th className="px-4 py-2.5">Avg Task Marks</th>
-                  <th className="px-4 py-2.5">Avg Assignment</th>
                   <th className="px-4 py-2.5">Overall Progress</th>
                 </tr>
               </thead>
@@ -1226,7 +1225,6 @@ export function BatchDetailsPage() {
                     <td className="px-4 py-2.5">{row.topics_completed} / {row.total_topics}</td>
                     <td className="px-4 py-2.5">{row.tasks_completed} / {row.tasks_assigned}</td>
                     <td className="px-4 py-2.5 font-semibold">{row.average_task_marks ?? '—'}</td>
-                    <td className="px-4 py-2.5 font-semibold">{row.average_assignment_score ?? '—'}</td>
                     <td className="px-4 py-2.5 w-44"><ProgressBar value={row.progress_percent} /></td>
                   </tr>
                 ))}

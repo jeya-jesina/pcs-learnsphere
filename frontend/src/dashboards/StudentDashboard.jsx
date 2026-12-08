@@ -98,7 +98,6 @@ export function StudentDashboard() {
     upcoming_classes = [],
     pending_assignments = [],
     certificates = [],
-    recent_quiz_attempts = [],
     recent_lessons = [],
   } = data;
 
@@ -137,7 +136,7 @@ export function StudentDashboard() {
                 </h1>
                 <p className="mt-1.5 max-w-xl text-sm text-[#E9EDFF]/90 leading-relaxed">
                   {pending_assignments.length > 0
-                    ? `You have ${pending_assignments.length} pending assignment(s) and ${upcoming_classes.length} upcoming live session(s). Pick up right where you left off.`
+                    ? `You have ${pending_assignments.length} pending task(s) and ${upcoming_classes.length} upcoming live session(s). Pick up right where you left off.`
                     : 'Track your active courses, review recent lessons, and earn verified PCS credentials.'}
                 </p>
               </div>
@@ -170,7 +169,7 @@ export function StudentDashboard() {
               )}
               <Link to="/student/assessments">
                 <Button variant="ghost" className="border border-white/25 text-white hover:bg-white/10">
-                  View Assignments & Quizzes
+                  View Tasks
                 </Button>
               </Link>
             </div>
@@ -356,65 +355,34 @@ export function StudentDashboard() {
             )}
           </Card>
 
-          {/* Recently Accessed Lessons & Learning Activity */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <Card className="p-5">
-              <div className="mb-3.5 flex items-center justify-between">
-                <h2 className="font-display text-base font-bold text-[#11156B]">Recently Accessed Lessons</h2>
-                <Clock className="h-4 w-4 text-[#4F6BED]" />
-              </div>
-              {recent_lessons.length === 0 ? (
-                <p className="py-4 text-xs text-slate-500">Complete your first lesson to see your learning history here.</p>
-              ) : (
-                <div className="space-y-2.5">
-                  {recent_lessons.map((item) => (
-                    <Link
-                      key={item.id}
-                      to={`/student/courses/${item.course_id}`}
-                      className="flex items-start justify-between gap-2 rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3 transition hover:border-[#4F6BED]"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-bold text-[#11156B]">{item.lesson?.title}</p>
-                        <p className="truncate text-[11px] text-slate-500">
-                          {item.lesson?.course?.title} · {item.lesson?.duration_minutes}m
-                        </p>
-                      </div>
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
-                    </Link>
-                  ))}
-                </div>
-              )}
-            </Card>
-
-            <Card className="p-5">
-              <div className="mb-3.5 flex items-center justify-between">
-                <h2 className="font-display text-base font-bold text-[#11156B]">Quiz & Assessment Activity</h2>
-                <TrendingUp className="h-4 w-4 text-[#4F6BED]" />
-              </div>
-              {recent_quiz_attempts.length === 0 ? (
-                <p className="py-4 text-xs text-slate-500">No quiz attempts recorded yet.</p>
-              ) : (
-                <div className="space-y-2.5">
-                  {recent_quiz_attempts.map((att) => (
-                    <div
-                      key={att.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-bold text-[#11156B]">{att.quiz?.title}</p>
-                        <p className="text-[11px] text-slate-500">
-                          Score: {att.score ?? 0}/{att.total_points ?? 0} ({att.percentage ?? 0}%)
-                        </p>
-                      </div>
-                      <Badge status={att.passed ? 'approved' : 'rejected'}>
-                        {att.passed ? 'Passed' : 'Retry'}
-                      </Badge>
+          {/* Recently Accessed Lessons */}
+          <Card className="p-5">
+            <div className="mb-3.5 flex items-center justify-between">
+              <h2 className="font-display text-base font-bold text-[#11156B]">Recently Accessed Lessons</h2>
+              <Clock className="h-4 w-4 text-[#4F6BED]" />
+            </div>
+            {recent_lessons.length === 0 ? (
+              <p className="py-4 text-xs text-slate-500">Complete your first lesson to see your learning history here.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {recent_lessons.map((item) => (
+                  <Link
+                    key={item.id}
+                    to={`/student/courses/${item.course_id}`}
+                    className="flex items-start justify-between gap-2 rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3 transition hover:border-[#4F6BED]"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-bold text-[#11156B]">{item.lesson?.title}</p>
+                      <p className="truncate text-[11px] text-slate-500">
+                        {item.lesson?.course?.title} · {item.lesson?.duration_minutes}m
+                      </p>
                     </div>
-                  ))}
-                </div>
-              )}
-            </Card>
-          </div>
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
+                  </Link>
+                ))}
+              </div>
+            )}
+          </Card>
 
           {/* Recommended Courses */}
           {recommended.length > 0 && (
@@ -460,7 +428,7 @@ export function StudentDashboard() {
               </Link>
             </div>
             {pending_assignments.length === 0 ? (
-              <p className="text-xs text-slate-500 py-2">All assignments are submitted!</p>
+              <p className="text-xs text-slate-500 py-2">All tasks are submitted!</p>
             ) : (
               <div className="space-y-2.5">
                 {pending_assignments.map((a) => (
