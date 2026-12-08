@@ -43,6 +43,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -467,12 +468,17 @@ class SuperAdminController extends Controller
                 'company_name' => ['required', 'string', 'max:255'],
                 'contact_email' => ['required', 'email', 'max:255', 'unique:users,email', 'unique:companies,company_email'],
                 'phone' => ['required', 'string', 'max:40'],
-                'gst_number' => ['required', 'string', 'max:50'],
+                'registration_type' => ['nullable', Rule::in(['gst', 'pan', 'license'])],
+                'gst_number' => ['nullable', 'string', 'max:50'],
+                'pan_number' => ['nullable', 'string', 'max:50'],
+                'license_number' => ['nullable', 'string', 'max:100'],
                 'name' => ['required', 'string', 'max:255'],
                 'logo_image' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp,svg', 'max:2048'],
             ], [
                 'contact_email.unique' => 'This email address is already registered with another account.',
             ]);
+
+            $registration = $this->resolveInstitutionRegistration($data);
 
             $logoPath = $request->hasFile('logo_image')
                 ? $request->file('logo_image')->store('institution_logos', 'public')
@@ -482,7 +488,7 @@ class SuperAdminController extends Controller
             $plainPassword = CodeGeneratorService::properPassword($data['company_name']);
             $email = strtolower(trim($data['contact_email']));
 
-            [$institution, $company, $adminUser] = DB::transaction(function () use ($data, $logoPath, $vendorRole, $plainPassword, $email, $request) {
+            [$institution, $company, $adminUser] = DB::transaction(function () use ($data, $registration, $logoPath, $vendorRole, $plainPassword, $email, $request) {
                 $institution = Institution::create([
                     'institution_code' => CodeGeneratorService::institutionCode(),
                     'name' => trim($data['name']),
@@ -490,7 +496,10 @@ class SuperAdminController extends Controller
                     'institution_type' => 'institution',
                     'contact_email' => $email,
                     'phone' => trim($data['phone']),
-                    'gst_number' => strtoupper(trim($data['gst_number'])),
+                    'registration_type' => $registration['registration_type'],
+                    'gst_number' => $registration['gst_number'],
+                    'pan_number' => $registration['pan_number'],
+                    'license_number' => $registration['license_number'],
                     'logo_path' => $logoPath,
                     'status' => 'active',
                     'created_by' => $request->user()->id,
@@ -508,7 +517,8 @@ class SuperAdminController extends Controller
                     'status' => 'active',
                     'contact_person' => trim($data['name']),
                     'phone' => trim($data['phone']),
-                    'gst_number' => strtoupper(trim($data['gst_number'])),
+                    'gst_number' => $registration['gst_number'],
+                    'registration_number' => $registration['pan_number'] ?? $registration['license_number'],
                     'brand_color' => '#2638A8',
                 ]);
 
@@ -750,7 +760,10 @@ class SuperAdminController extends Controller
                 Rule::unique('companies', 'company_email')->ignore($company?->id),
             ],
             'phone' => ['nullable', 'string', 'max:40'],
+            'registration_type' => ['nullable', Rule::in(['gst', 'pan', 'license'])],
             'gst_number' => ['nullable', 'string', 'max:50'],
+            'pan_number' => ['nullable', 'string', 'max:50'],
+            'license_number' => ['nullable', 'string', 'max:100'],
             'city' => ['nullable', 'string', 'max:120'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'status' => ['sometimes', Rule::in(['active', 'inactive'])],
@@ -777,6 +790,19 @@ class SuperAdminController extends Controller
             $data['name'] = trim($data['college_name']);
         }
 
+        if ($institution->institution_type === 'institution' && (
+            array_key_exists('registration_type', $data)
+            || array_key_exists('gst_number', $data)
+            || array_key_exists('pan_number', $data)
+            || array_key_exists('license_number', $data)
+        )) {
+            $registration = $this->resolveInstitutionRegistration($data, $institution->registration_type);
+            $data['registration_type'] = $registration['registration_type'];
+            $data['gst_number'] = $registration['gst_number'];
+            $data['pan_number'] = $registration['pan_number'];
+            $data['license_number'] = $registration['license_number'];
+        }
+
         DB::transaction(function () use ($institution, $adminUser, $company, $data) {
             $institution->update($data);
 
@@ -800,6 +826,9 @@ class SuperAdminController extends Controller
                 }
                 if (array_key_exists('gst_number', $data)) {
                     $companyUpdates['gst_number'] = $data['gst_number'];
+                }
+                if (array_key_exists('pan_number', $data) || array_key_exists('license_number', $data)) {
+                    $companyUpdates['registration_number'] = ($data['pan_number'] ?? null) ?? ($data['license_number'] ?? null);
                 }
                 if (array_key_exists('logo_path', $data)) {
                     $companyUpdates['company_logo'] = $data['logo_path'];
@@ -1832,5 +1861,43 @@ class SuperAdminController extends Controller
             'message' => 'Platform settings saved.',
             'settings' => PlatformSetting::orderBy('group')->orderBy('key')->get(),
         ]);
+    }
+
+    /**
+     * Validate and normalize an institution's registration identifier (GST, PAN, or License).
+     */
+    private function resolveInstitutionRegistration(array $data, ?string $fallbackType = null): array
+    {
+        $fields = [
+            'gst' => ['column' => 'gst_number', 'label' => 'GST Number'],
+            'pan' => ['column' => 'pan_number', 'label' => 'PAN Number'],
+            'license' => ['column' => 'license_number', 'label' => 'License Number'],
+        ];
+
+        $regType = $data['registration_type'] ?? null;
+        if (! $regType) {
+            foreach ($fields as $type => $meta) {
+                if (! empty(trim((string) ($data[$meta['column']] ?? '')))) {
+                    $regType = $type;
+                    break;
+                }
+            }
+            $regType = $regType ?: ($fallbackType ?: 'gst');
+        }
+
+        $activeMeta = $fields[$regType];
+        $activeValue = strtoupper(trim((string) ($data[$activeMeta['column']] ?? '')));
+        if ($activeValue === '') {
+            throw ValidationException::withMessages([
+                $activeMeta['column'] => ["{$activeMeta['label']} is required."],
+            ]);
+        }
+
+        return [
+            'registration_type' => $regType,
+            'gst_number' => $regType === 'gst' ? $activeValue : null,
+            'pan_number' => $regType === 'pan' ? $activeValue : null,
+            'license_number' => $regType === 'license' ? $activeValue : null,
+        ];
     }
 }
