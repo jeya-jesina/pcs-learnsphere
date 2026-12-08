@@ -103,17 +103,29 @@ function SidebarContent({ user, navItems, collapsed, isMobile, onToggleCollapse,
   return (
     <div className="flex h-full flex-col justify-between bg-white border-r border-[#E2E7FB]">
       <div className="flex-1 min-h-0 overflow-y-auto">
-        <div className="sticky top-0 z-10 flex h-16 items-center justify-between border-b border-[#EDF1FE] bg-white px-4">
+        <div
+          className={`sticky top-0 z-10 flex h-16 items-center border-b border-[#EDF1FE] bg-white ${
+            collapsed && !isMobile ? 'justify-between gap-1 px-2.5' : 'justify-between gap-2 px-4'
+          }`}
+        >
           {!collapsed || isMobile ? (
-            <PcsLogo className="h-8 w-auto" />
+            <div className="min-w-0 flex-1 flex items-center">
+              <PcsLogo className="h-9 w-auto max-w-[180px]" />
+            </div>
           ) : (
-            <img src={pcsIconImg} alt="PCS" className="mx-auto h-9 w-9 rounded-full object-contain" />
+            <img
+              src={pcsIconImg}
+              alt="PCS Software Solutions"
+              className="h-8 w-8 shrink-0 object-contain"
+            />
           )}
           {!isMobile ? (
             <button
               type="button"
               onClick={onToggleCollapse}
-              className="hidden lg:inline-flex rounded-lg p-1.5 text-slate-500 transition hover:bg-[#EEF2FF] hover:text-[#11156B] cursor-pointer"
+              className={`hidden lg:inline-flex shrink-0 rounded-lg text-slate-500 transition hover:bg-[#EEF2FF] hover:text-[#11156B] cursor-pointer ${
+                collapsed ? 'p-1' : 'p-1.5'
+              }`}
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             >
               {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
