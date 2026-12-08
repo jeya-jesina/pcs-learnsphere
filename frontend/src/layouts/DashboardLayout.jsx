@@ -89,6 +89,18 @@ const NAV_BY_ROLE = {
   ],
 };
 
+function getRoleDisplayLabel(user) {
+  if (user?.role === 'super_admin') return 'Administration';
+  if (user?.role === 'vendor') return 'Organization';
+  return user?.role_display_name || '';
+}
+
+function getPortalDisplayName(user) {
+  if (user?.role === 'super_admin') return 'Administration';
+  if (user?.role === 'vendor') return 'Organization';
+  return user?.role_display_name ? `${user.role_display_name} Portal` : 'Portal';
+}
+
 function SidebarContent({ user, navItems, collapsed, isMobile, onToggleCollapse, onCloseMobile, onLogout }) {
   return (
     <div className="flex h-full flex-col justify-between bg-white border-r border-[#E2E7FB]">
@@ -136,7 +148,7 @@ function SidebarContent({ user, navItems, collapsed, isMobile, onToggleCollapse,
               )}
               <div className="min-w-0">
                 <p className="truncate text-xs font-bold text-[#11156B]">{user.company.company_name}</p>
-                <p className="text-[11px] font-semibold text-[#4F6BED]">{user.role_display_name}</p>
+                <p className="text-[11px] font-semibold text-[#4F6BED]">{getRoleDisplayLabel(user)}</p>
               </div>
             </div>
           </div>
@@ -313,7 +325,7 @@ export function DashboardLayout() {
                 {user?.company?.company_name || 'PCS LearnSphere'}
               </p>
               <p className="truncate text-sm font-bold text-[#11156B]">
-                {user?.role_display_name} Portal
+                {getPortalDisplayName(user)}
               </p>
             </div>
           </div>
@@ -425,7 +437,7 @@ export function DashboardLayout() {
                   >
                     <div className="border-b border-[#EDF1FE] px-3 py-2">
                       <p className="text-xs font-bold text-[#11156B] truncate">{user?.name}</p>
-                      <p className="text-[11px] text-slate-500 truncate">{user?.role_display_name}</p>
+                      <p className="text-[11px] text-slate-500 truncate">{getRoleDisplayLabel(user)}</p>
                     </div>
                     <button
                       type="button"

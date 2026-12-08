@@ -46,7 +46,7 @@ export function AdminLoginPage() {
   return (
     <AuthSplitLayout
       headline="PCS LearnSphere Administration"
-      subheadline="Authorized PCS Super Admin portal for platform governance, courses, batches, vendor verification, and reporting."
+      subheadline="Authorized PCS Administration for platform governance, courses, batches, vendor verification, and reporting."
     >
       <div className="rounded-2xl border border-[#E2E8F0] bg-white p-7 sm:p-9 shadow-[0_10px_30px_-12px_rgba(11,31,77,0.12)]">
         <div className="mb-6 flex items-center gap-3">
