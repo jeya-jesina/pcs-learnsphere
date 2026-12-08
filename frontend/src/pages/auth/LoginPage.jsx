@@ -154,6 +154,7 @@ export function LoginPage() {
             error={errors.identifier}
             helperText={activeRole.helper}
             autoComplete="username"
+            required
           />
 
           <Input
@@ -165,6 +166,7 @@ export function LoginPage() {
             onChange={(e) => setPassword(e.target.value)}
             error={errors.password}
             autoComplete="current-password"
+            required
             rightElement={
               <button
                 type="button"

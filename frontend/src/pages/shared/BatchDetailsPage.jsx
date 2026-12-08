@@ -1301,13 +1301,13 @@ export function BatchDetailsPage() {
               <h3 className="font-bold text-[#11156B] mb-3 flex items-center gap-2"><Star className="h-4 w-4 text-amber-500" /> Submit Course & Trainer Feedback</h3>
               <form onSubmit={submitFeedback} className="space-y-3 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <Select label="Course Rating (1-5)" value={fbForm.course_rating} onChange={(e) => setFbForm({ ...fbForm, course_rating: e.target.value })}>
+                  <Select label="Course Rating (1-5)" value={fbForm.course_rating} onChange={(e) => setFbForm({ ...fbForm, course_rating: e.target.value })} required>
                     {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} Stars</option>)}
                   </Select>
-                  <Select label="Trainer Rating (1-5)" value={fbForm.trainer_rating} onChange={(e) => setFbForm({ ...fbForm, trainer_rating: e.target.value })}>
+                  <Select label="Trainer Rating (1-5)" value={fbForm.trainer_rating} onChange={(e) => setFbForm({ ...fbForm, trainer_rating: e.target.value })} required>
                     {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} Stars</option>)}
                   </Select>
-                  <Select label="Overall Experience (1-5)" value={fbForm.experience_rating} onChange={(e) => setFbForm({ ...fbForm, experience_rating: e.target.value })}>
+                  <Select label="Overall Experience (1-5)" value={fbForm.experience_rating} onChange={(e) => setFbForm({ ...fbForm, experience_rating: e.target.value })} required>
                     {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} Stars</option>)}
                   </Select>
                 </div>
@@ -1457,7 +1457,7 @@ export function BatchDetailsPage() {
             </Select>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Select label="Platform" value={classForm.platform} onChange={(e) => setClassForm({ ...classForm, platform: e.target.value })}>
+            <Select label="Platform" value={classForm.platform} onChange={(e) => setClassForm({ ...classForm, platform: e.target.value })} required>
               <option value="zoom">Zoom</option>
               <option value="google_meet">Google Meet</option>
             </Select>
@@ -1477,7 +1477,7 @@ export function BatchDetailsPage() {
 
       <Modal open={Boolean(sessionStatusModal)} onClose={() => setSessionStatusModal(null)} title="Update Class Status (Holiday / Cancel / Reschedule)">
         <form onSubmit={handleSessionStatusUpdate} className="space-y-3.5">
-          <Select label="Action / Status" value={sessionStatusForm.status} onChange={(e) => setSessionStatusForm({ ...sessionStatusForm, status: e.target.value })}>
+          <Select label="Action / Status" value={sessionStatusForm.status} onChange={(e) => setSessionStatusForm({ ...sessionStatusForm, status: e.target.value })} required>
             <option value="holiday">Mark as Holiday</option>
             <option value="cancelled">Cancel Session</option>
             <option value="rescheduled">Reschedule Session</option>

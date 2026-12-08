@@ -1,16 +1,30 @@
 import { forwardRef } from 'react';
 
+function FieldLabel({ label, required }) {
+  if (!label) return null;
+  return (
+    <label className="block text-sm font-medium text-[#171A35]">
+      {label}
+      {required && (
+        <>
+          {' '}
+          <span className="text-rose-600" aria-hidden="true">
+            *
+          </span>
+        </>
+      )}
+    </label>
+  );
+}
+
 export const Input = forwardRef(function Input(
-  { label, error, icon: Icon, rightElement, className = '', ...props },
+  { label, error, icon: Icon, rightElement, requiredMark, className = '', ...props },
   ref
 ) {
+  const showRequired = requiredMark ?? Boolean(props.required);
   return (
     <div className="space-y-1.5">
-      {label && (
-        <label className="block text-sm font-medium text-[#171A35]">
-          {label}
-        </label>
-      )}
+      <FieldLabel label={label} required={showRequired} />
       <div className="relative">
         {Icon && (
           <Icon className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5c638a]" />
@@ -37,12 +51,11 @@ export const Input = forwardRef(function Input(
   );
 });
 
-export function Select({ label, error, children, className = '', ...props }) {
+export function Select({ label, error, requiredMark, children, className = '', ...props }) {
+  const showRequired = requiredMark ?? Boolean(props.required);
   return (
     <div className="space-y-1.5">
-      {label && (
-        <label className="block text-sm font-medium text-[#171A35]">{label}</label>
-      )}
+      <FieldLabel label={label} required={showRequired} />
       <select
         className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-[#171A35] transition-all focus:outline-none focus:ring-2 ${
           error
@@ -58,12 +71,11 @@ export function Select({ label, error, children, className = '', ...props }) {
   );
 }
 
-export function Textarea({ label, error, className = '', ...props }) {
+export function Textarea({ label, error, requiredMark, className = '', ...props }) {
+  const showRequired = requiredMark ?? Boolean(props.required);
   return (
     <div className="space-y-1.5">
-      {label && (
-        <label className="block text-sm font-medium text-[#171A35]">{label}</label>
-      )}
+      <FieldLabel label={label} required={showRequired} />
       <textarea
         className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-[#171A35] placeholder-[#8991b6] transition-all focus:outline-none focus:ring-2 ${
           error

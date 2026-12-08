@@ -79,6 +79,7 @@ export function AdminLoginPage() {
             onChange={(e) => setEmail(e.target.value)}
             error={errors.email}
             autoComplete="email"
+            required
           />
 
           <Input
@@ -90,6 +91,7 @@ export function AdminLoginPage() {
             onChange={(e) => setPassword(e.target.value)}
             error={errors.password}
             autoComplete="current-password"
+            required
             rightElement={
               <button
                 type="button"

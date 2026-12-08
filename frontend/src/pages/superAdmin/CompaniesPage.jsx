@@ -424,7 +424,7 @@ export function CompaniesPage() {
       <Modal open={Boolean(rejectTarget)} onClose={() => setRejectTarget(null)} title={`Reject Vendor Application — ${rejectTarget?.company_name || ''}`}>
         <form onSubmit={handleRejectApplication} className="space-y-3.5">
           <Textarea
-            label="Rejection Reason (Required)"
+            label="Rejection Reason"
             rows={3}
             placeholder="Explain why the vendor registration was rejected (e.g., incomplete or unreadable proof document)..."
             value={rejectionReason}

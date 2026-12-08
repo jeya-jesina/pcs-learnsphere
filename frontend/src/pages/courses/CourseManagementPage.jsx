@@ -518,7 +518,7 @@ export function CourseManagementPage() {
             {/* LinkedIn-style multi-module tag input */}
             <div className="space-y-1.5">
               <label className="block text-sm font-medium text-[#171A35]">
-                Course / Module Names *
+                Course / Module Names <span className="text-rose-600" aria-hidden="true">*</span>
               </label>
               <div className="rounded-xl border border-[#d8dff8] bg-white p-2 focus-within:border-[#4F6BED] focus-within:ring-2 focus-within:ring-[#4F6BED]/20 space-y-2">
                 {form.modules.length > 0 && (
@@ -762,7 +762,7 @@ export function CourseManagementPage() {
                       <thead className="sticky top-0 z-10 bg-[#EEF2FF] text-[11px] font-bold text-[#11156B] border-b border-[#D8E1FB]">
                         <tr>
                           <th className="px-2.5 py-2 w-16">Day #</th>
-                          <th className="px-2.5 py-2 min-w-[170px]">Topic / Lesson Name *</th>
+                          <th className="px-2.5 py-2 min-w-[170px]">Topic / Lesson Name <span className="text-rose-600" aria-hidden="true">*</span></th>
                           <th className="px-2.5 py-2 min-w-[160px]">Subtopics / Summary</th>
                           <th className="px-2.5 py-2 w-20">Mins</th>
                           <th className="px-2.5 py-2 min-w-[150px]">Notes</th>

@@ -311,7 +311,7 @@ export function TrainerAssignmentsPage() {
           <Input label="Task Title" value={taskForm.title} onChange={(e) => setTaskForm({ ...taskForm, title: e.target.value })} required />
           <Textarea label="Task Description" rows={2} value={taskForm.description} onChange={(e) => setTaskForm({ ...taskForm, description: e.target.value })} required />
           <div className="grid grid-cols-3 gap-2.5">
-            <Select label="Submission Type" value={taskForm.submission_type} onChange={(e) => setTaskForm({ ...taskForm, submission_type: e.target.value })}>
+            <Select label="Submission Type" value={taskForm.submission_type} onChange={(e) => setTaskForm({ ...taskForm, submission_type: e.target.value })} required>
               <option value="text">Text</option>
               <option value="code">Code</option>
               <option value="file">File</option>
@@ -332,7 +332,7 @@ export function TrainerAssignmentsPage() {
         <form onSubmit={submitGrade} className="space-y-3.5">
           <div className="grid grid-cols-2 gap-3">
             <Input label={`Score (Max ${gradeModal?.max || 100})`} type="number" min="0" max={gradeModal?.max || 100} value={gradeForm.score} onChange={(e) => setGradeForm({ ...gradeForm, score: e.target.value })} required />
-            <Select label="Status" value={gradeForm.status} onChange={(e) => setGradeForm({ ...gradeForm, status: e.target.value })}>
+            <Select label="Status" value={gradeForm.status} onChange={(e) => setGradeForm({ ...gradeForm, status: e.target.value })} required>
               <option value="graded">Graded</option>
               <option value="resubmit">Request Resubmission</option>
             </Select>

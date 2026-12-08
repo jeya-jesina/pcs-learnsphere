@@ -1173,7 +1173,7 @@ export function CategoryCurriculumPage() {
                   <thead className="sticky top-0 bg-[#F6F8FC] text-[#5c638a] border-b border-[#E2E7FB]">
                     <tr>
                       <th className="px-2.5 py-2 w-14">Day</th>
-                      <th className="px-2.5 py-2">Topic *</th>
+                      <th className="px-2.5 py-2">Topic <span className="text-rose-600" aria-hidden="true">*</span></th>
                       <th className="px-2.5 py-2">Subtopics</th>
                       <th className="px-2.5 py-2 w-20">Mins</th>
                       <th className="px-2.5 py-2">Notes</th>

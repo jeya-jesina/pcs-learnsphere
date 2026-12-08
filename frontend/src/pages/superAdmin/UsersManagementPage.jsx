@@ -225,7 +225,7 @@ export function UsersManagementPage() {
             <Select label="Company" value={form.company_id} onChange={(e) => setForm({ ...form, company_id: e.target.value })} required>
               {companies.map((c) => <option key={c.id} value={c.id}>{c.company_name}</option>)}
             </Select>
-            <Select label="Role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
+            <Select label="Role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} required>
               <option value="trainer">Trainer</option>
               <option value="student">Student</option>
               <option value="vendor">Vendor Admin</option>

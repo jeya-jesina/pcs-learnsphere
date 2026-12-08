@@ -502,7 +502,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
         <form onSubmit={handleSaveStudent} noValidate className="space-y-3.5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
-              label="Student Name *"
+              label="Student Name"
               placeholder="e.g., Aarav Krishnan"
               value={form.name}
               onChange={(e) => updateField('name', e.target.value)}
@@ -510,7 +510,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
               required
             />
             <Input
-              label="College Name *"
+              label="College Name"
               placeholder="e.g., Anna University"
               value={form.college_name}
               onChange={(e) => updateField('college_name', e.target.value)}
@@ -518,7 +518,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
               required
             />
             <Input
-              label="Email Address *"
+              label="Email Address"
               type="email"
               placeholder={editingStudent && editingStudent.company?.company_type === 'vendor' ? 'Vendor Private' : 'student@college.edu'}
               value={form.email}
@@ -528,7 +528,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
               required={!editingStudent || editingStudent.company?.company_type !== 'vendor'}
             />
             <Input
-              label="Phone Number *"
+              label="Phone Number"
               type="tel"
               placeholder={editingStudent && editingStudent.company?.company_type === 'vendor' ? 'Vendor Private' : '+91 98400 12345'}
               value={form.phone}
@@ -539,7 +539,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
             />
             <div>
               <Input
-                label="Degree *"
+                label="Degree"
                 list="student-degree-options"
                 placeholder="e.g., B.E. CSE / B.Tech IT / MCA"
                 value={form.degree}
@@ -560,7 +560,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
               </datalist>
             </div>
             <Select
-              label="Purpose of Joining *"
+              label="Purpose of Joining"
               value={form.purpose_of_joining}
               onChange={(e) => updateField('purpose_of_joining', e.target.value)}
               error={formErrors.purpose_of_joining}
@@ -573,7 +573,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
             </Select>
           </div>
           <Select
-            label="Course Details *"
+            label="Course Details"
             value={form.course_id}
             onChange={(e) => updateField('course_id', e.target.value)}
             error={formErrors.course_id}

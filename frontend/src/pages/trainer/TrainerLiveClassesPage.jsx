@@ -338,6 +338,7 @@ export function TrainerLiveClassesPage() {
               label="Completion Status"
               value={completeForm.completion_status}
               onChange={(e) => setCompleteForm({ ...completeForm, completion_status: e.target.value })}
+              required
             >
               <option value="completed">Completed</option>
               <option value="partial">Partial</option>
@@ -347,7 +348,7 @@ export function TrainerLiveClassesPage() {
 
           <div>
             <label className="block text-xs font-semibold text-[#171A35] mb-1.5">
-              Student Attendance (Student Name & ID Only)
+              Student Attendance (Student Name & ID Only) <span className="text-rose-600" aria-hidden="true">*</span>
             </label>
             {roster.length === 0 ? (
               <p className="text-xs text-slate-500">No active students enrolled in this batch yet.</p>

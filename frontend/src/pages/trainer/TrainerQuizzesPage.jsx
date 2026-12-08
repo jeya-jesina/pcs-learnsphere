@@ -181,7 +181,7 @@ export function TrainerQuizzesPage() {
                   )}
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
-                  <Select label="Type" value={q.question_type} onChange={(e) => updateQuestion(idx, { question_type: e.target.value })}>
+                  <Select label="Type" value={q.question_type} onChange={(e) => updateQuestion(idx, { question_type: e.target.value })} required>
                     <option value="mcq">Multiple Choice</option>
                     <option value="multi_select">Multiple Select</option>
                     <option value="true_false">True / False</option>

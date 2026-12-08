@@ -158,7 +158,7 @@ export function ReallocationRequestsPage() {
         subtitle="Previous attendance, completed lessons, marks, and learning history are strictly preserved."
       >
         <form onSubmit={handleResolve} className="space-y-3.5">
-          <Select label="Authorization Action" value={resolveForm.action} onChange={(e) => setResolveForm({ ...resolveForm, action: e.target.value })}>
+          <Select label="Authorization Action" value={resolveForm.action} onChange={(e) => setResolveForm({ ...resolveForm, action: e.target.value })} required>
             <option value="reallocate_batch">Move Student to Suitable Batch</option>
             <option value="assign_trainer">Assign Qualified Continuation Trainer</option>
             <option value="reject">Decline Request</option>

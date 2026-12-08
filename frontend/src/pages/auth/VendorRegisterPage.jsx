@@ -273,7 +273,7 @@ export function VendorRegisterPage() {
 
           <div>
             <label className="block text-xs font-semibold text-[#171A35] mb-1">
-              Supporting Organization Proof Document <span className="text-rose-500">*</span>
+              Supporting Organization Proof Document <span className="text-rose-600" aria-hidden="true">*</span>
             </label>
             <div className="rounded-xl border border-dashed border-[#cbd5f5] bg-[#F8FAFF] p-3">
               <div className="flex items-center gap-2 text-xs text-slate-600">
