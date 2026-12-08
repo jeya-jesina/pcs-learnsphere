@@ -59,7 +59,7 @@ const NAV_BY_ROLE = {
   vendor: [
     { label: 'Dashboard', to: '/vendor/dashboard', icon: LayoutDashboard },
     { label: 'Company Profile', to: '/vendor/company', icon: Building2 },
-    { label: 'Vendor Students', to: '/vendor/students', icon: GraduationCap },
+    { label: 'Students', to: '/vendor/students', icon: GraduationCap },
     { label: 'Platform Course Catalog', to: '/vendor/courses', icon: BookOpen },
     { label: 'Assigned Batches', to: '/vendor/batches', icon: Layers },
     { label: 'Batch Group Chat', to: '/vendor/discussions', icon: MessageSquare },
