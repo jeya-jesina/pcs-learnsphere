@@ -1127,6 +1127,53 @@ class EnterpriseLmsEndToEndTest extends TestCase
         ])->assertOk()->assertJsonPath('redirect_to', '/vendor/dashboard');
     }
 
+    public function test_super_admin_can_create_and_update_institution_with_pan_or_license_number(): void
+    {
+        Mail::fake();
+
+        $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
+        Sanctum::actingAs($superAdmin);
+
+        // Create with PAN number (no GST)
+        $panRes = $this->postJson('/api/super-admin/institutions', [
+            'institution_type' => 'institution',
+            'company_name' => 'SkillSpark Academy',
+            'name' => 'Divya Bharathi',
+            'contact_email' => 'divya@skillspark.in',
+            'phone' => '+91 98400 77889',
+            'registration_type' => 'pan',
+            'pan_number' => 'aabcs1234f',
+        ])
+            ->assertCreated()
+            ->assertJsonPath('institution.registration_type', 'pan')
+            ->assertJsonPath('institution.pan_number', 'AABCS1234F')
+            ->assertJsonPath('institution.gst_number', null);
+
+        $panInstId = $panRes->json('institution.id');
+
+        // Missing selected license_number returns 422
+        $this->postJson('/api/super-admin/institutions', [
+            'institution_type' => 'institution',
+            'company_name' => 'Missing Id Org',
+            'name' => 'Test User',
+            'contact_email' => 'missing@org.in',
+            'phone' => '+91 98400 00001',
+            'registration_type' => 'license',
+            'license_number' => '',
+        ])->assertStatus(422)->assertJsonValidationErrors(['license_number']);
+
+        // Update PAN institution to License number
+        $this->postJson("/api/super-admin/institutions/{$panInstId}", [
+            'registration_type' => 'license',
+            'license_number' => 'tn/edu/2026/9012',
+        ])
+            ->assertOk()
+            ->assertJsonPath('institution.registration_type', 'license')
+            ->assertJsonPath('institution.license_number', 'TN/EDU/2026/9012')
+            ->assertJsonPath('institution.pan_number', null)
+            ->assertJsonPath('institution.gst_number', null);
+    }
+
     public function test_super_admin_can_create_trainer_with_employment_type_resume_and_emailed_credentials(): void
     {
         Mail::fake();

@@ -15,13 +15,45 @@ import { Tabs } from '../../components/ui/Tabs';
 import api from '../../services/api';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
+const REGISTRATION_TYPES = {
+  gst: {
+    label: 'GST Number',
+    field: 'gst_number',
+    placeholder: 'e.g. 33AABCU9603R1ZM',
+    short: 'GST',
+  },
+  pan: {
+    label: 'PAN Number',
+    field: 'pan_number',
+    placeholder: 'e.g. AABCU9603R',
+    short: 'PAN',
+  },
+  license: {
+    label: 'License Number',
+    field: 'license_number',
+    placeholder: 'e.g. TN/EDU/2026/10452',
+    short: 'License',
+  },
+};
+
+function getInstitutionRegistration(item) {
+  const type = item?.registration_type
+    || (item?.pan_number ? 'pan' : item?.license_number ? 'license' : 'gst');
+  const meta = REGISTRATION_TYPES[type] || REGISTRATION_TYPES.gst;
+  const value = item?.[meta.field] || item?.gst_number || item?.pan_number || item?.license_number || '';
+  return { type, ...meta, value };
+}
+
 const INITIAL_FORM = {
   institution_type: 'institution',
   company_name: '',
   name: '',
   contact_email: '',
   phone: '',
+  registration_type: 'gst',
   gst_number: '',
+  pan_number: '',
+  license_number: '',
   logo_image: null,
   contact_person: '',
   college_name: '',
@@ -90,7 +122,7 @@ export function InstitutionsPage() {
       if (tab === 'institution' && item.institution_type !== 'institution') return false;
       if (tab === 'college_management' && item.institution_type !== 'college_management') return false;
       if (q) {
-        const haystack = `${item.name || ''} ${item.company_name || ''} ${item.college_name || ''} ${item.contact_person || ''} ${item.contact_email || ''} ${item.phone || ''} ${item.gst_number || ''} ${item.institution_code || ''}`.toLowerCase();
+        const haystack = `${item.name || ''} ${item.company_name || ''} ${item.college_name || ''} ${item.contact_person || ''} ${item.contact_email || ''} ${item.phone || ''} ${item.gst_number || ''} ${item.pan_number || ''} ${item.license_number || ''} ${item.institution_code || ''}`.toLowerCase();
         if (!haystack.includes(q)) return false;
       }
       return true;
@@ -118,6 +150,7 @@ export function InstitutionsPage() {
 
   const openEdit = (item) => {
     const isCollege = item.institution_type === 'college_management';
+    const reg = getInstitutionRegistration(item);
     setEditingItem(item);
     setForm({
       institution_type: isCollege ? 'college_management' : 'institution',
@@ -125,7 +158,10 @@ export function InstitutionsPage() {
       name: item.name || '',
       contact_email: item.contact_email || '',
       phone: item.phone || '',
+      registration_type: reg.type,
       gst_number: item.gst_number || '',
+      pan_number: item.pan_number || '',
+      license_number: item.license_number || '',
       logo_image: null,
       contact_person: item.contact_person || '',
       college_name: item.college_name || item.name || '',
@@ -156,9 +192,11 @@ export function InstitutionsPage() {
       fd.append('phone', form.phone);
 
       if (form.institution_type === 'institution') {
+        const activeRegMeta = REGISTRATION_TYPES[form.registration_type] || REGISTRATION_TYPES.gst;
         fd.append('company_name', form.company_name);
         fd.append('name', form.name);
-        fd.append('gst_number', form.gst_number);
+        fd.append('registration_type', form.registration_type);
+        fd.append(activeRegMeta.field, form[activeRegMeta.field]);
         if (form.logo_image) {
           fd.append('logo_image', form.logo_image);
         }
@@ -294,7 +332,7 @@ export function InstitutionsPage() {
       <Card className="p-4">
         <Input
           icon={Search}
-          placeholder="Search by company name, college name, contact person, email, phone, or GST..."
+          placeholder="Search by company name, college name, contact person, email, phone, or GST / PAN / License..."
           value={search}
           onChange={(e) => {
             setSearch(e.target.value);
@@ -325,7 +363,7 @@ export function InstitutionsPage() {
                   <th className="px-4 py-3 font-semibold">Type</th>
                   <th className="px-4 py-3 font-semibold">Contact Person</th>
                   <th className="px-4 py-3 font-semibold">Contact</th>
-                  <th className="px-4 py-3 font-semibold">GST Number</th>
+                  <th className="px-4 py-3 font-semibold">GST / PAN / License No.</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold text-right">Actions</th>
                 </tr>
@@ -335,6 +373,7 @@ export function InstitutionsPage() {
                   const isCollege = item.institution_type === 'college_management';
                   const title = isCollege ? (item.college_name || item.name) : (item.company_name || item.name);
                   const contactPerson = isCollege ? (item.contact_person || '—') : (item.name || '—');
+                  const reg = getInstitutionRegistration(item);
                   return (
                     <tr key={item.id} className="hover:bg-[#F8FAFF]">
                       <td className="px-4 py-3">
@@ -369,7 +408,7 @@ export function InstitutionsPage() {
                         <p className="text-[11px] text-slate-500">{item.phone || '—'}</p>
                       </td>
                       <td className="px-4 py-3 font-mono text-[11px] text-slate-700">
-                        {item.gst_number || '—'}
+                        {!isCollege && reg.value ? `${reg.short}: ${reg.value}` : '—'}
                       </td>
                       <td className="px-4 py-3">
                         <Badge status={item.status || 'active'}>{item.status || 'active'}</Badge>
@@ -453,13 +492,30 @@ export function InstitutionsPage() {
                   required
                 />
               </div>
-              <Input
-                label="GST Number"
-                placeholder="e.g. 33AABCU9603R1ZM"
-                value={form.gst_number}
-                onChange={(e) => setForm({ ...form, gst_number: e.target.value })}
-                required
-              />
+              {(() => {
+                const activeRegMeta = REGISTRATION_TYPES[form.registration_type] || REGISTRATION_TYPES.gst;
+                return (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <Select
+                      label="Business ID Type"
+                      value={form.registration_type}
+                      onChange={(e) => setForm({ ...form, registration_type: e.target.value })}
+                      required
+                    >
+                      <option value="gst">GST Number</option>
+                      <option value="pan">PAN Number (If no GST)</option>
+                      <option value="license">License Number (If no GST)</option>
+                    </Select>
+                    <Input
+                      label={activeRegMeta.label}
+                      placeholder={activeRegMeta.placeholder}
+                      value={form[activeRegMeta.field]}
+                      onChange={(e) => setForm({ ...form, [activeRegMeta.field]: e.target.value })}
+                      required
+                    />
+                  </div>
+                );
+              })()}
               <div>
                 <label className="block text-xs font-medium text-[#171A35] mb-1">Logo Image (Optional)</label>
                 <input
@@ -555,6 +611,7 @@ export function InstitutionsPage() {
       >
         {detailItem && (() => {
           const isCollege = detailItem.institution_type === 'college_management';
+          const detailReg = getInstitutionRegistration(detailItem);
           return (
             <div className="space-y-4 text-xs">
               <div className="flex items-center justify-between gap-3">
@@ -605,8 +662,8 @@ export function InstitutionsPage() {
                 </div>
                 {!isCollege && (
                   <div>
-                    <span className="text-slate-400 block">GST Number</span>
-                    <span className="font-mono font-semibold text-[#171A35]">{detailItem.gst_number || '—'}</span>
+                    <span className="text-slate-400 block">{detailReg.label}</span>
+                    <span className="font-mono font-semibold text-[#171A35]">{detailReg.value || '—'}</span>
                   </div>
                 )}
                 <div>
