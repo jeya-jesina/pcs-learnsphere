@@ -1,4 +1,4 @@
-import pcsLogoImg from '../../assets/pcs-logo.jpg';
+import pcsLogoImg from '../../assets/pcs-logo.png';
 
 export function PcsLogo({ className = 'h-10 w-auto' }) {
   return (
@@ -6,7 +6,7 @@ export function PcsLogo({ className = 'h-10 w-auto' }) {
       <img
         src={pcsLogoImg}
         alt="PCS Software Solutions — PCS LearnSphere"
-        className={`${className} object-contain`}
+        className={`${className} max-w-full object-contain`}
       />
     </div>
   );
