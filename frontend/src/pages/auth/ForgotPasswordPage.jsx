@@ -69,7 +69,7 @@ export function ForgotPasswordPage() {
         </h2>
         <p className="mt-1 text-sm text-[#5c638a]">
           {step === 1
-            ? 'Enter your registered email address (for Student, Trainer, Vendor, or Super Admin) to receive a secure single-use verification token.'
+            ? 'Enter your registered email address to receive a secure single-use verification token.'
             : 'Enter the verification token sent to your email and choose a new password.'}
         </p>
 

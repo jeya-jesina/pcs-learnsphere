@@ -226,7 +226,7 @@ export function SuperAdminDashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card className="p-6">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-display text-base font-bold text-[#11156B]">Vendor Organizations</h2>
+            <h2 className="font-display text-base font-bold text-[#11156B]">Organizations</h2>
             <Link to="/super-admin/companies" className="text-xs font-semibold text-[#2638A8] hover:underline">
               View All →
             </Link>

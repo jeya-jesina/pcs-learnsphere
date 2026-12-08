@@ -35,21 +35,24 @@ class LearnSphereTest extends TestCase
         $arunTrainer = User::where('email', 'arunpcs@gmail.com')->firstOrFail();
         $pcsStudent = User::where('email', 'pcsstudent@gmail.com')->firstOrFail();
 
-        // Super Admin is blocked from normal user login route and must use /api/auth/admin-login
+        // Unified login accepts Administration (via email or Login ID) and redirects automatically
         $this->postJson('/api/auth/login', [
             'login_id' => $superAdmin->email,
-            'role' => 'super_admin',
-            'password' => 'Password@123',
-        ])->assertStatus(422);
-
-        $this->postJson('/api/auth/admin-login', [
-            'email' => $superAdmin->email,
             'password' => 'Password@123',
         ])->assertOk()
             ->assertJsonPath('user.role', 'super_admin')
             ->assertJsonPath('redirect_to', '/super-admin/dashboard');
 
-        // Vendor, Trainer, Student MUST log in by their role ID (Vendor ID / Trainer ID / Student ID)
+        if ($superAdmin->fresh()->user_code) {
+            $this->postJson('/api/auth/login', [
+                'login_id' => $superAdmin->fresh()->user_code,
+                'password' => 'Password@123',
+            ])->assertOk()
+                ->assertJsonPath('user.role', 'super_admin')
+                ->assertJsonPath('redirect_to', '/super-admin/dashboard');
+        }
+
+        // Vendor, Trainer, Student MUST log in by their Login ID; frontend-supplied role is ignored
         $idAccounts = [
             ['login_id' => $abcVendor->company->vendor_code, 'email' => $abcVendor->email, 'redirect' => '/vendor/dashboard', 'role' => 'vendor'],
             ['login_id' => $arunTrainer->user_code, 'email' => $arunTrainer->email, 'redirect' => '/trainer/dashboard', 'role' => 'trainer'],
@@ -60,14 +63,13 @@ class LearnSphereTest extends TestCase
             // Email login must be rejected for Vendor / Trainer / Student
             $this->postJson('/api/auth/login', [
                 'login_id' => $acc['email'],
-                'role' => $acc['role'],
                 'password' => 'Password@123',
             ])->assertStatus(422);
 
-            // Role ID login succeeds
+            // Role ID login succeeds and resolves role from database even if a mismatched role is supplied
             $this->postJson('/api/auth/login', [
                 'login_id' => $acc['login_id'],
-                'role' => $acc['role'],
+                'role' => 'super_admin',
                 'password' => 'Password@123',
             ])->assertOk()
                 ->assertJsonPath('user.role', $acc['role'])
