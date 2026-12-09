@@ -19,6 +19,7 @@ use App\Services\AuditLogService;
 use App\Services\BatchScheduleConflictService;
 use App\Services\CertificateService;
 use App\Services\CodeGeneratorService;
+use App\Services\MeetingScheduleService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -607,7 +608,8 @@ class CourseController extends Controller
                             $arr = $lc->toArray();
                             $access = $lc->accessState();
                             $arr['access_state'] = $access;
-                            if ($user->isStudent() && ! $access['can_join']) {
+                            $arr['meeting_status'] = $access['meeting_status'];
+                            if (! $user->isSuperAdmin() && ! $access['can_join']) {
                                 $arr['meeting_url'] = null;
                             }
                             return $arr;

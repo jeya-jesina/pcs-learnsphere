@@ -33,6 +33,7 @@ use App\Services\AuditLogService;
 use App\Services\BatchScheduleConflictService;
 use App\Services\CodeGeneratorService;
 use App\Services\EmailDeliveryService;
+use App\Services\MeetingScheduleService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -1234,27 +1235,7 @@ class SuperAdminController extends Controller
                     ['company_id' => $ownerCompany->id, 'title' => "{$course->title} · {$batch->name}", 'is_locked' => false]
                 );
                 if (! empty($data['meeting_url']) && $trainer) {
-                    $startDate = $data['start_date'] ?? now()->toDateString();
-                    $startTimeStr = $data['start_time'] ?? '10:00';
-                    $scheduledAt = Carbon::parse($startDate . ' ' . $startTimeStr, $timezone)->utc();
-                    $endAt = ! empty($data['end_time'])
-                        ? Carbon::parse($startDate . ' ' . $data['end_time'], $timezone)->utc()
-                        : $scheduledAt->copy()->addMinutes(60);
-                    LiveClass::firstOrCreate(
-                        ['batch_id' => $batch->id, 'scheduled_at' => $scheduledAt],
-                        [
-                            'company_id' => $ownerCompany->id,
-                            'course_id' => $course->id,
-                            'trainer_id' => $trainer->id,
-                            'title' => "{$course->title} — Orientation",
-                            'platform' => $data['platform'] ?? 'zoom',
-                            'meeting_url' => $data['meeting_url'],
-                            'end_time' => $endAt,
-                            'timezone' => $timezone,
-                            'duration_minutes' => max(15, (int) $scheduledAt->diffInMinutes($endAt)),
-                            'status' => 'scheduled',
-                        ]
-                    );
+                    MeetingScheduleService::syncBatchSchedule($batch);
                 }
             }
 

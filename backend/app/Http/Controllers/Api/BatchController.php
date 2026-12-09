@@ -21,6 +21,7 @@ use App\Models\Enrollment;
 use App\Models\LessonProgress;
 use App\Models\LiveClass;
 use App\Models\Role;
+use App\Models\ScheduleChangeLog;
 use App\Models\StudentLeave;
 use App\Models\TrainerLeave;
 use App\Models\TrainerReplacement;
@@ -28,6 +29,7 @@ use App\Models\User;
 use App\Services\AuditLogService;
 use App\Services\BatchScheduleConflictService;
 use App\Services\CodeGeneratorService;
+use App\Services\MeetingScheduleService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -39,6 +41,8 @@ class BatchController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        MeetingScheduleService::reconcileIfDue();
+
         $user = $request->user()->load('role');
         $courseId = $request->integer('course_id') ?: null;
 
@@ -86,8 +90,18 @@ class BatchController extends Controller
                     ->filter(fn ($m) => $m->title !== 'Daily Lesson Plan & Curriculum')
                     ->values();
 
+                $batchArray = $batch->toArray();
+                if (! $user->isSuperAdmin()) {
+                    $hasActiveSession = $batch->liveClasses()
+                        ->get()
+                        ->contains(fn (LiveClass $lc) => (bool) ($lc->accessState()['can_join'] ?? false));
+                    if (! $hasActiveSession) {
+                        $batchArray['meeting_url'] = null;
+                    }
+                }
+
                 return [
-                    ...$batch->toArray(),
+                    ...$batchArray,
                     'category_courses' => $categoryCourses,
                     'batch_modules' => $batchModules,
                     'visible_students_count' => $visibleEnrollmentsCount,
@@ -125,6 +139,8 @@ class BatchController extends Controller
             'meeting_url' => ['nullable', 'url', 'max:500'],
             'start_date' => ['required', 'date'],
             'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
+            'holidays' => ['nullable', 'array'],
+            'holidays.*' => ['date'],
             'max_capacity' => ['nullable', 'integer', 'min:1', 'max:1000'],
             'status' => ['sometimes', Rule::in(['upcoming', 'active', 'completed', 'cancelled'])],
             'company_ids' => ['nullable', 'array'],
@@ -150,6 +166,32 @@ class BatchController extends Controller
         $data['class_days'] = $normalizedDays;
 
         $timezone = $data['timezone'] ?? 'Asia/Kolkata';
+
+        if (! empty($data['start_time']) && ! empty($data['end_time'])) {
+            $startCmp = Carbon::parse('2026-01-01 ' . $data['start_time'], $timezone);
+            $endCmp = Carbon::parse('2026-01-01 ' . $data['end_time'], $timezone);
+            if ($endCmp->lte($startCmp)) {
+                return response()->json([
+                    'message' => 'Class end time must be after class start time.',
+                    'errors' => ['end_time' => ['End time must be after start time.']],
+                ], 422);
+            }
+        }
+
+        if (! empty($data['meeting_url'])) {
+            $platform = $data['platform'] ?? 'zoom';
+            $host = strtolower((string) parse_url($data['meeting_url'], PHP_URL_HOST));
+            $validHost = $platform === 'zoom'
+                ? (str_ends_with($host, 'zoom.us') || str_ends_with($host, 'zoom.com'))
+                : ($host === 'meet.google.com' || str_ends_with($host, '.meet.google.com'));
+            if (! $host || ! $validHost) {
+                $expected = $platform === 'zoom' ? 'zoom.us / zoom.com' : 'meet.google.com';
+                return response()->json([
+                    'message' => "Meeting URL must be a valid {$expected} link.",
+                    'errors' => ['meeting_url' => ["Meeting URL must be a valid {$expected} link."]],
+                ], 422);
+            }
+        }
 
         $categoryId = ! empty($data['category_id']) ? (int) $data['category_id'] : null;
         $explicitCourseProvided = ! empty($data['course_id']);
@@ -262,6 +304,9 @@ class BatchController extends Controller
                 'meeting_url' => $data['meeting_url'] ?? null,
                 'start_date' => $data['start_date'],
                 'end_date' => $data['end_date'] ?? null,
+                'holidays' => ! empty($data['holidays'])
+                    ? collect($data['holidays'])->map(fn ($d) => Carbon::parse($d, $timezone)->toDateString())->unique()->values()->all()
+                    : null,
                 'max_capacity' => $data['max_capacity'] ?? 50,
                 'status' => $data['status'] ?? 'active',
             ]);
@@ -311,34 +356,7 @@ class BatchController extends Controller
             );
 
             if (! empty($data['meeting_url']) && $trainerIds->isNotEmpty()) {
-                $startTimeStr = $data['start_time'] ?? '10:00';
-                $scheduledAt = Carbon::parse($data['start_date'] . ' ' . $startTimeStr, $timezone)->utc();
-                $endAt = ! empty($data['end_time'])
-                    ? Carbon::parse($data['start_date'] . ' ' . $data['end_time'], $timezone)->utc()
-                    : $scheduledAt->copy()->addMinutes(60);
-                $firstLesson = \App\Models\Lesson::where('course_id', $course->id)
-                    ->orderByRaw('COALESCE(day_number, sort_order, id) ASC')
-                    ->orderBy('sort_order')
-                    ->first();
-
-                LiveClass::create([
-                    'company_id' => $batch->owner_company_id,
-                    'course_id' => $course->id,
-                    'batch_id' => $batch->id,
-                    'lesson_id' => $firstLesson?->id,
-                    'topic_title' => $firstLesson?->title,
-                    'trainer_id' => (int) $trainerIds->first(),
-                    'title' => ($course->category?->name ?? $course->title) . ' — ' . ($firstLesson?->day_number ? "Day {$firstLesson->day_number}: {$firstLesson->title}" : 'Batch Kickoff Session'),
-                    'platform' => $data['platform'] ?? 'zoom',
-                    'meeting_url' => $data['meeting_url'],
-                    'scheduled_at' => $scheduledAt,
-                    'end_time' => $endAt,
-                    'timezone' => $timezone,
-                    'duration_minutes' => max(15, (int) $scheduledAt->diffInMinutes($endAt)),
-                    'attendance_required' => true,
-                    'reminder_minutes_before' => 15,
-                    'status' => 'scheduled',
-                ]);
+                MeetingScheduleService::syncBatchSchedule($batch);
             }
 
             return $batch;
@@ -480,6 +498,8 @@ class BatchController extends Controller
 
     public function show(Request $request, Batch $batch): JsonResponse
     {
+        MeetingScheduleService::reconcileIfDue();
+
         $user = $request->user()->load('role');
         if (! TenantAccessService::canAccessBatch($user, $batch)) {
             return response()->json(['message' => 'Forbidden.'], 403);
@@ -514,7 +534,8 @@ class BatchController extends Controller
                 $arr = $lc->toArray();
                 $access = $lc->accessState();
                 $arr['access_state'] = $access;
-                if ($user->isStudent() && ! $access['can_join']) {
+                $arr['meeting_status'] = $access['meeting_status'];
+                if (! $user->isSuperAdmin() && ! $access['can_join']) {
                     $arr['meeting_url'] = null;
                 }
                 return $arr;
@@ -687,11 +708,27 @@ class BatchController extends Controller
             return $row;
         })->values();
 
+        $scheduleChangeLogs = $user->isStudent()
+            ? collect()
+            : ScheduleChangeLog::with(['trainer:id,user_code,name', 'changer:id,user_code,name', 'liveClass:id,title,class_date,meeting_status'])
+                ->where('batch_id', $batch->id)
+                ->latest('modified_at')
+                ->get();
+
+        $batchPayload = $batch->toArray();
+        if (! $user->isSuperAdmin()) {
+            $hasActiveSession = $liveClasses->contains(fn ($lc) => (bool) ($lc['access_state']['can_join'] ?? false));
+            if (! $hasActiveSession) {
+                $batchPayload['meeting_url'] = null;
+            }
+        }
+
         return response()->json([
-            'batch' => $batch,
+            'batch' => $batchPayload,
             'category_curriculum' => $categoryCurriculum,
             'enrollments' => $sanitizedEnrollments,
             'live_classes' => $liveClasses,
+            'schedule_change_logs' => $scheduleChangeLogs,
             'attendance_records' => $attendance,
             'daily_tasks' => $dailyTasks,
             'assignments' => $assignments,
@@ -753,6 +790,9 @@ class BatchController extends Controller
         }
 
         $batch->trainers()->sync($syncData);
+        if (! empty($batch->meeting_url)) {
+            MeetingScheduleService::syncBatchSchedule($batch->fresh());
+        }
         AuditLogService::record('batch.trainers_updated', "Updated trainers for batch {$batch->batch_code}.", $user->id, $batch->owner_company_id, Batch::class, $batch->id, [], $request);
 
         return response()->json([

@@ -139,6 +139,15 @@ export function BatchDetailsPage() {
     reason: '',
   });
 
+  const [adminOverrideModal, setAdminOverrideModal] = useState(null);
+  const [adminOverrideForm, setAdminOverrideForm] = useState({
+    action: 'reschedule',
+    class_date: '',
+    start_time: '',
+    end_time: '',
+    reason: '',
+  });
+
   const [fbForm, setFbForm] = useState({ course_rating: '5', trainer_rating: '5', experience_rating: '5', comments: '' });
 
   const loadBatch = useCallback(async () => {
@@ -413,11 +422,35 @@ export function BatchDetailsPage() {
       fd.append('message_type', chatType);
       if (chatFile) fd.append('attachment', chatFile);
       const { data: res } = await api.post(`/discussions/${data.discussion.id}/messages`, fd);
-      setChatMessages((p) => [...p, res.message]);
+      setChatMessages((p) => [
+        ...p,
+        res.message,
+        ...(res.bot_message ? [res.bot_message] : []),
+      ]);
       setChatText('');
       setChatFile(null);
+      if (res.schedule_updated) {
+        toast.success('Schedule updated automatically via chatbot.');
+        loadBatch();
+      }
     } catch (err) {
       toast.error(getApiErrorMessage(err));
+    }
+  };
+
+  const handleAdminScheduleOverride = async (e) => {
+    e.preventDefault();
+    if (!adminOverrideModal) return;
+    setSaving(true);
+    try {
+      const { data: res } = await api.patch(`/super-admin/meeting-schedules/${adminOverrideModal.id}`, adminOverrideForm);
+      toast.success(res.message || 'Schedule override saved.');
+      setAdminOverrideModal(null);
+      loadBatch();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -908,54 +941,128 @@ export function BatchDetailsPage() {
             )}
           </div>
           <div className="space-y-3">
-            {(data.live_classes || []).map((lc) => (
-              <div key={lc.id} className="rounded-xl border border-[#E2E7FB] p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="font-bold text-sm text-[#11156B]">{lc.title}</p>
-                    <Badge status={lc.status}>{lc.status}</Badge>
-                    {lc.topic_completed && <Badge tone="green">Topic Covered</Badge>}
+            {(data.live_classes || []).map((lc) => {
+              const access = lc.access_state || {};
+              const canJoin = Boolean(access.can_join && lc.meeting_url);
+              const meetingStatus = access.meeting_status || lc.meeting_status || lc.status;
+              return (
+                <div key={lc.id} className="rounded-xl border border-[#E2E7FB] p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-bold text-sm text-[#11156B]">{lc.title}</p>
+                      <Badge status={meetingStatus}>Link: {meetingStatus}</Badge>
+                      <Badge status={lc.status}>{lc.status}</Badge>
+                      {lc.is_one_day_override && <Badge tone="warning">One-Day Change</Badge>}
+                      {lc.is_special_class && <Badge tone="navy">Special Class</Badge>}
+                      {lc.topic_completed && <Badge tone="green">Topic Covered</Badge>}
+                    </div>
+                    <p className="text-slate-600">
+                      {formatDate(lc.scheduled_at, true)} ({lc.timezone || 'Asia/Kolkata'}) · {lc.duration_minutes}m · {lc.platform?.replace('_', ' ').toUpperCase()}
+                    </p>
+                    {(access.activate_at || lc.activate_at) && (access.deactivate_at || lc.deactivate_at) && (
+                      <p className="text-[11px] text-slate-500">
+                        Active Window: <strong>{formatDate(access.activate_at || lc.activate_at, true)}</strong> to{' '}
+                        <strong>{formatDate(access.deactivate_at || lc.deactivate_at, true)}</strong>
+                      </p>
+                    )}
+                    <p className="text-slate-500">
+                      Trainer: <strong>{lc.replacement_trainer ? `${lc.replacement_trainer.name} (Substitute for ${lc.trainer?.name})` : lc.trainer?.name}</strong>
+                      {lc.lesson ? ` · Lesson: ${lc.lesson.title}` : ''}
+                    </p>
+                    {lc.cancellation_reason && <p className="text-rose-700">Note: {lc.cancellation_reason}</p>}
                   </div>
-                  <p className="text-slate-600">
-                    {formatDate(lc.scheduled_at, true)} ({lc.timezone || 'IST'}) · {lc.duration_minutes}m · {lc.platform?.replace('_', ' ').toUpperCase()}
-                  </p>
-                  <p className="text-slate-500">
-                    Trainer: <strong>{lc.replacement_trainer ? `${lc.replacement_trainer.name} (Substitute for ${lc.trainer?.name})` : lc.trainer?.name}</strong>
-                    {lc.lesson ? ` · Lesson: ${lc.lesson.title}` : ''}
-                  </p>
-                  {lc.cancellation_reason && <p className="text-rose-700">Note: {lc.cancellation_reason}</p>}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {!['cancelled', 'holiday', 'completed'].includes(lc.status) && (
-                    !isStudent || lc.access_state?.can_join ? (
-                      <Button size="sm" onClick={() => handleJoinClass(lc)}>
-                        <Video className="h-3.5 w-3.5" /> Join Class
-                      </Button>
-                    ) : (
-                      <Badge tone="slate">{lc.access_state?.label || 'Link Locked Until Start Time'}</Badge>
-                    )
-                  )}
-                  {canTeach && !['cancelled', 'holiday', 'completed'].includes(lc.status) && (
-                    <>
-                      <Button size="sm" variant="secondary" onClick={() => openCompleteWorkflow(lc)}>
-                        <CheckCircle2 className="h-3.5 w-3.5" /> Complete & Attendance
-                      </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!['cancelled', 'holiday', 'completed'].includes(lc.status) && (
+                      canJoin ? (
+                        <Button size="sm" onClick={() => handleJoinClass(lc)}>
+                          <Video className="h-3.5 w-3.5" /> Join Class
+                        </Button>
+                      ) : (
+                        <Badge tone="neutral">
+                          {meetingStatus === 'scheduled' ? 'Scheduled (Activates 2h before)' : meetingStatus === 'inactive' ? 'Inactive (Link Closed)' : 'Link Locked'}
+                        </Badge>
+                      )
+                    )}
+                    {isAdmin && (
                       <Button
                         size="sm"
                         variant="outline"
                         onClick={() => {
-                          setSessionStatusModal(lc);
-                          setSessionStatusForm({ status: 'holiday', scheduled_at: '', cancellation_reason: '', replacement_scheduled_at: '' });
+                          setAdminOverrideModal(lc);
+                          setAdminOverrideForm({
+                            action: 'reschedule',
+                            class_date: lc.class_date ? String(lc.class_date).slice(0, 10) : '',
+                            start_time: '',
+                            end_time: '',
+                            reason: '',
+                          });
                         }}
                       >
-                        Holiday / Cancel / Reschedule
+                        Manage Schedule
                       </Button>
-                    </>
-                  )}
+                    )}
+                    {canTeach && !['cancelled', 'holiday', 'completed'].includes(lc.status) && (
+                      <>
+                        <Button size="sm" variant="secondary" onClick={() => openCompleteWorkflow(lc)}>
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Complete & Attendance
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setSessionStatusModal(lc);
+                            setSessionStatusForm({ status: 'holiday', scheduled_at: '', cancellation_reason: '', replacement_scheduled_at: '' });
+                          }}
+                        >
+                          Holiday / Cancel / Reschedule
+                        </Button>
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
+
+          {!isStudent && (data.schedule_change_logs || []).length > 0 && (
+            <div className="mt-6 pt-4 border-t border-[#EDF1FE] space-y-2.5">
+              <h4 className="font-bold text-xs uppercase tracking-wide text-[#11156B]">
+                Schedule Change & Chatbot Audit Logs
+              </h4>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#F6F8FC] text-[#5c638a] border-b border-[#E2E7FB]">
+                    <tr>
+                      <th className="px-3 py-2">Modified At</th>
+                      <th className="px-3 py-2">Trainer / Actor</th>
+                      <th className="px-3 py-2">Change Type</th>
+                      <th className="px-3 py-2">Original Schedule</th>
+                      <th className="px-3 py-2">Updated Schedule</th>
+                      <th className="px-3 py-2">Link Activation / Deactivation</th>
+                      <th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2">Chatbot Message / Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EDF1FE]">
+                    {(data.schedule_change_logs || []).map((log) => (
+                      <tr key={log.id}>
+                        <td className="px-3 py-2 whitespace-nowrap text-slate-500">{formatDate(log.modified_at, true)}</td>
+                        <td className="px-3 py-2 font-semibold text-[#11156B]">{log.trainer?.name || log.changer?.name || 'System'}</td>
+                        <td className="px-3 py-2"><Badge tone="blue">{String(log.change_type || '').replace(/_/g, ' ')}</Badge></td>
+                        <td className="px-3 py-2">{log.original_scheduled_at ? formatDate(log.original_scheduled_at, true) : '—'}</td>
+                        <td className="px-3 py-2">{log.updated_scheduled_at ? formatDate(log.updated_scheduled_at, true) : 'Cancelled'}</td>
+                        <td className="px-3 py-2 text-[11px] text-slate-600">
+                          {log.activate_at ? `${formatDate(log.activate_at, true)} → ${formatDate(log.deactivate_at, true)}` : '—'}
+                        </td>
+                        <td className="px-3 py-2"><Badge status={log.new_status}>{log.new_status}</Badge></td>
+                        <td className="px-3 py-2 text-slate-600 max-w-xs">{log.chatbot_message || log.cancellation_reason || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </Card>
       )}
 
@@ -1129,14 +1236,16 @@ export function BatchDetailsPage() {
           </div>
           <div className="flex-1 max-h-[380px] overflow-y-auto space-y-2.5 p-3 rounded-xl bg-[#F4F6FD]">
             {chatMessages.map((msg) => {
-              const isMine = Number(msg.user_id) === Number(user?.id);
+              const isMine = !msg.is_bot && Number(msg.user_id) === Number(user?.id);
               return (
                 <div key={msg.id} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
-                  <div className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 text-xs shadow-xs ${isMine ? 'bg-[#2638A8] text-white' : 'bg-white text-[#171A35] border border-[#E2E7FB]'}`}>
+                  <div className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 text-xs shadow-xs ${isMine ? 'bg-[#2638A8] text-white' : msg.is_bot ? 'bg-[#EEF2FF] text-[#11156B] border border-[#C7D2FE]' : 'bg-white text-[#171A35] border border-[#E2E7FB]'}`}>
                     <div className="flex items-center gap-2 mb-1">
-                      <span className={`font-bold ${isMine ? 'text-blue-100' : 'text-[#11156B]'}`}>{msg.user?.name}</span>
-                      <span className={`text-[10px] px-1.5 py-0.5 rounded ${isMine ? 'bg-white/20 text-white' : 'bg-[#EEF2FF] text-[#2638A8]'}`}>
-                        {msg.user?.role?.display_name || msg.message_type}
+                      <span className={`font-bold ${isMine ? 'text-blue-100' : 'text-[#11156B]'}`}>
+                        {msg.is_bot ? 'PCS Schedule Assistant' : msg.user?.name}
+                      </span>
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded ${isMine ? 'bg-white/20 text-white' : msg.is_bot ? 'bg-[#11156B] text-white' : 'bg-[#EEF2FF] text-[#2638A8]'}`}>
+                        {msg.is_bot ? 'Schedule Chatbot' : (msg.user?.role?.display_name || msg.message_type)}
                       </span>
                     </div>
                     {msg.poll ? (
@@ -1636,6 +1745,28 @@ export function BatchDetailsPage() {
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setReplaceModalOpen(false)}>Cancel</Button>
             <Button type="submit" loading={saving}>Assign Temporary Replacement</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={Boolean(adminOverrideModal)} onClose={() => setAdminOverrideModal(null)} title="Manage Meeting Schedule Override">
+        <form onSubmit={handleAdminScheduleOverride} className="space-y-3.5">
+          <Select label="Action" value={adminOverrideForm.action} onChange={(e) => setAdminOverrideForm({ ...adminOverrideForm, action: e.target.value })} required>
+            <option value="reschedule">Reschedule One-Day Timing</option>
+            <option value="cancel">Cancel Session</option>
+            <option value="restore">Restore Original Batch Schedule</option>
+          </Select>
+          {adminOverrideForm.action === 'reschedule' && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Input label="Date" type="date" value={adminOverrideForm.class_date} onChange={(e) => setAdminOverrideForm({ ...adminOverrideForm, class_date: e.target.value })} required />
+              <Input label="Start Time" type="time" value={adminOverrideForm.start_time} onChange={(e) => setAdminOverrideForm({ ...adminOverrideForm, start_time: e.target.value })} required />
+              <Input label="End Time" type="time" value={adminOverrideForm.end_time} onChange={(e) => setAdminOverrideForm({ ...adminOverrideForm, end_time: e.target.value })} required />
+            </div>
+          )}
+          <Textarea label="Reason / Notes" rows={2} value={adminOverrideForm.reason} onChange={(e) => setAdminOverrideForm({ ...adminOverrideForm, reason: e.target.value })} />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setAdminOverrideModal(null)}>Cancel</Button>
+            <Button type="submit" loading={saving}>Apply Override</Button>
           </div>
         </form>
       </Modal>

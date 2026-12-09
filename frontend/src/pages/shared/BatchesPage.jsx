@@ -320,6 +320,9 @@ export function BatchesPage() {
           </div>
 
           <Input label="Class Meeting Link" placeholder="https://zoom.us/j/... or https://meet.google.com/..." value={form.meeting_url} onChange={(e) => setForm({ ...form, meeting_url: e.target.value })} required />
+          <p className="text-[11px] text-slate-500 -mt-2">
+            Automated scheduling (Asia/Kolkata): meeting links activate automatically 2 hours before class start time and deactivate 1 hour after class end time on each scheduled class day.
+          </p>
 
           <div>
             <label className="block text-xs font-semibold text-[#171A35] mb-1.5">Class Days (Monday to Sunday)</label>

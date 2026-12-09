@@ -11,6 +11,7 @@ use App\Models\DiscussionMessage;
 use App\Models\DiscussionPollVote;
 use App\Models\DiscussionRead;
 use App\Models\Enrollment;
+use App\Services\ChatbotScheduleAnalyzerService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -227,8 +228,66 @@ class DiscussionController extends Controller
             'pollVotes.user:id,name,user_code',
         ]);
 
+        $botMessageFormatted = null;
+        $botMeta = [
+            'schedule_updated' => false,
+            'needs_clarification' => false,
+        ];
+
+        if ($type !== 'poll' && $user->isTrainer() && $discussion->batch_id && ! empty($message->body)) {
+            $discussion->loadMissing('batch');
+            $botResult = ChatbotScheduleAnalyzerService::handleMessage(
+                $user,
+                $message->body,
+                $discussion->batch,
+                $discussion,
+                true
+            );
+
+            if (! empty($botResult['handled']) && ! empty($botResult['reply'])) {
+                $botMessage = DiscussionMessage::create([
+                    'discussion_id' => $discussion->id,
+                    'user_id' => $user->id,
+                    'parent_id' => $message->id,
+                    'message_type' => 'announcement',
+                    'body' => $botResult['reply'],
+                    'is_bot' => true,
+                    'bot_metadata' => [
+                        'intent' => $botResult['intent'] ?? null,
+                        'schedule_updated' => (bool) ($botResult['schedule_updated'] ?? false),
+                        'needs_clarification' => (bool) ($botResult['needs_clarification'] ?? false),
+                        'live_class' => $botResult['live_class'] ?? null,
+                    ],
+                    'reactions' => [],
+                ]);
+
+                DiscussionRead::updateOrCreate(
+                    ['discussion_id' => $discussion->id, 'user_id' => $user->id],
+                    ['last_read_message_id' => $botMessage->id, 'last_read_at' => now()]
+                );
+
+                $botMessage->load([
+                    'user:id,user_code,name,role_id,company_id',
+                    'user.role:id,name,display_name',
+                    'user.company:id,company_name',
+                    'parent.user:id,name',
+                    'lesson:id,title,day_number',
+                    'pollVotes.user:id,name,user_code',
+                ]);
+
+                $botMessageFormatted = $this->formatMessage($botMessage, $user);
+                $botMeta = [
+                    'schedule_updated' => (bool) ($botResult['schedule_updated'] ?? false),
+                    'needs_clarification' => (bool) ($botResult['needs_clarification'] ?? false),
+                    'live_class' => $botResult['live_class'] ?? null,
+                ];
+            }
+        }
+
         return response()->json([
             'message' => $this->formatMessage($message, $user),
+            'bot_message' => $botMessageFormatted,
+            ...$botMeta,
         ], 201);
     }
 
@@ -379,6 +438,8 @@ class DiscussionController extends Controller
         $arr = $msg->toArray();
         $arr['has_attachment'] = (bool) $msg->attachment_path;
         $arr['attachment_url'] = $msg->attachment_path ? url('/api/discussion-messages/' . $msg->id . '/attachment') : null;
+        $arr['is_bot'] = (bool) $msg->is_bot;
+        $arr['sender_display_name'] = $msg->is_bot ? 'PCS Schedule Assistant' : $msg->user?->name;
 
         if ($msg->poll_data && is_array($msg->poll_data)) {
             $votes = $msg->relationLoaded('pollVotes') ? $msg->pollVotes : $msg->pollVotes()->with('user:id,name,user_code')->get();

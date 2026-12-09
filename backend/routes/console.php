@@ -9,3 +9,4 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('lms:send-class-reminders')->everyMinute()->withoutOverlapping();
+Schedule::command('lms:process-meeting-links')->everyMinute()->withoutOverlapping();

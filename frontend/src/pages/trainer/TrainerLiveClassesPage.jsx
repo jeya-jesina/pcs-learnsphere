@@ -181,7 +181,10 @@ export function TrainerLiveClassesPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {classes.map((cls) => {
             const updateRec = classUpdates.find((u) => Number(u.live_class_id) === Number(cls.id));
-            const isExpiredOrDone = cls.access_state?.state === 'expired' || ['cancelled', 'holiday', 'completed'].includes(cls.status);
+            const access = cls.access_state || {};
+            const canJoin = Boolean(access.can_join && cls.meeting_url);
+            const meetingBadgeStatus = access.meeting_status || access.state || cls.status;
+            const isExpiredOrDone = ['expired', 'inactive'].includes(access.state) || ['cancelled', 'holiday', 'completed'].includes(cls.status);
             const moduleLabel = cls.current_module_number
               ? `Module ${cls.current_module_number} — ${cls.current_module_title}`
               : (cls.current_module_title || cls.course?.title);
@@ -219,12 +222,17 @@ export function TrainerLiveClassesPage() {
                       </p>
                     )}
                   </div>
-                  <Badge status={cls.access_state?.state === 'expired' && cls.status !== 'completed' ? 'expired' : cls.status}>
-                    {cls.access_state?.state === 'expired' && cls.status !== 'completed' ? 'Expired' : cls.status}
+                  <Badge status={meetingBadgeStatus}>
+                    {meetingBadgeStatus}
                   </Badge>
                 </div>
 
                 {cls.cancellation_reason && <p className="text-xs text-rose-700">Note: {cls.cancellation_reason}</p>}
+                {access.activate_at && access.deactivate_at && (
+                  <p className="text-[11px] text-slate-500">
+                    Link Window: {formatDate(access.activate_at, true)} – {formatDate(access.deactivate_at, true)}
+                  </p>
+                )}
 
                 {cls.batch_notes?.length > 0 && (
                   <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-2.5 space-y-1.5">
@@ -242,13 +250,14 @@ export function TrainerLiveClassesPage() {
                 <div className="flex flex-wrap items-center gap-2 border-t border-[#EDF1FE] pt-3">
                   {!['cancelled', 'holiday', 'completed'].includes(cls.status) && (
                     <>
-                      {isExpiredOrDone ? (
-                        <Button size="sm" variant="outline" disabled>
-                          <Lock className="h-3.5 w-3.5" /> Meet Link Expired
-                        </Button>
-                      ) : (
+                      {canJoin ? (
                         <Button size="sm" onClick={() => handleJoinAsTrainer(cls)}>
                           <ExternalLink className="h-3.5 w-3.5" /> Start / Join Class
+                        </Button>
+                      ) : (
+                        <Button size="sm" variant="outline" disabled>
+                          {['scheduled', 'upcoming'].includes(access.state) ? <Clock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                          {['scheduled', 'upcoming'].includes(access.state) ? 'Scheduled (Locked)' : isExpiredOrDone ? 'Link Inactive' : 'Link Locked'}
                         </Button>
                       )}
                       <Button size="sm" variant="secondary" onClick={() => openCompleteWorkflow(cls)}>

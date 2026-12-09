@@ -1,0 +1,207 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Batch;
+use App\Models\CourseDiscussion;
+use App\Models\LiveClass;
+use App\Models\MeetingLinkJob;
+use App\Models\ScheduleChangeLog;
+use App\Services\ChatbotScheduleAnalyzerService;
+use App\Services\MeetingScheduleService;
+use App\Services\TenantAccessService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Validation\Rule;
+
+class MeetingScheduleController extends Controller
+{
+    public function index(Request $request, Batch $batch): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        if (! TenantAccessService::canAccessBatch($user, $batch)) {
+            return response()->json(['message' => 'Forbidden.'], 403);
+        }
+
+        MeetingScheduleService::reconcileIfDue();
+
+        $liveClasses = LiveClass::with(['trainer:id,user_code,name', 'replacementTrainer:id,user_code,name', 'lesson:id,title,day_number'])
+            ->where('batch_id', $batch->id)
+            ->orderBy('scheduled_at')
+            ->get()
+            ->map(function (LiveClass $lc) use ($user) {
+                $arr = $lc->toArray();
+                $access = $lc->accessState();
+                $arr['access_state'] = $access;
+                $arr['meeting_status'] = $access['meeting_status'];
+                if (! $user->isSuperAdmin() && ! $access['can_join']) {
+                    $arr['meeting_url'] = null;
+                }
+                return $arr;
+            });
+
+        $logs = $user->isStudent()
+            ? collect()
+            : ScheduleChangeLog::with(['trainer:id,user_code,name', 'changer:id,user_code,name', 'liveClass:id,title,class_date,meeting_status'])
+                ->where('batch_id', $batch->id)
+                ->latest('modified_at')
+                ->get();
+
+        $pendingJobsCount = $user->isSuperAdmin()
+            ? MeetingLinkJob::where('batch_id', $batch->id)->where('status', MeetingLinkJob::STATUS_PENDING)->count()
+            : null;
+
+        return response()->json([
+            'batch_id' => $batch->id,
+            'timezone' => $batch->timezone ?: MeetingScheduleService::DEFAULT_TIMEZONE,
+            'live_classes' => $liveClasses,
+            'schedule_change_logs' => $logs,
+            'pending_jobs_count' => $pendingJobsCount,
+        ]);
+    }
+
+    public function logs(Request $request): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        if (! $user->isSuperAdmin()) {
+            return response()->json(['message' => 'Forbidden.'], 403);
+        }
+
+        $batchId = $request->integer('batch_id') ?: null;
+
+        $logs = ScheduleChangeLog::with([
+            'batch:id,name,batch_code,course_id',
+            'trainer:id,user_code,name',
+            'changer:id,user_code,name',
+            'liveClass:id,title,class_date,status,meeting_status,scheduled_at,end_time,activate_at,deactivate_at',
+        ])
+            ->when($batchId, fn ($q) => $q->where('batch_id', $batchId))
+            ->latest('modified_at')
+            ->take(200)
+            ->get();
+
+        return response()->json(['schedule_change_logs' => $logs]);
+    }
+
+    public function superAdminUpdate(Request $request, LiveClass $liveClass): JsonResponse
+    {
+        $admin = $request->user()->load('role');
+        if (! $admin->isSuperAdmin()) {
+            return response()->json(['message' => 'Only PCS Super Admin can manage schedule overrides.'], 403);
+        }
+
+        $data = $request->validate([
+            'action' => ['required', Rule::in(['reschedule', 'cancel', 'restore'])],
+            'class_date' => ['nullable', 'date'],
+            'start_time' => ['nullable', 'string', 'max:10'],
+            'end_time' => ['nullable', 'string', 'max:10'],
+            'scheduled_at' => ['nullable', 'date'],
+            'end_at' => ['nullable', 'date'],
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $tz = $liveClass->timezone ?: MeetingScheduleService::DEFAULT_TIMEZONE;
+
+        if ($data['action'] === 'cancel') {
+            $updated = MeetingScheduleService::applyCancellation(
+                $liveClass,
+                $admin,
+                'super_admin_override',
+                'super_admin',
+                $data['reason'] ?? 'Cancelled by Super Admin',
+                null,
+                $liveClass->trainer_id
+            );
+
+            return response()->json([
+                'message' => 'Class session cancelled and meeting link disabled.',
+                'live_class' => $updated,
+            ]);
+        }
+
+        if ($data['action'] === 'restore') {
+            $origStart = $liveClass->original_scheduled_at ?? $liveClass->scheduled_at;
+            $origEnd = $liveClass->original_end_time ?? $liveClass->end_time;
+            if (! $origStart || ! $origEnd) {
+                return response()->json(['message' => 'Original schedule timestamps are unavailable for restore.'], 422);
+            }
+
+            $updated = MeetingScheduleService::applyOneDayReschedule(
+                $liveClass,
+                $origStart->copy()->utc(),
+                $origEnd->copy()->utc(),
+                $admin,
+                'super_admin_override',
+                'super_admin',
+                null,
+                $data['reason'] ?? 'Schedule restored by Super Admin',
+                $liveClass->trainer_id
+            );
+            $updated->update(['status' => 'scheduled', 'is_one_day_override' => false]);
+            MeetingScheduleService::upsertSessionJobs($updated->fresh());
+
+            return response()->json([
+                'message' => 'Schedule restored to original batch timing.',
+                'live_class' => $updated->fresh(),
+            ]);
+        }
+
+        // Reschedule
+        if (! empty($data['scheduled_at'])) {
+            $startUtc = Carbon::parse($data['scheduled_at'], $tz)->utc();
+            $endUtc = ! empty($data['end_at'])
+                ? Carbon::parse($data['end_at'], $tz)->utc()
+                : $startUtc->copy()->addMinutes((int) ($liveClass->duration_minutes ?? 60));
+        } elseif (! empty($data['start_time']) && ! empty($data['end_time'])) {
+            $dateStr = $data['class_date']
+                ?? $liveClass->class_date?->toDateString()
+                ?? $liveClass->scheduled_at->copy()->timezone($tz)->toDateString();
+            [$startUtc, $endUtc] = MeetingScheduleService::buildUtcBounds($dateStr, $data['start_time'], $data['end_time'], $tz);
+        } else {
+            return response()->json(['message' => 'Provide either scheduled_at or start_time and end_time to reschedule.'], 422);
+        }
+
+        if ($endUtc->lte($startUtc)) {
+            return response()->json(['message' => 'End time must be after start time.'], 422);
+        }
+
+        $updated = MeetingScheduleService::applyOneDayReschedule(
+            $liveClass,
+            $startUtc,
+            $endUtc,
+            $admin,
+            'super_admin_override',
+            'super_admin',
+            null,
+            $data['reason'] ?? 'Updated by Super Admin',
+            $liveClass->trainer_id
+        );
+
+        return response()->json([
+            'message' => 'Class schedule updated and activation/deactivation times recalculated.',
+            'live_class' => $updated,
+        ]);
+    }
+
+    public function chatbot(Request $request): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        $data = $request->validate([
+            'message' => ['required', 'string', 'max:2000'],
+            'batch_id' => ['nullable', 'integer', 'exists:batches,id'],
+            'discussion_id' => ['nullable', 'integer', 'exists:course_discussions,id'],
+        ]);
+
+        $batch = ! empty($data['batch_id']) ? Batch::find($data['batch_id']) : null;
+        $discussion = ! empty($data['discussion_id']) ? CourseDiscussion::find($data['discussion_id']) : null;
+        if ($discussion && ! $batch && $discussion->batch_id) {
+            $batch = Batch::find($discussion->batch_id);
+        }
+
+        $result = ChatbotScheduleAnalyzerService::handleMessage($user, $data['message'], $batch, $discussion, false);
+
+        return response()->json($result, $result['status_code'] ?? 200);
+    }
+}
