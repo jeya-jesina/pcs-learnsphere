@@ -5,7 +5,7 @@
 
 # Dependencies & build artifacts
 node_modules/
-vendor/
+/backend/vendor/
 dist/
 dist-ssr/
 /backend/public/build
