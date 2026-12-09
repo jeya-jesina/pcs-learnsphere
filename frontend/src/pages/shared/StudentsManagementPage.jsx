@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Edit3, Eye, GraduationCap, MailWarning, Plus, RefreshCw, Search, Upload } from 'lucide-react';
+import { Download, Edit3, Eye, GraduationCap, MailWarning, Plus, RefreshCw, Search, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
+import * as XLSX from 'xlsx';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -325,6 +326,76 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
     }
   };
 
+  const handleDownloadExcel = () => {
+    if (filtered.length === 0) {
+      toast.error('No students available to download.');
+      return;
+    }
+
+    const headers = [
+      'S.No',
+      'Student ID',
+      'Student Name',
+      'Email',
+      'Phone',
+      ...(isSuperAdmin ? ['Company / Institution', 'Student Type'] : []),
+      'College Name',
+      'Degree',
+      'Course',
+      'Purpose of Joining',
+      'Batches',
+      'Status',
+    ];
+
+    const rows = filtered.map((s, index) => {
+      const isVendorStud = s.company?.company_type === 'vendor';
+      const companyLabel = s.company?.company_name || s.institution?.name || '';
+      const studentTypeLabel = s.management_type ? s.management_type.replace(/_/g, ' ') : '';
+      const emailValue = isSuperAdmin && isVendorStud ? 'Not Shared' : (s.email || '');
+      const phoneValue = isSuperAdmin && isVendorStud ? 'Not Shared' : (s.phone || '');
+
+      return [
+        index + 1,
+        s.user_code || '',
+        s.name || '',
+        emailValue,
+        phoneValue,
+        ...(isSuperAdmin ? [companyLabel, studentTypeLabel] : []),
+        s.college_name || '',
+        s.degree || '',
+        s.course?.title || '',
+        s.purpose_of_joining || '',
+        s.enrollments_count ?? 0,
+        s.status || '',
+      ];
+    });
+
+    const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    worksheet['!cols'] = headers.map((header, colIdx) => {
+      const maxLen = Math.max(
+        header.length,
+        ...rows.map((row) => String(row[colIdx] ?? '').length)
+      );
+      return { wch: Math.min(Math.max(maxLen + 3, 12), 40) };
+    });
+
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Students');
+
+    const selectedCompany = companies.find((c) => String(c.id) === String(companyFilter));
+    const scopeName = selectedCompany
+      ? selectedCompany.company_name
+      : (isSuperAdmin && studentTab !== 'all' ? `${studentTab}_students` : 'all_students');
+    const safeScope = scopeName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '') || 'students';
+    const dateStr = new Date().toISOString().slice(0, 10);
+
+    XLSX.writeFile(workbook, `students_${safeScope}_${dateStr}.xlsx`);
+    toast.success(`Downloaded ${filtered.length} student${filtered.length === 1 ? '' : 's'} as Excel.`);
+  };
+
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadData} />;
 
@@ -341,6 +412,13 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
                 <Upload className="h-4 w-4" /> Bulk Import CSV
               </Button>
             )}
+            <Button
+              variant="outline"
+              onClick={handleDownloadExcel}
+              disabled={filtered.length === 0}
+            >
+              <Download className="h-4 w-4" /> Download Excel ({filtered.length})
+            </Button>
             <Button onClick={openCreate}>
               <Plus className="h-4 w-4" /> Add Student
             </Button>
