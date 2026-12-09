@@ -234,4 +234,121 @@ class MultiModuleCourseAndBatchConflictTest extends TestCase
             'course_id' => $courseB['id'],
         ]);
     }
+
+    public function test_super_admin_can_update_and_delete_batch_with_cleanup(): void
+    {
+        Mail::fake();
+
+        $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
+        $trainer = User::where('email', 'arunpcs@gmail.com')->firstOrFail();
+        $company = Company::where('company_type', 'owner')->firstOrFail();
+        $studentRole = Role::where('name', Role::STUDENT)->firstOrFail();
+
+        Sanctum::actingAs($superAdmin);
+
+        $catId = $this->postJson('/api/super-admin/categories', [
+            'name' => 'Batch CRUD Track',
+        ])->assertCreated()->json('category.id');
+
+        $course = $this->postJson('/api/courses', [
+            'category_id' => $catId,
+            'description' => 'Batch CRUD Course',
+            'modules' => [['title' => 'Module 1', 'lessons' => [['day_number' => 1, 'topic' => 'Day 1']]]],
+            'trainer_ids' => [$trainer->id],
+        ])->assertCreated()->json('course');
+
+        $student1 = User::create([
+            'company_id' => $company->id,
+            'role_id' => $studentRole->id,
+            'course_id' => $course['id'],
+            'user_code' => 'STU-CRUD-01',
+            'name' => 'CRUD Student One',
+            'email' => 'crud-student-1@example.com',
+            'password' => bcrypt('password'),
+            'status' => 'active',
+        ]);
+
+        $student2 = User::create([
+            'company_id' => $company->id,
+            'role_id' => $studentRole->id,
+            'course_id' => $course['id'],
+            'user_code' => 'STU-CRUD-02',
+            'name' => 'CRUD Student Two',
+            'email' => 'crud-student-2@example.com',
+            'password' => bcrypt('password'),
+            'status' => 'active',
+        ]);
+
+        $batch = $this->postJson('/api/batches', [
+            'category_id' => $catId,
+            'name' => 'Initial Batch Name',
+            'start_date' => '2026-12-10',
+            'end_date' => '2027-01-20',
+            'class_days' => ['Mon', 'Wed', 'Fri'],
+            'start_time' => '10:00',
+            'end_time' => '11:30',
+            'timezone' => 'Asia/Kolkata',
+            'platform' => 'google_meet',
+            'meeting_url' => 'https://meet.google.com/abc-defg-hij',
+            'max_capacity' => 40,
+            'trainer_ids' => [$trainer->id],
+            'student_ids' => [$student1->id],
+        ])->assertCreated()->json('batch');
+
+        // Index returns student_ids for Super Admin edit modal
+        $indexRes = $this->getJson('/api/batches')->assertOk();
+        $listed = collect($indexRes->json('batches'))->firstWhere('id', $batch['id']);
+        $this->assertNotNull($listed);
+        $this->assertSame([$student1->id], $listed['student_ids']);
+
+        // Non-super-admin cannot update or delete
+        Sanctum::actingAs($trainer);
+        $this->putJson("/api/batches/{$batch['id']}", ['name' => 'Unauthorized Rename'])->assertForbidden();
+        $this->deleteJson("/api/batches/{$batch['id']}")->assertForbidden();
+
+        // Super Admin updates batch (same trainer/student should not conflict with self; student1 replaced by student2)
+        Sanctum::actingAs($superAdmin);
+        $updateRes = $this->putJson("/api/batches/{$batch['id']}", [
+            'category_id' => $catId,
+            'name' => 'Updated Batch Name',
+            'start_date' => '2026-12-10',
+            'end_date' => '2027-01-25',
+            'class_days' => ['Tue', 'Thu'],
+            'start_time' => '10:30',
+            'end_time' => '12:00',
+            'timezone' => 'Asia/Kolkata',
+            'platform' => 'zoom',
+            'meeting_url' => 'https://zoom.us/j/123456789',
+            'max_capacity' => 60,
+            'status' => 'upcoming',
+            'trainer_ids' => [$trainer->id],
+            'student_ids' => [$student2->id],
+        ])->assertOk();
+
+        $this->assertSame('Updated Batch Name', $updateRes->json('batch.name'));
+        $this->assertSame('upcoming', $updateRes->json('batch.status'));
+        $this->assertDatabaseHas('enrollments', [
+            'user_id' => $student2->id,
+            'course_id' => $course['id'],
+            'batch_id' => $batch['id'],
+        ]);
+        $this->assertDatabaseHas('enrollments', [
+            'user_id' => $student1->id,
+            'course_id' => $course['id'],
+            'batch_id' => null,
+        ]);
+
+        // Super Admin deletes batch and cleans up sessions/discussions while unlinking enrollments
+        $this->deleteJson("/api/batches/{$batch['id']}")->assertOk();
+
+        $this->assertDatabaseMissing('batches', ['id' => $batch['id']]);
+        $this->assertDatabaseMissing('live_classes', ['batch_id' => $batch['id']]);
+        $this->assertDatabaseMissing('course_discussions', ['batch_id' => $batch['id']]);
+        $this->assertDatabaseMissing('batch_trainers', ['batch_id' => $batch['id']]);
+        $this->assertDatabaseHas('enrollments', [
+            'user_id' => $student2->id,
+            'course_id' => $course['id'],
+            'batch_id' => null,
+        ]);
+    }
 }

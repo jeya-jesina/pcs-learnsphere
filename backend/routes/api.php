@@ -158,6 +158,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/batches/eligible-students', [BatchController::class, 'eligibleStudents'])->middleware('role:super_admin');
         Route::post('/batches', [BatchController::class, 'store'])->middleware('role:super_admin');
         Route::get('/batches/{batch}', [BatchController::class, 'show']);
+        Route::put('/batches/{batch}', [BatchController::class, 'update'])->middleware('role:super_admin');
+        Route::patch('/batches/{batch}', [BatchController::class, 'update'])->middleware('role:super_admin');
+        Route::delete('/batches/{batch}', [BatchController::class, 'destroy'])->middleware('role:super_admin');
         Route::post('/batches/{batch}/trainers', [BatchController::class, 'assignTrainers'])->middleware('role:super_admin');
         Route::post('/batches/{batch}/students', [BatchController::class, 'addStudent'])->middleware('role:super_admin');
         Route::post('/batches/{batch}/students/bulk', [BatchController::class, 'addStudents'])->middleware('role:super_admin');

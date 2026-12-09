@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Building2, Calendar, Eye, Layers, Plus, UserPlus, Users } from 'lucide-react';
+import { Building2, Calendar, Edit3, Eye, Layers, Plus, Trash2, UserPlus, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
 import { Input, Select } from '../../components/ui/Input';
@@ -26,6 +27,28 @@ const WEEK_DAYS = [
   { value: 'Sun', label: 'Sunday (Sun)' },
 ];
 
+const getDefaultCategoryId = (groups) => {
+  const defaultCat = groups.find((g) => (g.courses || []).length > 0) || groups[0];
+  return defaultCat ? String(defaultCat.id) : '';
+};
+
+const buildDefaultForm = (categoryId = '') => ({
+  category_id: categoryId,
+  name: '',
+  start_date: new Date().toISOString().slice(0, 10),
+  end_date: '',
+  class_days: ['Mon', 'Wed', 'Fri'],
+  start_time: '10:00',
+  end_time: '11:30',
+  timezone: 'Asia/Kolkata',
+  platform: 'google_meet',
+  meeting_url: '',
+  max_capacity: '50',
+  status: 'active',
+  trainer_ids: [],
+  student_ids: [],
+});
+
 export function BatchesPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'super_admin';
@@ -46,24 +69,13 @@ export function BatchesPage() {
   const [error, setError] = useState(null);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingBatch, setEditingBatch] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
   const [studentSearch, setStudentSearch] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const [form, setForm] = useState({
-    category_id: '',
-    name: '',
-    start_date: new Date().toISOString().slice(0, 10),
-    end_date: '',
-    class_days: ['Mon', 'Wed', 'Fri'],
-    start_time: '10:00',
-    end_time: '11:30',
-    timezone: 'Asia/Kolkata',
-    platform: 'google_meet',
-    meeting_url: '',
-    max_capacity: '50',
-    trainer_ids: [],
-    student_ids: [],
-  });
+  const [form, setForm] = useState(() => buildDefaultForm());
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -101,13 +113,15 @@ export function BatchesPage() {
   }, [loadData]);
 
   useEffect(() => {
-    if (!isAdmin || !form.category_id) {
+    if (!isAdmin || (!form.category_id && !editingBatch?.course_id)) {
       setEligibleTrainers([]);
       setEligibleStudents([]);
       return;
     }
     const scheduleParams = {
       category_id: form.category_id || undefined,
+      course_id: !form.category_id && editingBatch?.course_id ? editingBatch.course_id : undefined,
+      exclude_batch_id: editingBatch?.id || undefined,
       start_date: form.start_date || undefined,
       end_date: form.end_date || undefined,
       class_days: (form.class_days || []).join(',') || undefined,
@@ -135,6 +149,8 @@ export function BatchesPage() {
     form.start_time,
     form.end_time,
     form.timezone,
+    editingBatch?.id,
+    editingBatch?.course_id,
     isAdmin,
   ]);
 
@@ -154,30 +170,92 @@ export function BatchesPage() {
     }));
   };
 
-  const handleCreateBatch = async (e) => {
+  const openCreateModal = () => {
+    setEditingBatch(null);
+    setStudentSearch('');
+    setForm(buildDefaultForm(getDefaultCategoryId(categoryGroups)));
+    setCreateOpen(true);
+  };
+
+  const openEditModal = (batch) => {
+    setEditingBatch(batch);
+    setStudentSearch('');
+    setForm({
+      category_id: String(batch.course?.category_id || batch.course?.category?.id || getDefaultCategoryId(categoryGroups)),
+      name: batch.name || '',
+      start_date: batch.start_date ? String(batch.start_date).slice(0, 10) : new Date().toISOString().slice(0, 10),
+      end_date: batch.end_date ? String(batch.end_date).slice(0, 10) : '',
+      class_days: Array.isArray(batch.class_days) && batch.class_days.length > 0 ? batch.class_days : ['Mon', 'Wed', 'Fri'],
+      start_time: batch.start_time ? String(batch.start_time).slice(0, 5) : '10:00',
+      end_time: batch.end_time ? String(batch.end_time).slice(0, 5) : '11:30',
+      timezone: batch.timezone || 'Asia/Kolkata',
+      platform: batch.platform || 'google_meet',
+      meeting_url: batch.meeting_url || '',
+      max_capacity: String(batch.max_capacity ?? 50),
+      status: batch.status || 'active',
+      trainer_ids: (batch.trainers || []).map((t) => String(t.id)),
+      student_ids: (batch.student_ids || []).map((id) => String(id)),
+    });
+    setCreateOpen(true);
+  };
+
+  const closeFormModal = () => {
+    setCreateOpen(false);
+    setEditingBatch(null);
+    setStudentSearch('');
+  };
+
+  const handleSaveBatch = async (e) => {
     e.preventDefault();
     const selectedCategory = categoryGroups.find((g) => String(g.id) === String(form.category_id));
-    if (!form.category_id || !selectedCategory || (selectedCategory.courses || []).length === 0) {
+    if ((!editingBatch || form.category_id) && (!form.category_id || !selectedCategory || (selectedCategory.courses || []).length === 0)) {
       toast.error('Please select a category that has at least one course.');
       return;
     }
+    if (!form.class_days || form.class_days.length === 0) {
+      toast.error('Please select at least one class day.');
+      return;
+    }
+
     setSaving(true);
     try {
-      const { data } = await api.post('/batches', {
+      const payload = {
         ...form,
-        category_id: Number(form.category_id),
+        category_id: form.category_id ? Number(form.category_id) : undefined,
+        end_date: form.end_date || null,
+        meeting_url: form.meeting_url?.trim() || null,
         max_capacity: Number(form.max_capacity),
         trainer_ids: form.trainer_ids.map(Number),
         student_ids: form.student_ids.map(Number),
-      });
+      };
+
+      const { data } = editingBatch
+        ? await api.put(`/batches/${editingBatch.id}`, payload)
+        : await api.post('/batches', payload);
+
       toast.success(data.message);
-      setCreateOpen(false);
-      setForm((p) => ({ ...p, name: '', trainer_ids: [], student_ids: [], meeting_url: '' }));
+      closeFormModal();
+      setForm(buildDefaultForm(getDefaultCategoryId(categoryGroups)));
       loadData();
     } catch (err) {
       toast.error(getApiErrorMessage(err));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteBatch = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const { data } = await api.delete(`/batches/${deleteTarget.id}`);
+      toast.success(data.message || 'Batch deleted successfully.');
+      setDeleteTarget(null);
+      loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -201,7 +279,7 @@ export function BatchesPage() {
         subtitle="Manage single-company and cross-company student batches with course-eligible trainers, schedules, chat, and attendance."
         actions={
           isAdmin && (
-            <Button onClick={() => setCreateOpen(true)}>
+            <Button onClick={openCreateModal}>
               <Plus className="h-4 w-4" />
               Create Batch
             </Button>
@@ -214,7 +292,7 @@ export function BatchesPage() {
           icon={Layers}
           title="No batches found"
           description="Create a batch to group enrolled students, assign qualified trainers, and unlock live classes and batch chat."
-          action={isAdmin && <Button onClick={() => setCreateOpen(true)}><Plus className="h-4 w-4" />Create First Batch</Button>}
+          action={isAdmin && <Button onClick={openCreateModal}><Plus className="h-4 w-4" />Create First Batch</Button>}
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
@@ -269,20 +347,46 @@ export function BatchesPage() {
                 <ProgressBar value={batch.course_completion_percent || 0} label="Session Completion" />
               </div>
 
-              <div className="flex flex-wrap gap-2 border-t border-[#EDF1FE] pt-3">
-                <Link to={`${basePath}/batches/${batch.id}`} className="flex-1">
+              <div className="space-y-2 border-t border-[#EDF1FE] pt-3">
+                <Link to={`${basePath}/batches/${batch.id}`} className="block">
                   <Button size="sm" variant="primary" className="w-full">
                     <Eye className="h-3.5 w-3.5" /> Open Batch Details
                   </Button>
                 </Link>
+                {isAdmin && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openEditModal(batch)}
+                      className="w-full"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" /> Edit
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setDeleteTarget(batch)}
+                      className="w-full text-rose-600 border-rose-200 hover:bg-rose-50 hover:border-rose-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Delete
+                    </Button>
+                  </div>
+                )}
               </div>
             </Card>
           ))}
         </div>
       )}
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create Training Batch" subtitle="Supports single-company and cross-company student cohorts." maxWidth="max-w-3xl">
-        <form onSubmit={handleCreateBatch} className="space-y-4">
+      <Modal
+        open={createOpen}
+        onClose={closeFormModal}
+        title={editingBatch ? `Edit Batch — ${editingBatch.batch_code}` : 'Create Training Batch'}
+        subtitle={editingBatch ? 'Update batch details, schedule, trainers, or enrolled students.' : 'Supports single-company and cross-company student cohorts.'}
+        maxWidth="max-w-3xl"
+      >
+        <form onSubmit={handleSaveBatch} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input label="Batch Name" placeholder="e.g. Python Enterprise Batch A" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
             <Select label="Category" value={form.category_id} onChange={(e) => handleCategoryChange(e.target.value)} required>
@@ -304,22 +408,24 @@ export function BatchesPage() {
             <Input label="Max Capacity" type="number" min="1" value={form.max_capacity} onChange={(e) => setForm({ ...form, max_capacity: e.target.value })} />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className={`grid grid-cols-1 ${editingBatch ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-3`}>
             <Input label="Start Time" type="time" value={form.start_time} onChange={(e) => setForm({ ...form, start_time: e.target.value })} required />
             <Input label="End Time" type="time" value={form.end_time} onChange={(e) => setForm({ ...form, end_time: e.target.value })} required />
-            {/* <Select label="Time Zone" value={form.timezone} onChange={(e) => setForm({ ...form, timezone: e.target.value })}>
-              <option value="Asia/Kolkata">Asia/Kolkata (IST)</option>
-              <option value="UTC">UTC</option>
-              <option value="America/New_York">America/New_York</option>
-              <option value="Europe/London">Europe/London</option>
-            </Select> */}
             <Select label="Live Platform" value={form.platform} onChange={(e) => setForm({ ...form, platform: e.target.value })} required>
               <option value="zoom">Zoom</option>
               <option value="google_meet">Google Meet</option>
             </Select>
+            {editingBatch && (
+              <Select label="Batch Status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} required>
+                <option value="active">Active</option>
+                <option value="upcoming">Upcoming</option>
+                <option value="completed">Completed</option>
+                <option value="cancelled">Cancelled</option>
+              </Select>
+            )}
           </div>
 
-          <Input label="Class Meeting Link" placeholder="https://zoom.us/j/... or https://meet.google.com/..." value={form.meeting_url} onChange={(e) => setForm({ ...form, meeting_url: e.target.value })} required />
+          <Input label="Class Meeting Link" placeholder="https://zoom.us/j/... or https://meet.google.com/..." value={form.meeting_url} onChange={(e) => setForm({ ...form, meeting_url: e.target.value })} required={!editingBatch} />
 
           <div>
             <label className="block text-xs font-semibold text-[#171A35] mb-1.5">Class Days (Monday to Sunday)</label>
@@ -423,13 +529,23 @@ export function BatchesPage() {
           </div>
 
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
+            <Button variant="outline" onClick={closeFormModal}>Cancel</Button>
             <Button type="submit" loading={saving}>
-              <UserPlus className="h-4 w-4" /> Create Batch & Notify
+              <UserPlus className="h-4 w-4" /> {editingBatch ? 'Save Changes' : 'Create Batch & Notify'}
             </Button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        onConfirm={handleDeleteBatch}
+        loading={deleting}
+        title="Delete Batch"
+        confirmLabel="Delete Batch"
+        message={`Are you sure you want to delete "${deleteTarget?.name}" (${deleteTarget?.batch_code})? This will remove its scheduled sessions, batch notes, and group chat, and unlink enrolled students from this batch.`}
+      />
     </div>
   );
 }
