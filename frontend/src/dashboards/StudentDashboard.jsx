@@ -145,7 +145,7 @@ export function StudentDashboard() {
             <div className="flex flex-wrap items-center gap-3">
               {primaryCourse ? (
                 <Link to={`/student/courses/${primaryCourse.id}?mode=learn`}>
-                  <Button className="bg-white text-[#11156B] hover:bg-[#E9EDFF]">
+                  <Button variant="secondary" className="bg-white !text-[#11156B] hover:bg-[#E9EDFF]">
                     <PlayCircle className="h-4 w-4" />
                     Resume: {(primaryCourse.module_names || primaryCourse.title || '').slice(0, 28)}
                     {(primaryCourse.module_names || primaryCourse.title || '').length > 28 ? '…' : ''}
@@ -153,7 +153,7 @@ export function StudentDashboard() {
                 </Link>
               ) : continue_learning ? (
                 <Link to={`/student/courses/${continue_learning.course_id}?mode=learn`}>
-                  <Button className="bg-white text-[#11156B] hover:bg-[#E9EDFF]">
+                  <Button variant="secondary" className="bg-white !text-[#11156B] hover:bg-[#E9EDFF]">
                     <PlayCircle className="h-4 w-4" />
                     Resume: {continue_learning.course?.title?.slice(0, 28)}
                     {continue_learning.course?.title?.length > 28 ? '…' : ''}
@@ -161,7 +161,7 @@ export function StudentDashboard() {
                 </Link>
               ) : (
                 <Link to="/student/batches">
-                  <Button className="bg-white text-[#11156B] hover:bg-[#E9EDFF]">
+                  <Button variant="secondary" className="bg-white !text-[#11156B] hover:bg-[#E9EDFF]">
                     <Compass className="h-4 w-4" />
                     View Assigned Batches
                   </Button>
