@@ -1,6 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BookOpen, Download, FileSpreadsheet, Layers, ListPlus, Plus, Search, Trash2, X } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import {
+  ArrowRight,
+  BookOpen,
+  CalendarDays,
+  Clock,
+  Download,
+  FileSpreadsheet,
+  Layers,
+  ListPlus,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -12,6 +27,7 @@ import { Input, Select, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
+import { StatCard } from '../../components/ui/StatCard';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import {
@@ -31,6 +47,7 @@ function countModuleValidDays(modules) {
 
 export function CourseManagementPage() {
   const { user } = useAuth();
+  const reduced = useReducedMotion();
   const [courses, setCourses] = useState([]);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -45,7 +62,7 @@ export function CourseManagementPage() {
 
   const [moduleInput, setModuleInput] = useState('');
   const [activeModuleIdx, setActiveModuleIdx] = useState(0);
-  const [bulkText, setBulkText] = useState('');
+  const [draftBulkText, setDraftBulkText] = useState('');
   const [showPasteBox, setShowPasteBox] = useState(false);
   const [generateCount, setGenerateCount] = useState('5');
   const [totalDaysManual, setTotalDaysManual] = useState(false);
@@ -103,7 +120,7 @@ export function CourseManagementPage() {
   const openCreateModal = (preselectedCategoryId = '') => {
     setModuleInput('');
     setActiveModuleIdx(0);
-    setBulkText('');
+    setDraftBulkText('');
     setShowPasteBox(false);
     setGenerateCount('5');
     setTotalDaysManual(false);
@@ -137,6 +154,7 @@ export function CourseManagementPage() {
       {
         title: clean,
         daily_plan: [createEmptyDayRow(1)],
+        pasteText: form.modules.length === 0 ? draftBulkText : '',
       },
     ];
     setForm((p) => ({
@@ -144,6 +162,9 @@ export function CourseManagementPage() {
       modules: nextModules,
       total_days: syncAutoTotalDays(nextModules, p.total_days, totalDaysManual),
     }));
+    if (form.modules.length === 0 && draftBulkText) {
+      setDraftBulkText('');
+    }
     setActiveModuleIdx(nextModules.length - 1);
     setModuleInput('');
   };
@@ -165,6 +186,18 @@ export function CourseManagementPage() {
   };
 
   const activeModule = form.modules[activeModuleIdx] || null;
+  const activeBulkText = activeModule ? (activeModule.pasteText || '') : draftBulkText;
+
+  const updateActiveBulkText = (value) => {
+    if (activeModuleIdx < 0 || !activeModule) {
+      setDraftBulkText(value);
+      return;
+    }
+    setForm((p) => ({
+      ...p,
+      modules: p.modules.map((m, i) => (i === activeModuleIdx ? { ...m, pasteText: value } : m)),
+    }));
+  };
 
   const ensureActiveModuleIndex = () => {
     if (form.modules.length > 0) return activeModuleIdx;
@@ -252,10 +285,19 @@ export function CourseManagementPage() {
     }
 
     const nextPlan = mode === 'append' ? [...existingFilled, ...parsed] : parsed;
-    updateModuleDailyPlan(idx, nextPlan);
-    setBulkText('');
+    setForm((p) => {
+      const nextModules = p.modules.map((m, i) =>
+        i === idx ? { ...m, daily_plan: nextPlan, pasteText: '' } : m
+      );
+      return {
+        ...p,
+        modules: nextModules,
+        total_days: syncAutoTotalDays(nextModules, p.total_days, totalDaysManual),
+      };
+    });
+    setDraftBulkText('');
     setShowPasteBox(false);
-    toast.success(`Loaded ${parsed.length} day(s) into "${currentMod?.title}".`);
+    toast.success(`Loaded ${parsed.length} day(s) into "${currentMod?.title || moduleInput.trim() || 'module'}".`);
   };
 
   const handleBulkFileUpload = async (e) => {
@@ -276,7 +318,7 @@ export function CourseManagementPage() {
       setForm((p) => {
         const nextModules = p.modules.map((m) => ({ ...m, daily_plan: [...m.daily_plan] }));
         if (pendingName && !nextModules.some((m) => m.title.toLowerCase() === pendingName.toLowerCase())) {
-          nextModules.push({ title: pendingName, daily_plan: [] });
+          nextModules.push({ title: pendingName, daily_plan: [], pasteText: '' });
         }
 
         splits.forEach(({ moduleName, lessons }) => {
@@ -296,6 +338,7 @@ export function CourseManagementPage() {
             nextModules.push({
               title: cleanName,
               daily_plan: lessons,
+              pasteText: '',
             });
           }
         });
@@ -405,6 +448,26 @@ export function CourseManagementPage() {
 
   const totalEnteredDays = countModuleValidDays(form.modules);
 
+  const courseStats = useMemo(() => {
+    const totalModules = courses.reduce(
+      (sum, c) => sum + Number(c.modules_count || (c.modules?.length ?? 0) || 1),
+      0
+    );
+    const totalLessons = courses.reduce((sum, c) => sum + Number(c.lessons_count || 0), 0);
+    const totalDays = courses.reduce(
+      (sum, c) => sum + Number(c.duration_days ?? c.total_days ?? c.lessons_count ?? 0),
+      0
+    );
+    return {
+      totalCourses: courses.length,
+      totalModules,
+      totalLessons,
+      totalDays,
+    };
+  }, [courses]);
+
+  const hasActiveFilters = Boolean(search.trim() || categoryFilter);
+
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadData} />;
 
@@ -420,18 +483,69 @@ export function CourseManagementPage() {
         }
         actions={
           canCreateCourse && (
-            <Button onClick={() => openCreateModal()}>
-              <Plus className="h-4 w-4" />
-              Create Course
-            </Button>
+            <motion.div
+              whileHover={reduced ? undefined : { scale: 1.02 }}
+              whileTap={reduced ? undefined : { scale: 0.98 }}
+            >
+              <Button onClick={() => openCreateModal()} className="shadow-md shadow-[#2638A8]/25">
+                <Plus className="h-4 w-4" />
+                Create Course
+              </Button>
+            </motion.div>
           )
         }
       />
 
-      <Card className="p-4">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div className="md:col-span-2">
-            <Input placeholder="Search courses, modules, or categories..." icon={Search} value={search} onChange={(e) => setSearch(e.target.value)} />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard
+          title="Total Courses"
+          value={courseStats.totalCourses}
+          subtitle={`${categories.length} ${categories.length === 1 ? 'category' : 'categories'}`}
+          icon={BookOpen}
+          delay={0}
+        />
+        <StatCard
+          title="Curriculum Modules"
+          value={courseStats.totalModules}
+          subtitle="Across all programs"
+          icon={Layers}
+          delay={0.05}
+        />
+        <StatCard
+          title="Daily Lessons"
+          value={courseStats.totalLessons}
+          subtitle="Structured day plans"
+          icon={CalendarDays}
+          delay={0.1}
+        />
+        <StatCard
+          title="Learning Days"
+          value={courseStats.totalDays}
+          subtitle={`${filteredCourses.length} showing in view`}
+          icon={Clock}
+          delay={0.15}
+        />
+      </div>
+
+      <Card className="p-4 border-[#E2E7FB] bg-gradient-to-b from-white to-[#F8FAFF]/60">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-center">
+          <div className="md:col-span-2 relative">
+            <Input
+              placeholder="Search courses, modules, codes, or categories..."
+              icon={Search}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label="Clear search"
+                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 text-slate-400 hover:bg-[#EEF2FF] hover:text-[#11156B] transition cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
           <Select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
             <option value="">All Categories</option>
@@ -443,67 +557,159 @@ export function CourseManagementPage() {
       {filteredCourses.length === 0 ? (
         <EmptyState
           icon={BookOpen}
-          title="No courses found"
-          description="Create a category in Settings or add a new course with modules to get started."
-          action={canCreateCourse && <Button onClick={() => openCreateModal()}><Plus className="h-4 w-4" />Create Course</Button>}
+          title={hasActiveFilters ? 'No matching courses' : 'No courses found'}
+          description={
+            hasActiveFilters
+              ? 'Try clearing your search or selecting another category filter.'
+              : 'Create a category in Settings or add a new course with modules to get started.'
+          }
+          action={
+            hasActiveFilters ? (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setSearch('');
+                  setCategoryFilter('');
+                }}
+              >
+                Clear Filters
+              </Button>
+            ) : (
+              canCreateCourse && (
+                <Button onClick={() => openCreateModal()}>
+                  <Plus className="h-4 w-4" />
+                  Create Course
+                </Button>
+              )
+            )
+          }
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {filteredCourses.map((course) => {
-            const displayTitle = course.module_names || course.title;
-            const modulesCount = Number(course.modules_count || (course.modules?.length ?? 0) || 1);
-            const lessonsCount = Number(course.lessons_count || 0);
-            const durationDays = Number(course.duration_days ?? course.total_days ?? lessonsCount ?? 0);
+        <motion.div layout={!reduced} className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+          <AnimatePresence mode="popLayout">
+            {filteredCourses.map((course, idx) => {
+              const displayTitle = course.module_names || course.title;
+              const modulesCount = Number(course.modules_count || (course.modules?.length ?? 0) || 1);
+              const lessonsCount = Number(course.lessons_count || 0);
+              const durationDays = Number(course.duration_days ?? course.total_days ?? lessonsCount ?? 0);
+              const moduleChips = Array.isArray(course.modules) && course.modules.length > 0
+                ? course.modules.map((m) => m.title).filter(Boolean)
+                : String(course.module_names || course.title || '')
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter(Boolean);
 
-            return (
-              <Card key={course.id} hover className="overflow-hidden flex flex-col justify-between">
-                <div>
-                  <div className="h-36 bg-gradient-to-br from-[#11156B] via-[#2638A8] to-[#4F6BED] p-4 flex flex-col justify-between text-white relative">
-                    {course.thumbnail_url && (
-                      <img src={course.thumbnail_url} alt={displayTitle} className="absolute inset-0 h-full w-full object-cover opacity-25" />
+              return (
+                <motion.div
+                  key={course.id}
+                  layout={!reduced}
+                  initial={reduced ? false : { opacity: 0, y: 18, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={reduced ? undefined : { opacity: 0, scale: 0.96 }}
+                  transition={{ duration: 0.28, delay: reduced ? 0 : Math.min(idx * 0.04, 0.24), ease: 'easeOut' }}
+                  whileHover={reduced ? undefined : { y: -5 }}
+                  className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-[#E2E7FB] bg-white shadow-[0_4px_20px_-6px_rgba(17,21,107,0.08)] transition-all duration-300 hover:border-[#4F6BED]/55 hover:shadow-[0_18px_38px_-12px_rgba(38,56,168,0.22)]"
+                >
+                  <div>
+                    <div className="relative h-40 overflow-hidden bg-gradient-to-br from-[#11156B] via-[#2638A8] to-[#4F6BED] p-4 flex flex-col justify-between text-white">
+                      {course.thumbnail_url && (
+                        <img
+                          src={course.thumbnail_url}
+                          alt={displayTitle}
+                          className="absolute inset-0 h-full w-full object-cover opacity-25 transition-transform duration-500 group-hover:scale-105"
+                        />
+                      )}
+                      <div className="pointer-events-none absolute -right-8 -top-8 h-28 w-28 rounded-full bg-white/10 blur-xl pcs-float-slow" />
+                      <div className="pointer-events-none absolute -left-8 -bottom-10 h-24 w-24 rounded-full bg-[#4F6BED]/35 blur-xl pcs-float-reverse" />
+                      <div className="pointer-events-none absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/15 to-transparent transition-transform duration-700 group-hover:translate-x-full" />
+
+                      <div className="relative z-10 flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-md">
+                          <Sparkles className="h-3 w-3 text-[#E9EDFF]" />
+                          {course.category?.name || 'General'}
+                        </span>
+                        <Badge status={course.status}>{course.status}</Badge>
+                      </div>
+
+                      <div className="relative z-10 space-y-1">
+                        {course.course_code && (
+                          <span className="inline-block rounded-md bg-white/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white/90 backdrop-blur-xs">
+                            {course.course_code}
+                          </span>
+                        )}
+                        <h3 className="font-display text-base font-extrabold leading-snug line-clamp-2 drop-shadow-xs" title={displayTitle}>
+                          {displayTitle}
+                        </h3>
+                      </div>
+                    </div>
+
+                    <div className="p-4 space-y-3 text-xs">
+                      <p className="text-slate-600 line-clamp-2 leading-relaxed min-h-[2.25rem]">
+                        {course.description || `Includes ${displayTitle}.`}
+                      </p>
+
+                      {moduleChips.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {moduleChips.slice(0, 3).map((modTitle, mIdx) => (
+                            <span
+                              key={`${course.id}-mod-${mIdx}`}
+                              className="inline-flex items-center rounded-md border border-[#E2E7FB] bg-[#F5F7FF] px-2 py-0.5 text-[11px] font-semibold text-[#2638A8]"
+                            >
+                              {modTitle}
+                            </span>
+                          ))}
+                          {moduleChips.length > 3 && (
+                            <span className="inline-flex items-center rounded-md bg-[#E9EDFF] px-2 py-0.5 text-[11px] font-semibold text-[#11156B]">
+                              +{moduleChips.length - 3} more
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-3 gap-2 pt-1">
+                        <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-2.5 py-2 text-center">
+                          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Modules</p>
+                          <p className="mt-0.5 font-display text-sm font-extrabold text-[#11156B]">{modulesCount}</p>
+                        </div>
+                        <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-2.5 py-2 text-center">
+                          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Lessons</p>
+                          <p className="mt-0.5 font-display text-sm font-extrabold text-[#11156B]">{lessonsCount}</p>
+                        </div>
+                        <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-2.5 py-2 text-center">
+                          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Duration</p>
+                          <p className="mt-0.5 font-display text-sm font-extrabold text-[#2638A8]">{durationDays}d</p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="border-t border-[#EDF1FE] p-3.5 flex items-center gap-2 bg-[#F8FAFF]/80">
+                    <Link to={`${courseBasePath}/${course.id}`} className="flex-1">
+                      <Button size="sm" variant="primary" className="w-full justify-between px-3.5">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Layers className="h-3.5 w-3.5" />
+                          Curriculum & Daily Plan
+                        </span>
+                        <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+                      </Button>
+                    </Link>
+                    {canCreateCourse && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setDeleteTarget(course)}
+                        title={`Delete ${displayTitle}`}
+                        className="hover:bg-rose-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-rose-600" />
+                      </Button>
                     )}
-                    <div className="relative z-10 flex items-center justify-between gap-2">
-                      <Badge tone="blue">{course.category?.name || 'General'}</Badge>
-                      <Badge status={course.status}>{course.status}</Badge>
-                    </div>
-                    <div className="relative z-10">
-                      <h3 className="font-display text-base font-extrabold line-clamp-2" title={displayTitle}>
-                        {displayTitle}
-                      </h3>
-                    </div>
                   </div>
-                  <div className="p-4 space-y-2 text-xs">
-                    <p className="text-slate-600 line-clamp-2">
-                      {course.description || `Includes ${displayTitle}.`}
-                    </p>
-                    <div className="flex items-center justify-between text-slate-500">
-                      <span>
-                        {modulesCount} {modulesCount === 1 ? 'Module' : 'Modules'} · {lessonsCount}{' '}
-                        {lessonsCount === 1 ? 'Lesson' : 'Lessons'}
-                      </span>
-                      <span className="font-semibold text-[#11156B]">
-                        {durationDays} {durationDays === 1 ? 'Day' : 'Days'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-                <div className="border-t border-[#EDF1FE] p-3.5 flex flex-wrap items-center gap-2 bg-[#F8FAFF]">
-                  <Link to={`${courseBasePath}/${course.id}`} className="flex-1">
-                    <Button size="sm" variant="primary" className="w-full">
-                      <Layers className="h-3.5 w-3.5" />
-                      Curriculum & Daily Plan
-                    </Button>
-                  </Link>
-                  {canCreateCourse && (
-                    <Button size="sm" variant="ghost" onClick={() => setDeleteTarget(course)} title={`Delete ${displayTitle}`}>
-                      <Trash2 className="h-3.5 w-3.5 text-rose-600" />
-                    </Button>
-                  )}
-                </div>
-              </Card>
-            );
-          })}
-        </div>
+                </motion.div>
+              );
+            })}
+          </AnimatePresence>
+        </motion.div>
       )}
 
       <Modal
@@ -523,33 +729,39 @@ export function CourseManagementPage() {
               <div className="rounded-xl border border-[#d8dff8] bg-white p-2 focus-within:border-[#4F6BED] focus-within:ring-2 focus-within:ring-[#4F6BED]/20 space-y-2">
                 {form.modules.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
-                    {form.modules.map((mod, idx) => (
-                      <span
-                        key={`${mod.title}-${idx}`}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-                          idx === activeModuleIdx
-                            ? 'border-[#2638A8] bg-[#EEF2FF] text-[#11156B]'
-                            : 'border-[#D8E1FB] bg-[#F8FAFF] text-[#171A35]'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setActiveModuleIdx(idx)}
-                          className="cursor-pointer"
-                          title={`Edit ${mod.title} lessons`}
+                    <AnimatePresence initial={false}>
+                      {form.modules.map((mod, idx) => (
+                        <motion.span
+                          key={`${mod.title}-${idx}`}
+                          initial={reduced ? false : { opacity: 0, scale: 0.9 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={reduced ? undefined : { opacity: 0, scale: 0.85 }}
+                          transition={{ duration: 0.16 }}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                            idx === activeModuleIdx
+                              ? 'border-[#2638A8] bg-[#EEF2FF] text-[#11156B]'
+                              : 'border-[#D8E1FB] bg-[#F8FAFF] text-[#171A35]'
+                          }`}
                         >
-                          {mod.title}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => removeModuleTag(idx)}
-                          className="rounded-full p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                          aria-label={`Remove ${mod.title}`}
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </span>
-                    ))}
+                          <button
+                            type="button"
+                            onClick={() => setActiveModuleIdx(idx)}
+                            className="cursor-pointer"
+                            title={`Edit ${mod.title} lessons`}
+                          >
+                            {mod.title}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeModuleTag(idx)}
+                            className="rounded-full p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                            aria-label={`Remove ${mod.title}`}
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </motion.span>
+                      ))}
+                    </AnimatePresence>
                   </div>
                 )}
                 <div className="relative flex items-center">
@@ -696,14 +908,21 @@ export function CourseManagementPage() {
                       key={`${mod.title}-tab-${mIdx}`}
                       type="button"
                       onClick={() => setActiveModuleIdx(mIdx)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                      className={`relative inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                         isActive
-                          ? 'bg-[#2638A8] text-white shadow-xs'
+                          ? 'text-white'
                           : 'bg-white text-[#171A35] border border-[#D8E1FB] hover:bg-[#EEF2FF]'
                       }`}
                     >
-                      <span>Module {mIdx + 1}: {mod.title}</span>
-                      <span className={`rounded-full px-1.5 py-0.5 text-[10px] ${isActive ? 'bg-white/20 text-white' : 'bg-[#EEF2FF] text-[#2638A8]'}`}>
+                      {isActive && (
+                        <motion.span
+                          layoutId={reduced ? undefined : 'builderModuleTab'}
+                          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                          className="absolute inset-0 rounded-lg bg-[#2638A8] shadow-xs"
+                        />
+                      )}
+                      <span className="relative z-10">Module {mIdx + 1}: {mod.title}</span>
+                      <span className={`relative z-10 rounded-full px-1.5 py-0.5 text-[10px] ${isActive ? 'bg-white/20 text-white' : 'bg-[#EEF2FF] text-[#2638A8]'}`}>
                         {filledCount}d
                       </span>
                     </button>
@@ -712,43 +931,53 @@ export function CourseManagementPage() {
               </div>
             )}
 
-            {showPasteBox && (
-              <div className="rounded-xl border border-dashed border-[#C7D2FE] bg-white p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-semibold text-[#11156B]">
-                    Paste Topics for {activeModule ? `"${activeModule.title}"` : 'Active Module'} (One day per line)
-                  </label>
-                  <span className="text-[11px] text-slate-400">
-                    Topic OR Day, Topic, Subtopics, Mins, Notes
-                  </span>
-                </div>
-                <Textarea
-                  rows={4}
-                  placeholder={'Introduction to Python\nVariables and Data Types\nOperators and Control Flow'}
-                  value={bulkText}
-                  onChange={(e) => setBulkText(e.target.value)}
-                />
-                <div className="flex flex-wrap justify-end gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={!bulkText.trim()}
-                    onClick={() => applyBulkDays(bulkText, 'append')}
-                  >
-                    Append to Module
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={!bulkText.trim()}
-                    onClick={() => applyBulkDays(bulkText, 'replace')}
-                  >
-                    Fill Module Table
-                  </Button>
-                </div>
-              </div>
-            )}
+            <AnimatePresence initial={false}>
+              {showPasteBox && (
+                <motion.div
+                  initial={reduced ? false : { opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={reduced ? undefined : { opacity: 0, height: 0 }}
+                  transition={{ duration: 0.2, ease: 'easeOut' }}
+                  className="overflow-hidden"
+                >
+                  <div className="rounded-xl border border-dashed border-[#C7D2FE] bg-white p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-[#11156B]">
+                        Paste Topics for {activeModule ? `"${activeModule.title}"` : 'Active Module'} (One day per line)
+                      </label>
+                      <span className="text-[11px] text-slate-400">
+                        Topic OR Day, Topic, Subtopics, Mins, Notes
+                      </span>
+                    </div>
+                    <Textarea
+                      rows={4}
+                      placeholder={'Introduction to Python\nVariables and Data Types\nOperators and Control Flow'}
+                      value={activeBulkText}
+                      onChange={(e) => updateActiveBulkText(e.target.value)}
+                    />
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={!activeBulkText.trim()}
+                        onClick={() => applyBulkDays(activeBulkText, 'append')}
+                      >
+                        Append to Module
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={!activeBulkText.trim()}
+                        onClick={() => applyBulkDays(activeBulkText, 'replace')}
+                      >
+                        Fill Module Table
+                      </Button>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {!activeModule ? (
               <div className="rounded-xl border border-dashed border-[#C7D2FE] bg-white p-4 text-center text-xs text-slate-500">

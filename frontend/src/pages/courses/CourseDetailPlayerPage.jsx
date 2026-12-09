@@ -538,56 +538,63 @@ export function CourseDetailPlayerPage() {
     <div className="space-y-6">
       <Breadcrumbs items={[{ label: 'Courses', to: listRoute }, { label: course.title }]} />
 
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <Button variant="outline" size="sm" onClick={() => navigate(listRoute)} className="mt-1 shrink-0">
-            <ArrowLeft className="h-4 w-4" />
-            Back
-          </Button>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              {course.category?.name && <Badge tone="blue">{course.category.name}</Badge>}
-              <Badge tone="navy">
-                {modulesCount} {modulesCount === 1 ? 'Module' : 'Modules'}
-              </Badge>
-              <span className="text-xs font-semibold text-slate-600">
-                {totalDurationDays} {totalDurationDays === 1 ? 'Day' : 'Days'}
-              </span>
-              <Badge status={course.status}>{course.status}</Badge>
-            </div>
-            <h1 className="mt-1 font-display text-2xl font-extrabold text-[#11156B]">{course.title}</h1>
+      <div className="rounded-2xl border border-[#E2E7FB] bg-white p-4 sm:p-5 shadow-[0_4px_20px_-6px_rgba(17,21,107,0.08)] space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EDF1FE] pb-3.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => navigate(listRoute)} className="shrink-0">
+              <ArrowLeft className="h-4 w-4" />
+              Back
+            </Button>
+            <span className="hidden sm:inline-block h-4 w-px bg-[#E2E7FB] mx-0.5" aria-hidden="true" />
+            {course.category?.name && <Badge tone="blue">{course.category.name}</Badge>}
+            <Badge tone="navy">
+              {modulesCount} {modulesCount === 1 ? 'Module' : 'Modules'}
+            </Badge>
+            <span className="inline-flex items-center rounded-full border border-[#E2E7FB] bg-[#F5F7FF] px-2.5 py-0.5 text-xs font-semibold text-[#11156B]">
+              {totalDurationDays} {totalDurationDays === 1 ? 'Day' : 'Days'}
+            </span>
+            <Badge status={course.status}>{course.status}</Badge>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {hasFullAccess && (
+              <Link to={discussionsRoute}>
+                <Button variant="outline" size="sm">
+                  <MessageSquare className="h-4 w-4" />
+                  Cohort Chat
+                </Button>
+              </Link>
+            )}
+            {canManage && (
+              <>
+                <Button variant="outline" size="sm" onClick={openEditCourseDetailsModal}>
+                  <Edit3 className="h-4 w-4" />
+                  Edit Course
+                </Button>
+                <Button variant="outline" size="sm" onClick={loadMonitor}>
+                  <Layers className="h-4 w-4" />
+                  Course Monitor
+                </Button>
+              </>
+            )}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <Tabs
-            activeTab={viewMode}
-            onChange={switchMode}
-            tabs={[
-              { value: 'overview', label: 'Course Overview', icon: BookOpen },
-              { value: 'player', label: 'Study Workspace', icon: FileText },
-            ]}
-          />
-          {hasFullAccess && (
-            <Link to={discussionsRoute}>
-              <Button variant="outline" size="sm">
-                <MessageSquare className="h-4 w-4" />
-                Cohort Chat
-              </Button>
-            </Link>
-          )}
-          {canManage && (
-            <>
-              <Button variant="outline" size="sm" onClick={openEditCourseDetailsModal}>
-                <Edit3 className="h-4 w-4" />
-                Edit Course
-              </Button>
-              <Button variant="outline" size="sm" onClick={loadMonitor}>
-                <Layers className="h-4 w-4" />
-                Course Monitor
-              </Button>
-            </>
-          )}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <h1 className="font-display text-2xl sm:text-[26px] font-extrabold tracking-tight text-[#11156B]">
+            {course.title}
+          </h1>
+
+          <div className="shrink-0">
+            <Tabs
+              activeTab={viewMode}
+              onChange={switchMode}
+              tabs={[
+                { value: 'overview', label: 'Course Overview', icon: BookOpen },
+                { value: 'player', label: 'Study Workspace', icon: FileText },
+              ]}
+            />
+          </div>
         </div>
       </div>
 
