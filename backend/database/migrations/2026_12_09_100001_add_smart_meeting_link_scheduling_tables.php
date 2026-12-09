@@ -49,7 +49,9 @@ return new class extends Migration
                 $table->timestamp('original_end_time')->nullable()->after('original_scheduled_at');
             }
 
-            $table->index(['batch_id', 'class_date'], 'live_classes_batch_date_idx');
+            if (! Schema::hasIndex('live_classes', 'live_classes_batch_date_idx')) {
+                $table->index(['batch_id', 'class_date'], 'live_classes_batch_date_idx');
+            }
         });
 
         Schema::table('discussion_messages', function (Blueprint $table) {
@@ -100,7 +102,7 @@ return new class extends Migration
                 $table->text('chatbot_message')->nullable();
                 $table->text('cancellation_reason')->nullable();
                 $table->json('metadata')->nullable();
-                $table->timestamp('modified_at');
+                $table->timestamp('modified_at')->useCurrent();
                 $table->timestamps();
 
                 $table->index(['batch_id', 'class_date']);
@@ -117,7 +119,7 @@ return new class extends Migration
                 $table->string('pending_field', 40);
                 $table->json('parsed_payload');
                 $table->string('status', 30)->default('awaiting_clarification')->index();
-                $table->timestamp('expires_at');
+                $table->timestamp('expires_at')->useCurrent();
                 $table->timestamps();
 
                 $table->index(['user_id', 'status']);
