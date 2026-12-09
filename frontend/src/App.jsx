@@ -31,7 +31,6 @@ const SettingsCategoriesPage = lazyPage(() => import('./pages/superAdmin/Setting
 const AuditLogsPage = lazyPage(() => import('./pages/superAdmin/AuditLogsPage'), 'AuditLogsPage');
 
 const VendorDashboard = lazyPage(() => import('./dashboards/VendorDashboard'), 'VendorDashboard');
-const VendorCompanyPage = lazyPage(() => import('./pages/vendor/VendorCompanyPage'), 'VendorCompanyPage');
 const VendorStudentsPage = lazyPage(() => import('./pages/vendor/VendorStudentsPage'), 'VendorStudentsPage');
 const VendorReportsPage = lazyPage(() => import('./pages/vendor/VendorReportsPage'), 'VendorReportsPage');
 
@@ -173,7 +172,6 @@ export default function App() {
                   }
                 >
                   <Route path="dashboard" element={<VendorDashboard />} />
-                  <Route path="company" element={<VendorCompanyPage />} />
                   <Route path="students" element={<VendorStudentsPage />} />
                   <Route path="students/new" element={<VendorStudentsPage initialMode="create" />} />
                   <Route path="students/:userId" element={<StudentDetailsPage />} />
