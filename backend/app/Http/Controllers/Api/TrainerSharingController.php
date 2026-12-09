@@ -18,6 +18,7 @@ use App\Models\User;
 use App\Services\AuditLogService;
 use App\Services\BatchScheduleConflictService;
 use App\Services\CodeGeneratorService;
+use App\Services\MeetingScheduleService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -368,30 +369,8 @@ class TrainerSharingController extends Controller
                         $trainer->id => ['is_primary' => $batch->trainers()->count() === 0, 'assigned_by' => $reviewer->id],
                     ]);
 
-                    if (! empty($data['meeting_url'])) {
-                        $startTimeStr = $data['start_time'] ?? '10:00';
-                        $scheduledAt = Carbon::parse($startDate . ' ' . $startTimeStr, $timezone)->utc();
-                        $endAt = ! empty($data['end_time'])
-                            ? Carbon::parse($startDate . ' ' . $data['end_time'], $timezone)->utc()
-                            : $scheduledAt->copy()->addMinutes(60);
-
-                        LiveClass::firstOrCreate(
-                            ['batch_id' => $batch->id, 'scheduled_at' => $scheduledAt],
-                            [
-                                'company_id' => $batch->owner_company_id,
-                                'course_id' => $batch->course_id,
-                                'trainer_id' => $trainer->id,
-                                'title' => ($trainerRequest->course?->title ?? $trainerRequest->skill_area) . ' — Session 1',
-                                'platform' => $data['platform'] ?? 'zoom',
-                                'meeting_url' => $data['meeting_url'],
-                                'end_time' => $endAt,
-                                'timezone' => $timezone,
-                                'duration_minutes' => max(15, (int) $scheduledAt->diffInMinutes($endAt)),
-                                'attendance_required' => true,
-                                'reminder_minutes_before' => 15,
-                                'status' => 'scheduled',
-                            ]
-                        );
+                    if (! empty($data['meeting_url']) || ! empty($batch->meeting_url)) {
+                        MeetingScheduleService::syncBatchSchedule($batch->fresh());
                     }
                 }
 

@@ -28,6 +28,7 @@ use App\Models\TrainerAssignment;
 use App\Models\TrainerLeave;
 use App\Models\TrainerRequest;
 use App\Models\User;
+use App\Services\MeetingScheduleService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -349,13 +350,25 @@ class DashboardController extends Controller
             ->distinct('user_id')
             ->count('user_id');
 
+        MeetingScheduleService::reconcileIfDue();
+
         $upcomingClasses = LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'company:id,company_name'])
             ->where(fn ($q) => $q->where('trainer_id', $trainer->id)->orWhere('replacement_trainer_id', $trainer->id)->orWhereIn('batch_id', $batchIds))
             ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
             ->where('scheduled_at', '>=', now()->subHours(2))
             ->orderBy('scheduled_at')
             ->take(6)
-            ->get();
+            ->get()
+            ->map(function (LiveClass $lc) {
+                $arr = $lc->toArray();
+                $access = $lc->accessState();
+                $arr['access_state'] = $access;
+                $arr['meeting_status'] = $access['meeting_status'];
+                if (! $access['can_join']) {
+                    $arr['meeting_url'] = null;
+                }
+                return $arr;
+            });
 
         $pendingSubmissions = AssignmentSubmission::with(['assignment:id,title,course_id,max_score', 'student:id,user_code,name'])
             ->whereIn('student_id', Enrollment::whereIn('batch_id', $batchIds)->pluck('user_id'))
@@ -518,6 +531,8 @@ class DashboardController extends Controller
             ->values();
 
         $continueLearning = $enrollments->where('status', '!=', 'completed')->sortByDesc('updated_at')->first();
+
+        MeetingScheduleService::reconcileIfDue();
 
         $upcomingClasses = LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'trainer:id,name', 'replacementTrainer:id,name'])
             ->whereIn('batch_id', $enrolledBatchIds)

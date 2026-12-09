@@ -17,6 +17,7 @@ use App\Models\User;
 use App\Services\AuditLogService;
 use App\Services\BatchScheduleConflictService;
 use App\Services\CodeGeneratorService;
+use App\Services\MeetingScheduleService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -238,29 +239,40 @@ class EnrollmentPaymentController extends Controller
             $batch->participatingCompanies()->syncWithoutDetaching([$enrollment->company_id]);
 
             if (! empty($data['meeting_url'])) {
-                $startTimeStr = $data['start_time'] ?? '10:00';
-                $scheduledAt = Carbon::parse($data['start_date'] . ' ' . $startTimeStr, $timezone)->utc();
-                $endAt = ! empty($data['end_time'])
-                    ? Carbon::parse($data['start_date'] . ' ' . $data['end_time'], $timezone)->utc()
-                    : $scheduledAt->copy()->addMinutes(60);
+                if ($createdNew) {
+                    MeetingScheduleService::syncBatchSchedule($batch);
+                } else {
+                    $startTimeStr = $data['start_time'] ?? '10:00';
+                    $scheduledAt = Carbon::parse($data['start_date'] . ' ' . $startTimeStr, $timezone)->utc();
+                    $endAt = ! empty($data['end_time'])
+                        ? Carbon::parse($data['start_date'] . ' ' . $data['end_time'], $timezone)->utc()
+                        : $scheduledAt->copy()->addMinutes(60);
+                    [$activateAt, $deactivateAt] = MeetingScheduleService::computeActivationWindow($scheduledAt, $endAt);
 
-                LiveClass::firstOrCreate(
-                    ['batch_id' => $batch->id, 'scheduled_at' => $scheduledAt],
-                    [
-                        'company_id' => $batch->owner_company_id,
-                        'course_id' => $course->id,
-                        'trainer_id' => $trainer->id,
-                        'title' => "{$course->title} — Orientation & Day 1",
-                        'platform' => $data['platform'] ?? 'zoom',
-                        'meeting_url' => $data['meeting_url'],
-                        'end_time' => $endAt,
-                        'timezone' => $timezone,
-                        'duration_minutes' => max(15, (int) $scheduledAt->diffInMinutes($endAt)),
-                        'attendance_required' => true,
-                        'reminder_minutes_before' => 15,
-                        'status' => 'scheduled',
-                    ]
-                );
+                    $lc = LiveClass::firstOrCreate(
+                        ['batch_id' => $batch->id, 'scheduled_at' => $scheduledAt],
+                        [
+                            'company_id' => $batch->owner_company_id,
+                            'course_id' => $course->id,
+                            'class_date' => Carbon::parse($data['start_date'], $timezone)->toDateString(),
+                            'trainer_id' => $trainer->id,
+                            'title' => "{$course->title} — Orientation & Day 1",
+                            'platform' => $data['platform'] ?? 'zoom',
+                            'meeting_url' => $data['meeting_url'],
+                            'end_time' => $endAt,
+                            'activate_at' => $activateAt,
+                            'deactivate_at' => $deactivateAt,
+                            'timezone' => $timezone,
+                            'duration_minutes' => max(15, (int) $scheduledAt->diffInMinutes($endAt)),
+                            'attendance_required' => true,
+                            'reminder_minutes_before' => 15,
+                            'status' => 'scheduled',
+                            'meeting_status' => LiveClass::MEETING_STATUS_SCHEDULED,
+                            'is_auto_scheduled' => true,
+                        ]
+                    );
+                    MeetingScheduleService::upsertSessionJobs($lc);
+                }
             }
 
             $enrollment->update([
@@ -396,6 +408,9 @@ class EnrollmentPaymentController extends Controller
 
         $items = $query->latest()->get()->map(function (Enrollment $en) use ($user) {
             $arr = $en->toArray();
+            if (! $user->isSuperAdmin() && isset($arr['batch']['meeting_url'])) {
+                $arr['batch']['meeting_url'] = null;
+            }
             if ($en->user) {
                 $arr['user'] = TenantAccessService::sanitizeStudentForViewer($en->user, $user);
             }

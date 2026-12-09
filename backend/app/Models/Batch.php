@@ -27,6 +27,7 @@ class Batch extends Model
         'meeting_url',
         'start_date',
         'end_date',
+        'holidays',
         'max_capacity',
         'status',
     ];
@@ -35,6 +36,7 @@ class Batch extends Model
     {
         return [
             'class_days' => 'array',
+            'holidays' => 'array',
             'start_date' => 'date',
             'end_date' => 'date',
         ];
@@ -80,6 +82,16 @@ class Batch extends Model
     public function liveClasses(): HasMany
     {
         return $this->hasMany(LiveClass::class);
+    }
+
+    public function meetingLinkJobs(): HasMany
+    {
+        return $this->hasMany(MeetingLinkJob::class);
+    }
+
+    public function scheduleChangeLogs(): HasMany
+    {
+        return $this->hasMany(ScheduleChangeLog::class);
     }
 
     public function dailyTasks(): HasMany

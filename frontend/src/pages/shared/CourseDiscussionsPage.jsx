@@ -116,7 +116,10 @@ export function CourseDiscussionsPage() {
       if (replyTo?.id) fd.append('parent_id', replyTo.id);
       if (resourceUrl) fd.append('resource_url', resourceUrl);
       if (attachmentFile) fd.append('attachment', attachmentFile);
-      await api.post(`/discussions/${activeRoom.id}/messages`, fd);
+      const { data } = await api.post(`/discussions/${activeRoom.id}/messages`, fd);
+      if (data.schedule_updated) {
+        toast.success('Class schedule updated automatically.');
+      }
       setBody('');
       setResourceUrl('');
       setAttachmentFile(null);
@@ -324,11 +327,15 @@ export function CourseDiscussionsPage() {
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-[#11156B]">{msg.user?.name}</span>
-                          <Badge tone={msg.user?.role?.name === 'trainer' ? 'purple' : 'blue'}>
-                            {msg.user?.role?.display_name}
+                          <span className="font-bold text-[#11156B]">
+                            {msg.is_bot ? 'PCS Schedule Assistant' : msg.user?.name}
+                          </span>
+                          <Badge tone={msg.is_bot ? 'navy' : msg.user?.role?.name === 'trainer' ? 'purple' : 'blue'}>
+                            {msg.is_bot ? 'Schedule Chatbot' : msg.user?.role?.display_name}
                           </Badge>
-                          <span className="text-[11px] text-slate-400">{msg.user?.company?.company_name}</span>
+                          {!msg.is_bot && (
+                            <span className="text-[11px] text-slate-400">{msg.user?.company?.company_name}</span>
+                          )}
                           {msg.message_type !== 'message' && (
                             <Badge tone={msg.message_type === 'announcement' ? 'warning' : 'success'}>
                               {msg.message_type}
@@ -473,7 +480,7 @@ export function CourseDiscussionsPage() {
 
                   <div className="flex flex-wrap items-center gap-2">
                     <Input
-                      placeholder="Write a message to your batch cohort..."
+                      placeholder={user?.role === 'trainer' ? 'Write a message or schedule update (e.g. "Today my class is at 1 PM instead of 10 AM")...' : 'Write a message to your batch cohort...'}
                       value={body}
                       onChange={(e) => setBody(e.target.value)}
                       className="flex-1"

@@ -25,6 +25,8 @@ class DiscussionMessage extends Model
         'poll_data',
         'reactions',
         'is_pinned',
+        'is_bot',
+        'bot_metadata',
         'edited_at',
     ];
 
@@ -33,7 +35,9 @@ class DiscussionMessage extends Model
         return [
             'poll_data' => 'array',
             'reactions' => 'array',
+            'bot_metadata' => 'array',
             'is_pinned' => 'boolean',
+            'is_bot' => 'boolean',
             'edited_at' => 'datetime',
         ];
     }

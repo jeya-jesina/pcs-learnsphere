@@ -27,6 +27,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\AuditLogService;
 use App\Services\CertificateService;
+use App\Services\MeetingScheduleService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -41,6 +42,8 @@ class LearningActivityController extends Controller
 {
     public function liveClasses(Request $request): JsonResponse
     {
+        MeetingScheduleService::reconcileIfDue();
+
         $user = $request->user()->load('role');
         $batchId = $request->integer('batch_id') ?: null;
 
@@ -103,6 +106,7 @@ class LearningActivityController extends Controller
             $arr = $lc->toArray();
             $access = $lc->accessState();
             $arr['access_state'] = $access;
+            $arr['meeting_status'] = $access['meeting_status'];
 
             $effectiveLesson = $lc->lesson;
             if (! $effectiveLesson && $lc->course?->category_id) {
@@ -169,11 +173,12 @@ class LearningActivityController extends Controller
             $arr['effective_lesson_id'] = $effectiveLesson?->id;
             $arr['batch_notes'] = $notesQuery;
 
+            if (! $user->isSuperAdmin() && ! $access['can_join']) {
+                $arr['meeting_url'] = null;
+            }
+
             if ($user->isStudent()) {
                 $rec = $attMap[$lc->id] ?? null;
-                if (! $access['can_join']) {
-                    $arr['meeting_url'] = null;
-                }
                 $arr['my_attendance'] = $rec;
                 $arr['join_status'] = $rec?->join_status ?? 'waiting_for_class';
             }
@@ -335,12 +340,29 @@ class LearningActivityController extends Controller
         if (in_array($data['status'], ['holiday', 'cancelled'], true)) {
             $updates['topic_completed'] = false;
             $updates['completed_at'] = null;
+            $updates['meeting_status'] = LiveClass::MEETING_STATUS_CANCELLED;
+            $updates['is_one_day_override'] = true;
         }
         if ($data['status'] === 'rescheduled') {
             $updates['reminder_sent_at'] = null;
+            $updates['is_one_day_override'] = true;
+            if ($liveClass->is_auto_scheduled || $liveClass->activate_at !== null) {
+                [$actAt, $deactAt] = MeetingScheduleService::computeActivationWindow(
+                    $newScheduledAt,
+                    $newScheduledAt->copy()->addMinutes($newDuration)
+                );
+                $updates['activate_at'] = $actAt;
+                $updates['deactivate_at'] = $deactAt;
+                $updates['activated_at'] = null;
+                $updates['deactivated_at'] = null;
+                $updates['meeting_status'] = LiveClass::MEETING_STATUS_SCHEDULED;
+            }
         }
 
         $liveClass->update($updates);
+        if ($liveClass->batch_id && ($liveClass->is_auto_scheduled || $liveClass->activate_at !== null)) {
+            MeetingScheduleService::upsertSessionJobs($liveClass->fresh());
+        }
 
         $replacementSession = null;
         if (in_array($data['status'], ['holiday', 'cancelled'], true) && ! empty($data['replacement_scheduled_at'])) {
@@ -407,8 +429,11 @@ class LearningActivityController extends Controller
 
     public function joinLiveClass(Request $request, LiveClass $liveClass): JsonResponse
     {
+        MeetingScheduleService::reconcileIfDue();
+        $liveClass->refresh();
+
         $user = $request->user()->load('role');
-        if (in_array($liveClass->status, ['cancelled', 'holiday', 'completed'], true)) {
+        if ($liveClass->meeting_status === LiveClass::MEETING_STATUS_CANCELLED || in_array($liveClass->status, ['cancelled', 'holiday', 'completed'], true)) {
             return response()->json([
                 'message' => "Cannot join: this class session is marked as {$liveClass->status}.",
             ], 422);
@@ -427,16 +452,16 @@ class LearningActivityController extends Controller
                 return response()->json(['message' => 'Authorized Batch allocation is required to join this live class.'], 403);
             }
 
-            if ($access['state'] === 'upcoming') {
+            if (in_array($access['state'], ['upcoming', 'scheduled'], true)) {
                 return response()->json([
-                    'message' => 'Class has not started yet. The meeting link will be available during the scheduled class window.',
+                    'message' => 'Class has not started yet. The meeting link will be available during the permitted active window.',
                     'access_state' => $access,
                 ], 403);
             }
 
             if (! $access['can_join']) {
                 return response()->json([
-                    'message' => 'This class session has ended and its meeting link has expired.',
+                    'message' => 'This class session has ended and its meeting link is inactive.',
                     'access_state' => $access,
                 ], 403);
             }
@@ -460,12 +485,23 @@ class LearningActivityController extends Controller
             if (! TenantAccessService::canTeachOrManageActivity($user, $liveClass->course, $liveClass->batch)) {
                 return response()->json(['message' => 'Forbidden: you are not assigned to this session.'], 403);
             }
-            if ($access['state'] === 'expired') {
-                return response()->json(['message' => 'This class session has already ended and the link has expired.'], 403);
+            if (in_array($access['state'], ['upcoming', 'scheduled'], true)) {
+                return response()->json([
+                    'message' => 'Meeting link is not active yet. It becomes available 2 hours before the scheduled class start time.',
+                    'access_state' => $access,
+                ], 403);
+            }
+            if (! $access['can_join']) {
+                return response()->json([
+                    'message' => 'This class session has already ended and the meeting link is now inactive.',
+                    'access_state' => $access,
+                ], 403);
             }
             if (in_array($liveClass->status, ['scheduled', 'rescheduled'], true)) {
                 $liveClass->update(['status' => 'live']);
             }
+        } elseif (! $user->isSuperAdmin()) {
+            return response()->json(['message' => 'Forbidden.'], 403);
         }
 
         return response()->json([

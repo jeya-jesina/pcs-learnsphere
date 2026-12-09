@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\DiscussionController;
 use App\Http\Controllers\Api\EnrollmentPaymentController;
 use App\Http\Controllers\Api\LearningActivityController;
 use App\Http\Controllers\Api\LeaveReplacementFeedbackController;
+use App\Http\Controllers\Api\MeetingScheduleController;
 use App\Http\Controllers\Api\SuperAdminController;
 use App\Http\Controllers\Api\TrainerSharingController;
 use App\Http\Controllers\Api\VendorController;
@@ -93,6 +94,8 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('/email-logs', [SuperAdminController::class, 'emailLogs']);
             Route::post('/email-logs/{emailLog}/resend', [SuperAdminController::class, 'resendEmailLog']);
             Route::get('/audit-logs', [SuperAdminController::class, 'auditLogs']);
+            Route::get('/schedule-change-logs', [MeetingScheduleController::class, 'logs']);
+            Route::patch('/meeting-schedules/{liveClass}', [MeetingScheduleController::class, 'superAdminUpdate']);
             Route::get('/settings', [SuperAdminController::class, 'settings']);
             Route::put('/settings', [SuperAdminController::class, 'updateSettings']);
         });
@@ -164,6 +167,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/batches/{batch}/trainers', [BatchController::class, 'assignTrainers'])->middleware('role:super_admin');
         Route::post('/batches/{batch}/students', [BatchController::class, 'addStudent'])->middleware('role:super_admin');
         Route::post('/batches/{batch}/students/bulk', [BatchController::class, 'addStudents'])->middleware('role:super_admin');
+        Route::get('/batches/{batch}/meeting-schedules', [MeetingScheduleController::class, 'index']);
+        Route::post('/chatbot/schedule', [MeetingScheduleController::class, 'chatbot']);
 
         // Super Admin Batch / Trainer Allocation Requests & Availability
         Route::get('/enrollments/requests', [EnrollmentPaymentController::class, 'enrollmentRequests'])->middleware('role:super_admin,vendor');

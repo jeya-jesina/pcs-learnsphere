@@ -234,11 +234,11 @@ export function StudentLiveClassesPage() {
                     </span>
                     <p className="text-[11px] text-slate-500 mt-0.5">
                       {canJoin
-                        ? (joinedAt ? `Joined at ${formatDate(joinedAt, true)}` : 'Class is live now — Join button active')
-                        : access.state === 'upcoming'
-                        ? 'Scheduled — Join Class button activates at class start time'
-                        : (access.state === 'expired' || cls.status === 'completed')
-                        ? 'Session ended — Meeting link deactivated'
+                        ? (joinedAt ? `Joined at ${formatDate(joinedAt, true)}` : 'Meeting link is Active — Join Class available')
+                        : (access.state === 'upcoming' || access.state === 'scheduled')
+                        ? (access.activate_at ? `Scheduled — Link activates at ${formatDate(access.activate_at, true)}` : 'Scheduled — Join Class button activates at class start time')
+                        : (access.state === 'expired' || access.state === 'inactive' || cls.status === 'completed')
+                        ? 'Inactive — Meeting link deactivated'
                         : `Session ${access.state || cls.status}`}
                     </p>
                   </div>
@@ -250,8 +250,8 @@ export function StudentLiveClassesPage() {
                     </Button>
                   ) : (
                     <Button size="sm" variant="outline" disabled>
-                      {access.state === 'upcoming' ? <Clock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-                      {access.state === 'upcoming' ? 'Opens at Start Time' : 'Meet Link Deactivated'}
+                      {(access.state === 'upcoming' || access.state === 'scheduled') ? <Clock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                      {(access.state === 'upcoming' || access.state === 'scheduled') ? 'Scheduled (Locked)' : access.state === 'cancelled' || cls.status === 'cancelled' ? 'Cancelled' : 'Inactive'}
                     </Button>
                   )}
                 </div>
