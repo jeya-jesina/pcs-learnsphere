@@ -22,15 +22,14 @@ use Illuminate\Validation\Rules\Password;
 class AuthController extends Controller
 {
     /**
-     * Standard portal login strictly for Vendor (Vendor ID), Trainer (Trainer ID), and Student (Student ID).
-     * Super Admin login is handled separately via /api/auth/admin-login.
+     * Unified portal login for all roles (Administration, Organization, Trainer, and Student).
+     * Roles are resolved strictly from the authenticated database account; any client-supplied role is ignored.
      */
     public function login(Request $request): JsonResponse
     {
         $credentials = $request->validate([
             'identifier' => ['nullable', 'string', 'max:255'],
             'login_id' => ['nullable', 'string', 'max:255'],
-            'role' => ['nullable', 'string', 'in:vendor,trainer,student'],
             'password' => ['required', 'string'],
             'remember' => ['sometimes', 'boolean'],
         ]);
@@ -38,53 +37,51 @@ class AuthController extends Controller
         $rawIdentifier = trim((string) ($credentials['login_id'] ?? $credentials['identifier'] ?? ''));
         if ($rawIdentifier === '') {
             return response()->json([
-                'message' => 'Please enter your assigned Login ID (Vendor ID, Trainer ID, or Student ID) and password.',
+                'message' => 'Please enter your Login ID and password.',
             ], 422);
         }
 
-        if (filter_var($rawIdentifier, FILTER_VALIDATE_EMAIL) !== false) {
-            return response()->json([
-                'message' => 'Vendors, Trainers, and Students must sign in using their assigned Login ID (Vendor ID, Trainer ID, or Student ID), not email.',
-            ], 422);
-        }
+        $isEmail = filter_var($rawIdentifier, FILTER_VALIDATE_EMAIL) !== false;
+        $user = null;
 
-        $requestedRole = $credentials['role'] ?? null;
-        $normalizedId = strtoupper($rawIdentifier);
-
-        $user = User::with(['role', 'company'])
-            ->whereRaw('UPPER(user_code) = ?', [$normalizedId])
-            ->first();
-
-        // Allow Vendors to sign in directly with Company Vendor ID (e.g. VND-2026-XXXXX)
-        if (! $user) {
-            $company = Company::whereRaw('UPPER(vendor_code) = ?', [$normalizedId])
-                ->where('company_type', 'vendor')
+        if ($isEmail) {
+            // Allow Administration accounts to authenticate via registered email or Login ID;
+            // non-admin accounts authenticate strictly via their assigned Login ID.
+            $candidate = User::with(['role', 'company'])
+                ->whereRaw('LOWER(email) = ?', [strtolower($rawIdentifier)])
                 ->first();
-            if ($company) {
-                $user = User::with(['role', 'company'])
-                    ->where('company_id', $company->id)
-                    ->whereHas('role', fn ($q) => $q->where('name', Role::VENDOR))
-                    ->orderBy('id')
-                    ->first();
-            }
-        }
 
-        if ($user && $user->isSuperAdmin()) {
-            return response()->json([
-                'message' => 'Invalid login ID or password.',
-            ], 422);
+            if ($candidate && $candidate->isSuperAdmin()) {
+                $user = $candidate;
+            }
+        } else {
+            $normalizedId = strtoupper($rawIdentifier);
+
+            $user = User::with(['role', 'company'])
+                ->whereRaw('UPPER(user_code) = ?', [$normalizedId])
+                ->first();
+
+            // Allow Organization accounts to sign in directly with Company Vendor ID
+            if (! $user) {
+                $company = Company::whereRaw('UPPER(vendor_code) = ?', [$normalizedId])
+                    ->where('company_type', 'vendor')
+                    ->first();
+                if ($company) {
+                    $user = User::with(['role', 'company'])
+                        ->where('company_id', $company->id)
+                        ->whereHas('role', fn ($q) => $q->where('name', Role::VENDOR))
+                        ->orderBy('id')
+                        ->first();
+                }
+            }
         }
 
         if (! $user || ! Hash::check($credentials['password'], $user->password)) {
             AuditLogService::record('auth.login_failed', "Failed portal login attempt for {$rawIdentifier}.", null, null, User::class, null, ['identifier' => $rawIdentifier], $request);
             return response()->json([
-                'message' => 'Invalid login ID or password.',
-            ], 422);
-        }
-
-        if ($requestedRole && $user->role?->name !== $requestedRole) {
-            return response()->json([
-                'message' => "This account is registered as {$user->role?->display_name}, not " . ucfirst($requestedRole) . '.',
+                'message' => $isEmail
+                    ? 'Invalid Login ID or password. Please use your assigned Login ID.'
+                    : 'Invalid Login ID or password.',
             ], 422);
         }
 

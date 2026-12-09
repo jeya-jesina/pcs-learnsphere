@@ -458,7 +458,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
                     </td>
                     <td className="px-4 py-3 text-slate-600">
                       {isSuperAdmin && isVendorStud ? (
-                        <span className="text-[11px] italic text-slate-400">Vendor Private</span>
+                        <span className="text-[11px] italic text-slate-400">Not Shared</span>
                       ) : (
                         s.phone || '—'
                       )}

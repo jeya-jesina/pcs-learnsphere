@@ -14,7 +14,6 @@ const lazyPage = (importer, name) =>
   lazy(() => importer().then((m) => ({ default: m[name] })));
 
 const LoginPage = lazyPage(() => import('./pages/auth/LoginPage'), 'LoginPage');
-const AdminLoginPage = lazyPage(() => import('./pages/auth/AdminLoginPage'), 'AdminLoginPage');
 const VendorRegisterPage = lazyPage(() => import('./pages/auth/VendorRegisterPage'), 'VendorRegisterPage');
 const ForgotPasswordPage = lazyPage(() => import('./pages/auth/ForgotPasswordPage'), 'ForgotPasswordPage');
 const SetupPasswordPage = lazyPage(() => import('./pages/auth/SetupPasswordPage'), 'SetupPasswordPage');
@@ -103,7 +102,7 @@ export default function App() {
               <Routes>
                 <Route path="/" element={<RootRedirect />} />
                 <Route path="/login" element={<GuestOnly><LoginPage /></GuestOnly>} />
-                <Route path="/admin/login" element={<GuestOnly><AdminLoginPage /></GuestOnly>} />
+                <Route path="/admin/login" element={<Navigate to="/login" replace />} />
                 <Route path="/register/vendor" element={<GuestOnly><VendorRegisterPage /></GuestOnly>} />
                 <Route path="/forgot-password" element={<GuestOnly><ForgotPasswordPage /></GuestOnly>} />
                 <Route path="/reset-password" element={<GuestOnly><ForgotPasswordPage /></GuestOnly>} />
