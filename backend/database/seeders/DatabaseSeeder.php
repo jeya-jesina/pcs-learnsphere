@@ -44,14 +44,14 @@ class DatabaseSeeder extends Seeder
             'subscription_status' => 'active',
             'subscription_expiry' => now()->addYears(10),
             'status' => 'active',
-            'contact_person' => 'Jesi Pavitha',
+            'contact_person' => 'Pavitha',
             'phone' => '+91 98400 10001',
             'address' => 'Chennai, India',
             'brand_color' => '#11156B',
         ]);
 
         // Primary PCS Super Admin account
-        User::updateOrCreate(['email' => 'jesipcs@gmail.com'], [
+        User::updateOrCreate(['email' => 'admin@gmail.com'], [
             'company_id' => $pcs->id,
             'role_id' => $superAdminRole->id,
             'name' => 'PCS Super Admin',
