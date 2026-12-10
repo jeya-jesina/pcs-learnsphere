@@ -134,10 +134,9 @@ export function SuperAdminDashboard() {
           icon={BookOpen}
         />
         <StatCard
-          title="Attendance & Tasks"
+          title="Attendance"
           value={stats.attendance_rate ?? 0}
           suffix="%"
-          subtitle={`${stats.completed_task_submissions ?? 0} tasks done · Avg marks: ${stats.avg_task_marks ?? 0}`}
           icon={CheckCircle2}
         />
         <StatCard
