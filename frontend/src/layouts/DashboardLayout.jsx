@@ -6,7 +6,6 @@ import {
   BarChart3,
   Bell,
   BookOpen,
-  Building2,
   CalendarClock,
   CheckCheck,
   ChevronDown,
@@ -58,7 +57,6 @@ const NAV_BY_ROLE = {
   ],
   vendor: [
     { label: 'Dashboard', to: '/vendor/dashboard', icon: LayoutDashboard },
-    { label: 'Company Profile', to: '/vendor/company', icon: Building2 },
     { label: 'Students', to: '/vendor/students', icon: GraduationCap },
     { label: 'Platform Course Catalog', to: '/vendor/courses', icon: BookOpen },
     { label: 'Assigned Batches', to: '/vendor/batches', icon: Layers },
