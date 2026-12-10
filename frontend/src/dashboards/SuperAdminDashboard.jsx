@@ -104,6 +104,7 @@ export function SuperAdminDashboard() {
           subtitle={`${stats.total_courses ?? 0} courses · ${stats.total_batches ?? 0} total batches`}
           icon={Layers}
           delay={0}
+          to="/super-admin/courses"
         />
         <StatCard
           title="Organizations"
@@ -111,6 +112,7 @@ export function SuperAdminDashboard() {
           subtitle={`${stats.active_vendors ?? 0} active · ${stats.suspended_vendors ?? 0} suspended`}
           icon={Building2}
           delay={0.05}
+          to="/super-admin/companies"
         />
         <StatCard
           title="Trainers & All Students"
@@ -118,6 +120,7 @@ export function SuperAdminDashboard() {
           subtitle={`${stats.institution_students ?? 0} College/Internship across ${stats.institutions_count ?? 0} groups`}
           icon={Users}
           delay={0.1}
+          to="/super-admin/trainers"
         />
         <StatCard
           title="Pending Authorizations"
@@ -125,6 +128,7 @@ export function SuperAdminDashboard() {
           subtitle={`${stats.pending_vendor_applications ?? 0} organizations · ${stats.pending_class_updates ?? 0} class updates`}
           icon={Share2}
           delay={0.15}
+          to="/super-admin/class-updates"
         />
         <StatCard
           title="Student Progress"
@@ -132,6 +136,7 @@ export function SuperAdminDashboard() {
           suffix="%"
           subtitle={`${stats.completion_rate ?? 0}% completion · ${stats.completed_students ?? 0} completed`}
           icon={BookOpen}
+          to="/super-admin/students"
         />
         <StatCard
           title="Attendance & Tasks"
@@ -139,23 +144,26 @@ export function SuperAdminDashboard() {
           suffix="%"
           subtitle={`${stats.completed_task_submissions ?? 0} tasks done · Avg marks: ${stats.avg_task_marks ?? 0}`}
           icon={CheckCircle2}
+          to="/super-admin/reports"
         />
         <StatCard
           title="Class Schedules"
           value={stats.active_classes ?? 0}
           subtitle={`${upcoming_schedules.length} upcoming sessions`}
           icon={Calendar}
+          to="/super-admin/batches"
         />
         <StatCard
           title="Certificates & Feedback"
           value={`${stats.certificates_issued ?? 0} / ${stats.feedback_submitted ?? 0}`}
           subtitle={`Avg Rating: ${stats.average_course_rating ?? 0} / 5`}
           icon={Award}
+          to="/super-admin/reports"
         />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card className="p-6 lg:col-span-2">
+        <Card to="/super-admin/reports" className="p-6 lg:col-span-2">
           <div className="mb-4 flex items-center justify-between">
             <div>
               <h2 className="font-display text-base font-bold text-[#11156B]">Learners & Batches by Organization</h2>
@@ -185,7 +193,7 @@ export function SuperAdminDashboard() {
           )}
         </Card>
 
-        <Card className="p-6 flex flex-col justify-between">
+        <Card to="/super-admin/class-updates" className="p-6 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
               <h2 className="font-display text-base font-bold text-[#11156B]">Action Queue</h2>
@@ -224,7 +232,7 @@ export function SuperAdminDashboard() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card className="p-6">
+        <Card to="/super-admin/companies" className="p-6">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="font-display text-base font-bold text-[#11156B]">Organizations</h2>
             <Link to="/super-admin/companies" className="text-xs font-semibold text-[#2638A8] hover:underline">
@@ -236,9 +244,10 @@ export function SuperAdminDashboard() {
           ) : (
             <div className="space-y-3">
               {recent_registrations.map((comp) => (
-                <div
+                <Link
                   key={comp.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#EDF1FE] p-3.5 hover:bg-[#F8FAFF]"
+                  to="/super-admin/companies"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#EDF1FE] p-3.5 transition hover:border-[#4F6BED] hover:bg-[#F8FAFF]"
                 >
                   <div>
                     <p className="text-sm font-bold text-[#11156B]">{comp.company_name}</p>
@@ -247,13 +256,13 @@ export function SuperAdminDashboard() {
                     </p>
                   </div>
                   <Badge status={comp.status}>{comp.status}</Badge>
-                </div>
+                </Link>
               ))}
             </div>
           )}
         </Card>
 
-        <Card className="p-6">
+        <Card to="/super-admin/batches" className="p-6">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="font-display text-base font-bold text-[#11156B]">Upcoming Class Schedules</h2>
             <Link to="/super-admin/batches" className="text-xs font-semibold text-[#2638A8] hover:underline">
@@ -265,9 +274,10 @@ export function SuperAdminDashboard() {
           ) : (
             <div className="space-y-3">
               {upcoming_schedules.map((lc) => (
-                <div
+                <Link
                   key={lc.id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-[#EDF1FE] p-3.5"
+                  to={lc.batch_id ? `/super-admin/batches/${lc.batch_id}` : '/super-admin/batches'}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-[#EDF1FE] p-3.5 transition hover:border-[#4F6BED] hover:bg-[#F8FAFF]"
                 >
                   <div className="min-w-0">
                     <p className="truncate text-sm font-bold text-[#11156B]">{lc.title}</p>
@@ -276,7 +286,7 @@ export function SuperAdminDashboard() {
                     </p>
                   </div>
                   <Badge status={lc.status}>{lc.status}</Badge>
-                </div>
+                </Link>
               ))}
             </div>
           )}

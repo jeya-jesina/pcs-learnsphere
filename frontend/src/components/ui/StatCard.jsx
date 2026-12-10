@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useReducedMotion } from 'framer-motion';
 import { Card } from './Card';
 
@@ -23,7 +24,7 @@ function parseNumericStat(value) {
   return { isNumeric: true, num: 0, autoSuffix: '' };
 }
 
-export function StatCard({ title, value, subtitle, icon: Icon, isCurrency = false, suffix = '', delay = 0 }) {
+export function StatCard({ title, value, subtitle, icon: Icon, isCurrency = false, suffix = '', delay = 0, to }) {
   const reduced = useReducedMotion();
   const parsed = parseNumericStat(value);
   const numericValue = parsed.isNumeric ? parsed.num : 0;
@@ -57,8 +58,16 @@ export function StatCard({ title, value, subtitle, icon: Icon, isCurrency = fals
       : `${safeDisplay.toLocaleString('en-IN')}${effectiveSuffix}`;
   }
 
-  return (
-    <Card hover delay={delay} className="p-5">
+  const card = (
+    <Card
+      hover
+      delay={delay}
+      className={`p-5 ${
+        to
+          ? 'cursor-pointer transition-colors hover:border-[#4F6BED]/60 hover:shadow-[0_10px_28px_-8px_rgba(38,56,168,0.16)]'
+          : ''
+      }`}
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">{title}</p>
@@ -66,11 +75,28 @@ export function StatCard({ title, value, subtitle, icon: Icon, isCurrency = fals
           {subtitle && <p className="mt-1 text-xs text-slate-500 truncate">{subtitle}</p>}
         </div>
         {Icon && (
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#2638A8]">
+          <div
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#2638A8] ${
+              to ? 'transition-colors group-hover:bg-[#2638A8] group-hover:text-white' : ''
+            }`}
+          >
             <Icon className="h-5 w-5" />
           </div>
         )}
       </div>
     </Card>
   );
+
+  if (to) {
+    return (
+      <Link
+        to={to}
+        className="group block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2638A8] focus-visible:ring-offset-2"
+      >
+        {card}
+      </Link>
+    );
+  }
+
+  return card;
 }

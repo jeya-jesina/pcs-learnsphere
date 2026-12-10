@@ -117,13 +117,22 @@ export function StudentDashboard() {
       }));
   const primaryCourse = displayCourses[0] || null;
 
+  const primaryDestination = primaryCourse
+    ? `/student/courses/${primaryCourse.id}?mode=learn`
+    : continue_learning
+      ? `/student/courses/${continue_learning.course_id}?mode=learn`
+      : '/student/batches';
+
   return (
     <div className="space-y-6">
       <Breadcrumbs items={[{ label: 'Student Dashboard' }]} />
 
       {/* Personalized Welcome + Profile Snapshot */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <Card className="lg:col-span-8 p-6 sm:p-7 border-[#D8E1FB] bg-gradient-to-br from-[#11156B] via-[#1E2E8E] to-[#2638A8] text-white">
+        <Card
+          to={primaryDestination}
+          className="lg:col-span-8 p-6 sm:p-7 border-[#D8E1FB] bg-gradient-to-br from-[#11156B] via-[#1E2E8E] to-[#2638A8] text-white"
+        >
           <div className="flex flex-col justify-between h-full gap-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
@@ -177,7 +186,7 @@ export function StudentDashboard() {
         </Card>
 
         {/* Student Profile Information Card */}
-        <Card className="lg:col-span-4 p-6 flex flex-col justify-between">
+        <Card to="/profile" className="lg:col-span-4 p-6 flex flex-col justify-between">
           <div>
             <div className="flex items-center gap-3.5">
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#EEF2FF] font-display text-base font-extrabold text-[#11156B]">
@@ -217,6 +226,7 @@ export function StudentDashboard() {
           value={(stats.my_batches ?? 0) || (stats.enrolled_courses ?? 0)}
           subtitle={`${stats.enrolled_courses ?? 0} course(s) · ${stats.completed_courses ?? 0} completed`}
           icon={BookOpen}
+          to="/student/batches"
         />
         <StatCard
           title="Progress & Attendance"
@@ -224,24 +234,30 @@ export function StudentDashboard() {
           suffix="%"
           subtitle={`Attendance: ${stats.attendance_rate ?? 0}% · ${stats.notes_count ?? 0} notes`}
           icon={TrendingUp}
+          to="/student/courses"
         />
         <StatCard
           title="Tasks & Live Classes"
           value={stats.pending_assignments ?? 0}
           subtitle={`${stats.upcoming_classes ?? 0} live class(es) ahead`}
           icon={ClipboardList}
+          to="/student/assessments"
         />
         <StatCard
           title="Earned Certificates"
           value={stats.certificates_count ?? 0}
           subtitle="Verified QR credentials"
           icon={Award}
+          to="/student/certificates"
         />
       </div>
 
       {/* Continue Learning Spotlight */}
       {(primaryCourse || continue_learning) && (
-        <Card className="p-6 border-[#C7D2FE]">
+        <Card
+          to={`/student/courses/${primaryCourse?.id || continue_learning.course_id}`}
+          className="p-6 border-[#C7D2FE]"
+        >
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
             <div className="space-y-2 flex-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -285,7 +301,7 @@ export function StudentDashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left 8 Cols: Enrolled Courses & Recommended Courses */}
         <div className="lg:col-span-8 space-y-6">
-          <Card className="p-6">
+          <Card to="/student/courses" className="p-6">
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <h2 className="font-display text-lg font-bold text-[#11156B]">My Batch Courses & Modules</h2>
@@ -313,7 +329,7 @@ export function StudentDashboard() {
                   const lessonsCount = Number(course.lessons_count || 0);
                   const durationDays = Number(course.duration_days ?? course.total_days ?? 0);
                   return (
-                    <Card key={course.id} hover className="overflow-hidden flex flex-col justify-between">
+                    <Card key={course.id} hover to={`/student/courses/${course.id}`} className="overflow-hidden flex flex-col justify-between">
                       <div>
                         <div className="h-32 bg-gradient-to-br from-[#11156B] via-[#2638A8] to-[#4F6BED] p-4 flex flex-col justify-between text-white">
                           <div className="flex items-center justify-between gap-2">
@@ -356,7 +372,7 @@ export function StudentDashboard() {
           </Card>
 
           {/* Recently Accessed Lessons */}
-          <Card className="p-5">
+          <Card to="/student/courses" className="p-5">
             <div className="mb-3.5 flex items-center justify-between">
               <h2 className="font-display text-base font-bold text-[#11156B]">Recently Accessed Lessons</h2>
               <Clock className="h-4 w-4 text-[#4F6BED]" />
@@ -386,7 +402,7 @@ export function StudentDashboard() {
 
           {/* Recommended Courses */}
           {recommended.length > 0 && (
-            <Card className="p-6">
+            <Card to="/student/courses" className="p-6">
               <div className="mb-4 flex items-center justify-between">
                 <div>
                   <h2 className="font-display text-lg font-bold text-[#11156B]">Recommended Courses</h2>
@@ -420,7 +436,7 @@ export function StudentDashboard() {
 
         {/* Right 4 Cols: Deadlines, Live Classes, Announcements, Certificates */}
         <div className="lg:col-span-4 space-y-6">
-          <Card className="p-5">
+          <Card to="/student/assessments" className="p-5">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-display text-base font-bold text-[#11156B]">Upcoming Deadlines</h2>
               <Link to="/student/assessments" className="text-xs font-semibold text-[#2638A8] hover:underline">
@@ -449,7 +465,7 @@ export function StudentDashboard() {
             )}
           </Card>
 
-          <Card className="p-5">
+          <Card to="/student/live-classes" className="p-5">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-display text-base font-bold text-[#11156B]">Upcoming Live Classes</h2>
               <Link to="/student/live-classes" className="text-xs font-semibold text-[#2638A8] hover:underline">
@@ -461,20 +477,24 @@ export function StudentDashboard() {
             ) : (
               <div className="space-y-2.5">
                 {upcoming_classes.map((cls) => (
-                  <div key={cls.id} className="rounded-xl border border-[#EDF1FE] p-3">
+                  <Link
+                    key={cls.id}
+                    to="/student/live-classes"
+                    className="block rounded-xl border border-[#EDF1FE] p-3 transition hover:border-[#4F6BED] hover:bg-[#F8FAFF]"
+                  >
                     <p className="text-xs font-bold text-[#11156B]">{cls.title}</p>
                     <p className="mt-0.5 text-[11px] text-slate-500">{cls.course?.title}</p>
                     <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#2638A8]">
                       <Video className="h-3.5 w-3.5" />
                       {formatDate(cls.scheduled_at, true)}
                     </p>
-                  </div>
+                  </Link>
                 ))}
               </div>
             )}
           </Card>
 
-          <Card className="p-5">
+          <Card to="/student/batches" className="p-5">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-display text-base font-bold text-[#11156B]">Announcements & Alerts</h2>
               <Bell className="h-4 w-4 text-[#4F6BED]" />
@@ -484,17 +504,21 @@ export function StudentDashboard() {
             ) : (
               <div className="space-y-2.5">
                 {notifications.map((n) => (
-                  <div key={n.id} className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3">
+                  <Link
+                    key={n.id}
+                    to={n.action_url?.startsWith('/') ? n.action_url : '/student/batches'}
+                    className="block rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3 transition hover:border-[#4F6BED]"
+                  >
                     <p className="text-xs font-bold text-[#11156B]">{n.title}</p>
                     <p className="mt-0.5 text-[11px] text-slate-600">{n.message}</p>
-                  </div>
+                  </Link>
                 ))}
               </div>
             )}
           </Card>
 
           {certificates.length > 0 && (
-            <Card className="p-5 bg-[#F8FAFF]">
+            <Card to="/student/certificates" className="p-5 bg-[#F8FAFF]">
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-base font-bold text-[#11156B]">Latest Certificate</h2>
                 <Link to="/student/certificates" className="text-xs font-semibold text-[#2638A8] hover:underline">
