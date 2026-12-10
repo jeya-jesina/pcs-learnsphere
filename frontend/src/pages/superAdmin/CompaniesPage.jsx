@@ -220,13 +220,13 @@ export function CompaniesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Dashboard', to: '/super-admin/dashboard' }, { label: 'Vendors & Applications' }]}
-        title="Vendor Applications & Organizations"
-        subtitle="Verify external institution/company applications, inspect proof documents, issue Vendor IDs, and manage active vendors."
+        breadcrumbs={[{ label: 'Dashboard', to: '/super-admin/dashboard' }, { label: 'Organizations & Applications' }]}
+        title="Organization Applications & Organizations"
+        subtitle="Verify external institution/company applications, inspect proof documents, issue Organization IDs, and manage active organizations."
         actions={
           <Button onClick={() => setCreateOpen(true)}>
             <Plus className="h-4 w-4" />
-            Create Vendor Company
+            Create Organization
           </Button>
         }
       />
@@ -238,7 +238,7 @@ export function CompaniesPage() {
               <MailWarning className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
               <div className="text-xs text-amber-950">
                 <p className="font-bold">
-                  Vendor "{emailBanner.vendorName}" ({emailBanner.vendorCode}) was activated, but credential email to {emailBanner.email} did not send via SMTP ({emailBanner.status}).
+                  Organization "{emailBanner.vendorName}" ({emailBanner.vendorCode}) was activated, but credential email to {emailBanner.email} did not send via SMTP ({emailBanner.status}).
                 </p>
                 <p className="mt-1 text-amber-800">{emailBanner.error}</p>
               </div>
@@ -256,7 +256,7 @@ export function CompaniesPage() {
         activeKey={tab}
         onChange={(k) => { setTab(k); setPage(1); setStatus(''); }}
         items={[
-          { key: 'applications', label: `Vendor Applications (${pendingCount} Pending)` },
+          { key: 'applications', label: `Organization Applications (${pendingCount} Pending)` },
           { key: 'companies', label: `All Organizations (${companies.length})` },
         ]}
       />
@@ -266,7 +266,7 @@ export function CompaniesPage() {
           <div className="sm:col-span-2">
             <Input
               icon={Search}
-              placeholder="Search organization name, Vendor ID, email, contact, or registration no..."
+              placeholder="Search organization name, Organization ID, email, contact, or registration no..."
               value={search}
               onChange={(e) => { setSearch(e.target.value); setPage(1); }}
             />
@@ -283,7 +283,7 @@ export function CompaniesPage() {
 
       {tab === 'applications' ? (
         filteredApplications.length === 0 ? (
-          <EmptyState icon={FileCheck2} title="No vendor applications found" description="External organizations registering via /register/vendor appear here for verification." />
+          <EmptyState icon={FileCheck2} title="No organization applications found" description="External organizations registering via /register/vendor appear here for verification." />
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {filteredApplications.map((app) => (
@@ -291,7 +291,7 @@ export function CompaniesPage() {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone="blue">{app.organization_type || 'Vendor'}</Badge>
+                      <Badge tone="blue">{app.organization_type || 'Organization'}</Badge>
                       {app.vendor_code && <Badge tone="navy">{app.vendor_code}</Badge>}
                     </div>
                     <h3 className="mt-2 font-display text-base font-extrabold text-[#11156B]">{app.company_name}</h3>
@@ -322,7 +322,7 @@ export function CompaniesPage() {
                   {app.status === 'pending' && (
                     <>
                       <Button size="sm" loading={saving} onClick={() => handleApproveApplication(app)}>
-                        <CheckCircle2 className="h-3.5 w-3.5" /> Approve & Issue Vendor ID
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Approve & Issue Organization ID
                       </Button>
                       <Button size="sm" variant="danger" onClick={() => { setRejectTarget(app); setRejectionReason(''); }}>
                         <XCircle className="h-3.5 w-3.5" /> Reject
@@ -342,7 +342,7 @@ export function CompaniesPage() {
             <table className="w-full text-left text-sm">
               <thead className="bg-[#F6F8FC] text-xs font-bold uppercase tracking-wider text-slate-500">
                 <tr>
-                  <th className="px-5 py-3.5">Organization & Vendor ID</th>
+                  <th className="px-5 py-3.5">Organization & ID</th>
                   <th className="px-5 py-3.5">Contact</th>
                   <th className="px-5 py-3.5">Students & Batches</th>
                   <th className="px-5 py-3.5">Status</th>
@@ -405,7 +405,7 @@ export function CompaniesPage() {
         </Card>
       )}
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create Vendor Company" subtitle="Directly provisions an active vendor, generates Vendor ID, and emails setup credentials." maxWidth="max-w-xl">
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create Organization" subtitle="Directly provisions an active organization, generates Organization ID, and emails setup credentials." maxWidth="max-w-xl">
         <form onSubmit={handleCreateVendor} className="space-y-3.5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input label="Company Name" value={form.company_name} onChange={(e) => setForm({ ...form, company_name: e.target.value })} required />
@@ -421,12 +421,12 @@ export function CompaniesPage() {
         </form>
       </Modal>
 
-      <Modal open={Boolean(rejectTarget)} onClose={() => setRejectTarget(null)} title={`Reject Vendor Application — ${rejectTarget?.company_name || ''}`}>
+      <Modal open={Boolean(rejectTarget)} onClose={() => setRejectTarget(null)} title={`Reject Organization Application — ${rejectTarget?.company_name || ''}`}>
         <form onSubmit={handleRejectApplication} className="space-y-3.5">
           <Textarea
             label="Rejection Reason"
             rows={3}
-            placeholder="Explain why the vendor registration was rejected (e.g., incomplete or unreadable proof document)..."
+            placeholder="Explain why the organization registration was rejected (e.g., incomplete or unreadable proof document)..."
             value={rejectionReason}
             onChange={(e) => setRejectionReason(e.target.value)}
             required
@@ -457,7 +457,7 @@ export function CompaniesPage() {
         open={Boolean(confirmAction)}
         onClose={() => setConfirmAction(null)}
         onConfirm={() => handleStatusChange(confirmAction.company.id, confirmAction.nextStatus)}
-        title={`${confirmAction?.label} Vendor Company`}
+        title={`${confirmAction?.label} Organization`}
         message={`Are you sure you want to ${confirmAction?.label?.toLowerCase()} "${confirmAction?.company?.company_name}"?`}
         confirmLabel={confirmAction?.label}
         loading={saving}

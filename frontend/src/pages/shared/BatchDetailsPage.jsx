@@ -1451,7 +1451,7 @@ export function BatchDetailsPage() {
                 </div>
                 <div className="flex items-center gap-2">
                   <Badge tone={c.released_to_student ? 'green' : 'amber'}>
-                    {c.released_to_student ? 'Released to Student' : 'Pending Vendor Share'}
+                    {c.released_to_student ? 'Released to Student' : (user?.role === 'super_admin' ? 'Pending Organization Share' : 'Pending Vendor Share')}
                   </Badge>
                   {user?.role === 'vendor' && !c.released_to_student && (
                     <Button size="sm" onClick={() => shareCertificate(c.id)}>Share with Student</Button>

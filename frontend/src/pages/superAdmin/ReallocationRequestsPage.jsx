@@ -197,7 +197,7 @@ export function ReallocationRequestsPage() {
           )}
 
           <Textarea
-            label="Decision Notes (Sent to Student, Vendor & Affected Trainers)"
+            label="Decision Notes (Sent to Student, Organization & Affected Trainers)"
             rows={3}
             value={resolveForm.admin_notes}
             onChange={(e) => setResolveForm({ ...resolveForm, admin_notes: e.target.value })}

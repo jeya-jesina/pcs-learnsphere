@@ -80,7 +80,7 @@ export function SuperAdminDashboard() {
       <PageHeader
         breadcrumbs={[{ label: 'Super Admin Dashboard' }]}
         title="PCS Super Admin Command Center"
-        subtitle="Platform-wide analytics across Courses, Vendors, Institutions/Internships, Trainers, Batches, Schedules, and Outcomes."
+        subtitle="Platform-wide analytics across Courses, Organizations, Institutions/Internships, Trainers, Batches, Schedules, and Outcomes."
         actions={
           <div className="w-full sm:w-64">
             <Select
@@ -106,7 +106,7 @@ export function SuperAdminDashboard() {
           delay={0}
         />
         <StatCard
-          title="Vendor Companies"
+          title="Organizations"
           value={stats.total_companies ?? 0}
           subtitle={`${stats.active_vendors ?? 0} active · ${stats.suspended_vendors ?? 0} suspended`}
           icon={Building2}
@@ -122,7 +122,7 @@ export function SuperAdminDashboard() {
         <StatCard
           title="Pending Authorizations"
           value={(stats.pending_vendor_applications ?? 0) + (stats.pending_class_updates ?? 0) + (stats.pending_reallocation_requests ?? 0)}
-          subtitle={`${stats.pending_vendor_applications ?? 0} vendors · ${stats.pending_class_updates ?? 0} class updates`}
+          subtitle={`${stats.pending_vendor_applications ?? 0} organizations · ${stats.pending_class_updates ?? 0} class updates`}
           icon={Share2}
           delay={0.15}
         />
@@ -158,8 +158,8 @@ export function SuperAdminDashboard() {
         <Card className="p-6 lg:col-span-2">
           <div className="mb-4 flex items-center justify-between">
             <div>
-              <h2 className="font-display text-base font-bold text-[#11156B]">Learners & Batches by Vendor Company</h2>
-              <p className="text-xs text-slate-500">Active learners, batches, and completions across vendor organizations</p>
+              <h2 className="font-display text-base font-bold text-[#11156B]">Learners & Batches by Organization</h2>
+              <p className="text-xs text-slate-500">Active learners, batches, and completions across organizations</p>
             </div>
             <Link to="/super-admin/reports" className="text-xs font-semibold text-[#2638A8] hover:underline">
               Full Reports →
@@ -167,7 +167,7 @@ export function SuperAdminDashboard() {
           </div>
           {company_chart.length === 0 ? (
             <div className="flex h-68 items-center justify-center rounded-xl border border-dashed border-[#E2E7FB] bg-[#F8FAFF] text-xs text-slate-500">
-              No vendor company activity recorded yet.
+              No organization activity recorded yet.
             </div>
           ) : (
             <div className="h-68">
@@ -191,10 +191,10 @@ export function SuperAdminDashboard() {
               <h2 className="font-display text-base font-bold text-[#11156B]">Action Queue</h2>
               <CheckCircle2 className="h-5 w-5 text-[#4F6BED]" />
             </div>
-            <p className="mt-1 text-xs text-slate-500">Approvals required across Vendors, Daily Classes, Leaves & Reallocations</p>
+            <p className="mt-1 text-xs text-slate-500">Approvals required across Organizations, Daily Classes, Leaves & Reallocations</p>
             <div className="mt-5 space-y-3">
               {[
-                { label: 'Vendor Applications', val: stats.pending_vendor_applications || 0, tone: 'warning', to: '/super-admin/companies' },
+                { label: 'Organization Applications', val: stats.pending_vendor_applications || 0, tone: 'warning', to: '/super-admin/companies' },
                 { label: 'Class Completion Updates', val: stats.pending_class_updates || 0, tone: 'blue', to: '/super-admin/class-updates' },
                 { label: 'Student Reallocations', val: stats.pending_reallocation_requests || 0, tone: 'danger', to: '/super-admin/reallocation-requests' },
                 { label: 'Trainer Leave Requests', val: stats.pending_trainer_leaves || 0, tone: 'slate', to: '/super-admin/batches' },
@@ -232,7 +232,7 @@ export function SuperAdminDashboard() {
             </Link>
           </div>
           {recent_registrations.length === 0 ? (
-            <p className="text-xs text-slate-500 py-4">No vendor registrations yet.</p>
+            <p className="text-xs text-slate-500 py-4">No organization registrations yet.</p>
           ) : (
             <div className="space-y-3">
               {recent_registrations.map((comp) => (
