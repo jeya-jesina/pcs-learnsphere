@@ -188,7 +188,7 @@ export function SuperAdminDashboard() {
         <Card className="p-6 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-base font-bold text-[#11156B]">Super Admin Action Queue</h2>
+              <h2 className="font-display text-base font-bold text-[#11156B]">Action Queue</h2>
               <CheckCircle2 className="h-5 w-5 text-[#4F6BED]" />
             </div>
             <p className="mt-1 text-xs text-slate-500">Approvals required across Vendors, Daily Classes, Leaves & Reallocations</p>
