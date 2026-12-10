@@ -632,7 +632,7 @@ export function InstitutionsPage() {
                       {isCollege ? 'College Management' : 'Institution'}
                     </Badge>
                     <p className="mt-1 font-mono text-[11px] text-[#2638A8]">
-                      {detailItem.vendor_code ? `Vendor ID: ${detailItem.vendor_code}` : detailItem.institution_code}
+                      {detailItem.vendor_code ? `Organization ID: ${detailItem.vendor_code}` : detailItem.institution_code}
                     </p>
                   </div>
                 </div>

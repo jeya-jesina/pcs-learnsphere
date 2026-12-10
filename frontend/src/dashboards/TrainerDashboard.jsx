@@ -88,10 +88,10 @@ export function TrainerDashboard() {
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <StatCard title="Assigned Courses" value={stats.assigned_courses ?? 0} icon={BookOpen} />
-        <StatCard title="Assigned Companies" value={stats.assigned_companies ?? 0} icon={Building2} />
-        <StatCard title="Total Students" value={stats.total_students ?? 0} icon={GraduationCap} />
-        <StatCard title="Pending Evaluations" value={stats.pending_evaluations ?? 0} subtitle={`${stats.upcoming_classes ?? 0} upcoming classes`} icon={ClipboardCheck} />
+        <StatCard title="Assigned Courses" value={stats.assigned_courses ?? 0} icon={BookOpen} to="/trainer/courses" />
+        <StatCard title="Assigned Companies" value={stats.assigned_companies ?? 0} icon={Building2} to="/trainer/batches" />
+        <StatCard title="Total Students" value={stats.total_students ?? 0} icon={GraduationCap} to="/trainer/batches" />
+        <StatCard title="Pending Evaluations" value={stats.pending_evaluations ?? 0} subtitle={`${stats.upcoming_classes ?? 0} upcoming classes`} icon={ClipboardCheck} to="/trainer/assignments" />
       </div>
 
       {courses.length > 0 && (
@@ -112,7 +112,7 @@ export function TrainerDashboard() {
               const lessonsCount = Number(course.lessons_count || 0);
               const durationDays = Number(course.duration_days ?? course.total_days ?? 0);
               return (
-                <Card key={course.id} hover className="overflow-hidden flex flex-col justify-between">
+                <Card key={course.id} hover to={`/trainer/courses/${course.id}`} className="overflow-hidden flex flex-col justify-between">
                   <div>
                     <div className="h-32 bg-gradient-to-br from-[#11156B] via-[#2638A8] to-[#4F6BED] p-4 flex flex-col justify-between text-white">
                       <div className="flex items-center justify-between gap-2">
@@ -153,7 +153,7 @@ export function TrainerDashboard() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card className="p-6 lg:col-span-2">
+        <Card to="/trainer/batches" className="p-6 lg:col-span-2">
           <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Course Completion & Progress Overview</h2>
           {course_progress_chart.length === 0 ? (
             <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-[#E2E7FB] bg-[#F8FAFF] text-xs text-slate-500">
@@ -174,7 +174,7 @@ export function TrainerDashboard() {
           )}
         </Card>
 
-        <Card className="p-6">
+        <Card to="/trainer/live-classes" className="p-6">
           <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Attendance Summary</h2>
           <div className="space-y-3">
             {[
@@ -192,7 +192,7 @@ export function TrainerDashboard() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card className="p-6">
+        <Card to="/trainer/live-classes" className="p-6">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="font-display text-base font-bold text-[#11156B]">Upcoming Live Classes</h2>
             <Link to="/trainer/live-classes" className="text-xs font-semibold text-[#2638A8] hover:underline">Manage →</Link>
@@ -202,7 +202,11 @@ export function TrainerDashboard() {
           ) : (
             <div className="space-y-3">
               {upcoming_classes.map((cls) => (
-                <div key={cls.id} className="rounded-xl border border-[#EDF1FE] p-3.5">
+                <Link
+                  key={cls.id}
+                  to="/trainer/live-classes"
+                  className="block rounded-xl border border-[#EDF1FE] p-3.5 transition hover:border-[#4F6BED] hover:bg-[#F8FAFF]"
+                >
                   <div className="flex items-center justify-between">
                     <p className="text-sm font-bold text-[#11156B]">{cls.title}</p>
                     <Badge status={cls.status}>{cls.status}</Badge>
@@ -210,13 +214,13 @@ export function TrainerDashboard() {
                   <p className="mt-1 text-xs text-slate-500">
                     {cls.company?.company_name} · {cls.course?.title} · {formatDate(cls.scheduled_at, true)}
                   </p>
-                </div>
+                </Link>
               ))}
             </div>
           )}
         </Card>
 
-        <Card className="p-6">
+        <Card to="/trainer/assignments" className="p-6">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="font-display text-base font-bold text-[#11156B]">Pending Task Evaluations</h2>
             <Link to="/trainer/assignments" className="text-xs font-semibold text-[#2638A8] hover:underline">Evaluate →</Link>
@@ -226,13 +230,17 @@ export function TrainerDashboard() {
           ) : (
             <div className="space-y-3">
               {pending_submissions.map((sub) => (
-                <div key={sub.id} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] p-3.5">
+                <Link
+                  key={sub.id}
+                  to="/trainer/assignments"
+                  className="flex items-center justify-between rounded-xl border border-[#EDF1FE] p-3.5 transition hover:border-[#4F6BED] hover:bg-[#F8FAFF]"
+                >
                   <div>
                     <p className="text-sm font-bold text-[#11156B]">{sub.student?.name}</p>
                     <p className="text-xs text-slate-500">{sub.assignment?.title}</p>
                   </div>
                   <Badge status={sub.status}>{sub.status}</Badge>
-                </div>
+                </Link>
               ))}
             </div>
           )}

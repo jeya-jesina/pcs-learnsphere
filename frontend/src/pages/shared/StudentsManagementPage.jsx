@@ -454,7 +454,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
           items={[
             { key: 'all', label: `All Students (${students.length})` },
             { key: 'pcs', label: `PCS Students (${students.filter((s) => s.company?.company_type !== 'vendor').length})` },
-            { key: 'vendor', label: `Vendor Students (${students.filter((s) => s.company?.company_type === 'vendor').length})` },
+            { key: 'vendor', label: `Organization Students (${students.filter((s) => s.company?.company_type === 'vendor').length})` },
           ]}
         />
       )}
@@ -477,7 +477,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
               </Select>
               <Select label="Ownership" value={ownershipFilter} onChange={(e) => { setOwnershipFilter(e.target.value); setPage(1); }}>
                 <option value="">All Student Types</option>
-                <option value="vendor">Vendor Company Students</option>
+                <option value="vendor">Organization Students</option>
                 <option value="institution">College / Internship Students</option>
                 <option value="super_admin_managed">Direct Super Admin Students</option>
               </Select>
@@ -598,7 +598,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
             <Input
               label="Email Address"
               type="email"
-              placeholder={editingStudent && editingStudent.company?.company_type === 'vendor' ? 'Vendor Private' : 'student@college.edu'}
+              placeholder={editingStudent && editingStudent.company?.company_type === 'vendor' ? 'Organization Private' : 'student@college.edu'}
               value={form.email}
               onChange={(e) => updateField('email', e.target.value)}
               error={formErrors.email}
@@ -608,7 +608,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
             <Input
               label="Phone Number"
               type="tel"
-              placeholder={editingStudent && editingStudent.company?.company_type === 'vendor' ? 'Vendor Private' : '+91 98400 12345'}
+              placeholder={editingStudent && editingStudent.company?.company_type === 'vendor' ? 'Organization Private' : '+91 98400 12345'}
               value={form.phone}
               onChange={(e) => updateField('phone', e.target.value)}
               error={formErrors.phone}

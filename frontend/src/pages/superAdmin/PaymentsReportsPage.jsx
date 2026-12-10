@@ -62,7 +62,7 @@ export function PaymentsReportsPage() {
   if (error || !reports) return <ErrorState message={error} onRetry={loadData} />;
 
   const tabs = [
-    { key: 'companies', label: 'Vendors & Institutions' },
+    { key: 'companies', label: 'Organizations & Institutions' },
     { key: 'enrollments', label: `Batch Seats (${reports.enrollment_report?.length || 0})` },
     { key: 'batches', label: `Batches (${reports.batch_report?.length || 0})` },
     { key: 'attendance_tasks', label: 'Attendance & Tasks' },

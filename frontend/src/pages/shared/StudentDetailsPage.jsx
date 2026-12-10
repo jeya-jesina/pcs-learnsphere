@@ -90,8 +90,8 @@ export function StudentDetailsPage() {
               <div><span className="text-slate-500">College Name:</span> <span className="font-semibold">{student.college_name || '—'}</span></div>
               <div><span className="text-slate-500">Degree:</span> <span className="font-semibold">{student.degree || '—'}</span></div>
               <div><span className="text-slate-500">Course Details:</span> <span className="font-semibold text-[#11156B]">{student.course?.title || '—'}</span></div>
-              <div><span className="text-slate-500">Email Address:</span> <span className="font-semibold">{student.email || 'Protected (Vendor Private)'}</span></div>
-              <div><span className="text-slate-500">Phone Number:</span> <span className="font-semibold">{student.phone || 'Protected (Vendor Private)'}</span></div>
+              <div><span className="text-slate-500">Email Address:</span> <span className="font-semibold">{student.email || (isSuperAdmin ? 'Protected (Organization Private)' : 'Protected (Vendor Private)')}</span></div>
+              <div><span className="text-slate-500">Phone Number:</span> <span className="font-semibold">{student.phone || (isSuperAdmin ? 'Protected (Organization Private)' : 'Protected (Vendor Private)')}</span></div>
               <div>
                 <span className="text-slate-500">Purpose of Joining:</span>{' '}
                 {student.purpose_of_joining ? (

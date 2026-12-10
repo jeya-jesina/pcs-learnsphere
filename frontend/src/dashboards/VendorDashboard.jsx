@@ -88,12 +88,14 @@ export function VendorDashboard() {
           value={stats.total_students ?? 0}
           subtitle={`${stats.total_enrollments ?? 0} active batch seats · ${stats.completed_enrollments ?? 0} completed`}
           icon={GraduationCap}
+          to="/vendor/students"
         />
         <StatCard
           title="Assigned Batches"
           value={stats.active_batches ?? 0}
           subtitle={`${stats.total_batches ?? 0} total cohorts managed by PCS`}
           icon={Layers}
+          to="/vendor/batches"
         />
         <StatCard
           title="Catalog Courses & Progress"
@@ -101,6 +103,7 @@ export function VendorDashboard() {
           suffix="%"
           subtitle={`${stats.active_courses ?? 0} platform courses available`}
           icon={BookOpen}
+          to="/vendor/courses"
         />
         <StatCard
           title="Attendance & Certificates"
@@ -108,11 +111,12 @@ export function VendorDashboard() {
           suffix="%"
           subtitle={`${stats.tasks_completed ?? 0} tasks done · ${stats.certificates_issued ?? 0} certs`}
           icon={Award}
+          to="/vendor/reports"
         />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card className="p-6 lg:col-span-2">
+        <Card to="/vendor/courses" className="p-6 lg:col-span-2">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="font-display text-base font-bold text-[#11156B]">Company Learners by Platform Course</h2>
             <Link to="/vendor/courses" className="text-xs font-semibold text-[#2638A8] hover:underline">
@@ -138,7 +142,7 @@ export function VendorDashboard() {
           )}
         </Card>
 
-        <Card className="p-6 flex flex-col justify-between">
+        <Card to="/vendor/reports" className="p-6 flex flex-col justify-between">
           <div>
             <div className="mb-4 flex items-center justify-between">
               <h2 className="font-display text-base font-bold text-[#11156B]">Vendor Delivery & Governance</h2>
@@ -151,10 +155,13 @@ export function VendorDashboard() {
                 <p className="font-bold text-[#11156B]">Authorized Batch & Trainer Allocation</p>
                 <p className="mt-1 text-slate-600">Courses, Batches, and PCS Trainers are managed centrally by PCS Super Admin. Enrolled student batches and live schedules appear automatically.</p>
               </div>
-              <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3 flex items-center justify-between">
+              <Link
+                to="/vendor/reports"
+                className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3 flex items-center justify-between transition hover:border-[#4F6BED]"
+              >
                 <span className="font-semibold text-[#11156B]">Certificates Ready / Issued</span>
                 <Badge tone="blue">{stats.certificates_issued || 0}</Badge>
-              </div>
+              </Link>
             </div>
           </div>
           <div className="mt-4 flex gap-2">
@@ -165,7 +172,7 @@ export function VendorDashboard() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card className="p-6">
+        <Card to="/vendor/courses" className="p-6">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="font-display text-base font-bold text-[#11156B]">Available Super Admin Course Catalog</h2>
             <Link to="/vendor/courses" className="text-xs font-semibold text-[#2638A8] hover:underline">
@@ -193,7 +200,7 @@ export function VendorDashboard() {
           )}
         </Card>
 
-        <Card className="p-6">
+        <Card to="/vendor/batches" className="p-6">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="font-display text-base font-bold text-[#11156B]">Upcoming Batch Schedules</h2>
             <Link to="/vendor/batches" className="text-xs font-semibold text-[#2638A8] hover:underline">
@@ -205,7 +212,11 @@ export function VendorDashboard() {
           ) : (
             <div className="space-y-2.5">
               {upcoming_classes.map((lc) => (
-                <div key={lc.id} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] p-3">
+                <Link
+                  key={lc.id}
+                  to={lc.batch_id ? `/vendor/batches/${lc.batch_id}` : '/vendor/batches'}
+                  className="flex items-center justify-between rounded-xl border border-[#EDF1FE] p-3 transition hover:border-[#4F6BED] hover:bg-[#F8FAFF]"
+                >
                   <div>
                     <p className="text-sm font-bold text-[#11156B]">{lc.title}</p>
                     <p className="text-xs text-slate-500">
@@ -214,14 +225,14 @@ export function VendorDashboard() {
                     </p>
                   </div>
                   <Badge status={lc.status}>{lc.status}</Badge>
-                </div>
+                </Link>
               ))}
             </div>
           )}
         </Card>
       </div>
 
-      <Card className="p-6">
+      <Card to="/vendor/students" className="p-6">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="font-display text-base font-bold text-[#11156B]">Recent Company Students</h2>
           <Link to="/vendor/students" className="text-xs font-semibold text-[#2638A8] hover:underline">
@@ -233,14 +244,18 @@ export function VendorDashboard() {
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {recent_students.map((st) => (
-              <div key={st.id} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] p-3.5">
+              <Link
+                key={st.id}
+                to={`/vendor/students/${st.id}`}
+                className="flex items-center justify-between rounded-xl border border-[#EDF1FE] p-3.5 transition hover:border-[#4F6BED] hover:bg-[#F8FAFF]"
+              >
                 <div className="min-w-0">
                   <p className="truncate text-sm font-bold text-[#11156B]">{st.name}</p>
                   <p className="truncate text-xs font-mono text-[#4F6BED]">{st.user_code}</p>
                   <p className="truncate text-xs text-slate-500">{st.email}</p>
                 </div>
                 <Badge status={st.status}>{st.status}</Badge>
-              </div>
+              </Link>
             ))}
           </div>
         )}
