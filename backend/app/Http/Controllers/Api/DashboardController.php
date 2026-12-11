@@ -307,12 +307,21 @@ class DashboardController extends Controller
         $pendingEnrollmentRequests = (clone $enrollmentsQuery)->whereIn('status', ['pending', 'under_review', 'trainer_required'])->count();
         $totalEnrollments = (clone $enrollmentsQuery)->count();
         $completedStudents = (clone $enrollmentsQuery)->where('status', 'completed')->count();
+        $inProgressEnrollments = (clone $enrollmentsQuery)
+            ->whereIn('status', ['active', 'enrolled', 'in_progress', 'payment_successful'])
+            ->count();
         $overallProgress = (int) round((clone $enrollmentsQuery)->avg('progress_percent') ?? 0);
         $completionRate = $totalEnrollments > 0 ? (int) round(($completedStudents / $totalEnrollments) * 100) : 0;
 
-        $attTotal = Attendance::count();
-        $attPresent = Attendance::whereIn('status', ['present', 'late'])->count();
+        $attQuery = Attendance::when($companyId, fn ($q) => $q->where('company_id', $companyId));
+        $attTotal = (clone $attQuery)->count();
+        $attPresent = (clone $attQuery)->whereIn('status', ['present', 'late'])->count();
         $attendanceRate = $attTotal > 0 ? (int) round(($attPresent / $attTotal) * 100) : 0;
+        $superAdminAttBreakdown = (clone $attQuery)
+            ->selectRaw('status, count(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status')
+            ->all();
 
         $totalTasks = DailyTask::count();
         $completedTaskSubs = DailyTaskSubmission::whereIn('status', ['submitted', 'completed', 'graded', 'reviewed'])->count();
@@ -416,6 +425,19 @@ class DashboardController extends Controller
             ],
             'company_chart' => $companyLearningChart,
             'course_enrollment_chart' => $courseEnrollmentChart,
+            'pie_charts' => [
+                'enrollment_status' => [
+                    ['name' => 'In Progress / Active', 'value' => $inProgressEnrollments],
+                    ['name' => 'Completed', 'value' => $completedStudents],
+                    ['name' => 'Pending Review', 'value' => $pendingEnrollmentRequests],
+                ],
+                'attendance' => $this->formatAttendancePie($superAdminAttBreakdown),
+                'organizations' => [
+                    ['name' => 'Active', 'value' => $activeVendors],
+                    ['name' => 'Pending', 'value' => $pendingVendorApplications],
+                    ['name' => 'Suspended', 'value' => $suspendedVendors],
+                ],
+            ],
         ]);
     }
 
@@ -451,11 +473,19 @@ class DashboardController extends Controller
         $totalEnrollments = Enrollment::where('company_id', $companyId)->count();
         $pendingEnrollmentRequests = Enrollment::where('company_id', $companyId)->whereIn('status', ['pending', 'under_review', 'trainer_required'])->count();
         $completedEnrollments = Enrollment::where('company_id', $companyId)->where('status', 'completed')->count();
+        $inProgressEnrollments = Enrollment::where('company_id', $companyId)
+            ->whereIn('status', ['active', 'enrolled', 'in_progress', 'payment_successful'])
+            ->count();
         $avgCompletion = (int) round(Enrollment::where('company_id', $companyId)->avg('progress_percent') ?? 0);
 
         $companyAttTotal = Attendance::where('company_id', $companyId)->count();
         $companyAttPresent = Attendance::where('company_id', $companyId)->whereIn('status', ['present', 'late'])->count();
         $attendanceRate = $companyAttTotal > 0 ? (int) round(($companyAttPresent / $companyAttTotal) * 100) : 0;
+        $vendorAttBreakdown = Attendance::where('company_id', $companyId)
+            ->selectRaw('status, count(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status')
+            ->all();
 
         $tasksCompleted = DailyTaskSubmission::where('company_id', $companyId)
             ->whereIn('status', ['submitted', 'completed', 'graded', 'reviewed'])
@@ -511,6 +541,14 @@ class DashboardController extends Controller
             'upcoming_classes' => $upcomingClasses,
             'trainer_requests' => $trainerRequests,
             'enrollment_chart' => $enrollmentChart,
+            'pie_charts' => [
+                'enrollment_status' => [
+                    ['name' => 'In Progress / Active', 'value' => $inProgressEnrollments],
+                    ['name' => 'Completed', 'value' => $completedEnrollments],
+                    ['name' => 'Pending Review', 'value' => $pendingEnrollmentRequests],
+                ],
+                'attendance' => $this->formatAttendancePie($vendorAttBreakdown),
+            ],
             'recent_students' => $recentStudents,
         ]);
     }
@@ -800,6 +838,16 @@ class DashboardController extends Controller
         $attTotal = Attendance::where('student_id', $student->id)->whereIn('batch_id', $enrolledBatchIds)->count();
         $attPresent = Attendance::where('student_id', $student->id)->whereIn('batch_id', $enrolledBatchIds)->whereIn('status', ['present', 'late'])->count();
         $attendanceRate = $attTotal > 0 ? (int) round(($attPresent / $attTotal) * 100) : 0;
+        $studentAttBreakdown = Attendance::where('student_id', $student->id)
+            ->whereIn('batch_id', $enrolledBatchIds)
+            ->selectRaw('status, count(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status')
+            ->all();
+        $studentCourseProgressChart = $studentCourses->take(8)->map(fn (array $c) => [
+            'name' => strlen($c['title']) > 18 ? substr($c['title'], 0, 18) . '...' : $c['title'],
+            'progress' => (int) ($c['progress_percent'] ?? 0),
+        ])->values();
 
         $certificates = Certificate::with('course:id,title')
             ->where('user_id', $student->id)
@@ -856,6 +904,31 @@ class DashboardController extends Controller
             'certificates' => $certificates,
             'recent_quiz_attempts' => $quizAttempts,
             'recent_lessons' => $recentLessons,
+            'course_progress_chart' => $studentCourseProgressChart,
+            'pie_charts' => [
+                'attendance' => $this->formatAttendancePie($studentAttBreakdown),
+                'courses' => [
+                    ['name' => 'Completed', 'value' => $enrollments->where('status', 'completed')->count()],
+                    ['name' => 'In Progress', 'value' => $enrollments->where('status', '!=', 'completed')->count()],
+                    ['name' => 'Pending Requests', 'value' => $pendingRequests->count()],
+                ],
+            ],
         ]);
+    }
+
+    /**
+     * Format attendance status counts into chart-ready slice items.
+     *
+     * @param  array<string, int>  $counts
+     * @return array<int, array{name: string, value: int}>
+     */
+    private function formatAttendancePie(array $counts): array
+    {
+        return [
+            ['name' => 'Present', 'value' => (int) ($counts['present'] ?? 0)],
+            ['name' => 'Late', 'value' => (int) ($counts['late'] ?? 0)],
+            ['name' => 'Absent', 'value' => (int) ($counts['absent'] ?? 0)],
+            ['name' => 'Excused / Leave', 'value' => (int) (($counts['excused'] ?? 0) + ($counts['on_leave'] ?? 0) + ($counts['approved_leave'] ?? 0))],
+        ];
     }
 }

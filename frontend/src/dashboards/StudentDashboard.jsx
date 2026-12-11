@@ -22,6 +22,7 @@ import {
   CustomizeCardsModal,
   DisabledCardsEmptyState,
 } from '../components/dashboard/DashboardCardCustomizer';
+import { DashboardChartCard } from '../components/dashboard/DashboardChartCard';
 import { Badge } from '../components/ui/Badge';
 import { Breadcrumbs } from '../components/ui/Breadcrumbs';
 import { Button } from '../components/ui/Button';
@@ -45,6 +46,7 @@ const STUDENT_DASHBOARD_CARDS = [
   { id: 'tasks_live_classes', label: 'Tasks & Live Classes', description: 'Pending tasks and upcoming live sessions.', group: 'Summary Cards', defaultActive: true },
   { id: 'earned_certificates', label: 'Earned Certificates', description: 'Verified QR credentials issued to you.', group: 'Summary Cards', defaultActive: true },
   { id: 'batch_courses', label: 'My Batch Courses & Modules', description: 'Cards for courses and modules in your assigned batch.', group: 'Learning & Schedule', defaultActive: true },
+  { id: 'learning_progress_chart', label: 'Course Progress & Learning Chart', description: 'Customizable chart of your course progress, attendance, and completion split.', group: 'Learning & Schedule', defaultActive: true },
   { id: 'recent_lessons', label: 'Recently Accessed Lessons', description: 'Your recent lesson history.', group: 'Learning & Schedule', defaultActive: true },
   { id: 'recommended_courses', label: 'Recommended Courses', description: 'Additional available courses in the catalog.', group: 'Learning & Schedule', defaultActive: true },
   { id: 'upcoming_deadlines', label: 'Upcoming Deadlines', description: 'Pending assignments and due dates.', group: 'Learning & Schedule', defaultActive: true },
@@ -132,6 +134,8 @@ export function StudentDashboard() {
     pending_assignments = [],
     certificates = [],
     recent_lessons = [],
+    course_progress_chart = [],
+    pie_charts = {},
   } = data;
 
   const displayCourses = courses.length > 0
@@ -162,6 +166,7 @@ export function StudentDashboard() {
     isActive('progress_attendance') ||
     isActive('tasks_live_classes') ||
     isActive('earned_certificates');
+  const showChartsRow = isActive('learning_progress_chart');
   const showLeftCol =
     isActive('batch_courses') ||
     isActive('recent_lessons') ||
@@ -378,6 +383,42 @@ export function StudentDashboard() {
             </Link>
           </div>
         </Card>
+      )}
+
+      {showChartsRow && (
+        <DashboardChartCard
+          storageKey="learnsphere_chart_student_progress"
+          title="Course Progress & Learning Overview"
+          subtitle="Completion progress across your courses, attendance, and learning status"
+          linkTo="/student/courses"
+          linkLabel="My Courses →"
+          cardTo="/student/courses"
+          heightClass="h-60"
+          datasets={[
+            {
+              key: 'course_progress',
+              label: 'Course Progress %',
+              data: course_progress_chart,
+              domain: [0, 100],
+              emptyMessage: 'No enrolled course progress recorded yet.',
+              series: [{ dataKey: 'progress', name: 'Progress %', color: '#2638A8' }],
+            },
+            {
+              key: 'attendance',
+              label: 'Attendance',
+              data: pie_charts.attendance || [],
+              emptyMessage: 'No attendance records recorded yet.',
+              series: [{ dataKey: 'value', name: 'Records', color: '#10B981' }],
+            },
+            {
+              key: 'courses',
+              label: 'Course Status',
+              data: pie_charts.courses || [],
+              emptyMessage: 'No course status data recorded yet.',
+              series: [{ dataKey: 'value', name: 'Courses', color: '#4F6BED' }],
+            },
+          ]}
+        />
       )}
 
       {/* Main Content Grid: Enrolled Courses + Activity Sidebar */}

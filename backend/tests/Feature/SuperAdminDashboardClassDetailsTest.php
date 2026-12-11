@@ -45,6 +45,11 @@ class SuperAdminDashboardClassDetailsTest extends TestCase
                     'batches',
                     'recent_updates',
                 ],
+                'pie_charts' => [
+                    'enrollment_status',
+                    'attendance',
+                    'organizations',
+                ],
             ]);
 
         $classDetails = $response->json('class_details');

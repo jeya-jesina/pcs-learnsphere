@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Award, BookOpen, Calendar, GraduationCap, Layers, Users } from 'lucide-react';
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import toast from 'react-hot-toast';
 import {
   CustomizeCardsButton,
   CustomizeCardsModal,
   DisabledCardsEmptyState,
 } from '../components/dashboard/DashboardCardCustomizer';
+import { DashboardChartCard } from '../components/dashboard/DashboardChartCard';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -55,7 +55,7 @@ const VENDOR_DASHBOARD_CARDS = [
   {
     id: 'enrollment_chart',
     label: 'Company Learners by Platform Course',
-    description: 'Bar chart of enrolled learners across platform courses.',
+    description: 'Customizable chart of enrolled learners across platform courses, enrollments, and attendance.',
     group: 'Additional Organization Cards',
     defaultActive: false,
   },
@@ -142,7 +142,15 @@ export function VendorDashboard() {
   if (loading) return <PageLoader />;
   if (error || !data) return <ErrorState message={error} onRetry={loadData} />;
 
-  const { company, stats = {}, available_courses = [], upcoming_classes = [], enrollment_chart = [], recent_students = [] } = data;
+  const {
+    company,
+    stats = {},
+    available_courses = [],
+    upcoming_classes = [],
+    enrollment_chart = [],
+    pie_charts = {},
+    recent_students = [],
+  } = data;
   const showKpiRow =
     isActive('vendor_students') ||
     isActive('assigned_batches') ||
@@ -230,34 +238,38 @@ export function VendorDashboard() {
       {showChartRow && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {isActive('enrollment_chart') && (
-            <Card
-              to="/vendor/courses"
-              className={`p-6 ${isActive('governance') ? 'lg:col-span-2' : 'lg:col-span-3'}`}
-            >
-              <div className="mb-4 flex items-center justify-between">
-                <h2 className="font-display text-base font-bold text-[#11156B]">Company Learners by Platform Course</h2>
-                <Link to="/vendor/courses" className="text-xs font-semibold text-[#2638A8] hover:underline">
-                  Browse Catalog →
-                </Link>
-              </div>
-              {enrollment_chart.length === 0 ? (
-                <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-[#E2E7FB] bg-[#F8FAFF] text-xs text-slate-500">
-                  No course enrollments recorded yet.
-                </div>
-              ) : (
-                <div className="h-64">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={enrollment_chart}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#E9EDFF" />
-                      <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748B' }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#64748B' }} />
-                      <Tooltip contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }} />
-                      <Bar dataKey="enrollments" name="Enrolled Students" fill="#4F6BED" radius={[8, 8, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-            </Card>
+            <DashboardChartCard
+              storageKey="learnsphere_chart_vendor_enrollment"
+              title="Company Learners by Platform Course"
+              linkTo="/vendor/courses"
+              linkLabel="Browse Catalog →"
+              cardTo="/vendor/courses"
+              className={isActive('governance') ? 'lg:col-span-2' : 'lg:col-span-3'}
+              heightClass="h-64"
+              datasets={[
+                {
+                  key: 'courses',
+                  label: 'By Course',
+                  data: enrollment_chart,
+                  emptyMessage: 'No course enrollments recorded yet.',
+                  series: [{ dataKey: 'enrollments', name: 'Enrolled Students', color: '#4F6BED' }],
+                },
+                {
+                  key: 'enrollment_status',
+                  label: 'Enrollment Status',
+                  data: pie_charts.enrollment_status || [],
+                  emptyMessage: 'No enrollment breakdown recorded yet.',
+                  series: [{ dataKey: 'value', name: 'Enrollments', color: '#2638A8' }],
+                },
+                {
+                  key: 'attendance',
+                  label: 'Attendance',
+                  data: pie_charts.attendance || [],
+                  emptyMessage: 'No attendance data recorded yet.',
+                  series: [{ dataKey: 'value', name: 'Attendance', color: '#10B981' }],
+                },
+              ]}
+            />
           )}
 
           {isActive('governance') && (

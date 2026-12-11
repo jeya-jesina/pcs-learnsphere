@@ -16,13 +16,13 @@ import {
   Users,
   Video,
 } from 'lucide-react';
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import toast from 'react-hot-toast';
 import {
   CustomizeCardsButton,
   CustomizeCardsModal,
   DisabledCardsEmptyState,
 } from '../components/dashboard/DashboardCardCustomizer';
+import { DashboardChartCard } from '../components/dashboard/DashboardChartCard';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -47,7 +47,7 @@ const SUPER_ADMIN_DASHBOARD_CARDS = [
   { id: 'class_schedules', label: 'Class Schedules', description: 'Active live classes and upcoming scheduled sessions.', group: 'Summary Cards', defaultActive: true },
   { id: 'certificates_feedback', label: 'Certificates & Feedback', description: 'Issued certificates and average course feedback rating.', group: 'Summary Cards', defaultActive: true },
   { id: 'class_details', label: 'Class Details', description: 'Live class sessions, batch schedules, trainers, meeting links, topics, and attendance directly on the dashboard.', group: 'Detailed Sections', defaultActive: true },
-  { id: 'company_chart', label: 'Learners & Batches by Organization', description: 'Bar chart of active learners and batches per organization.', group: 'Detailed Sections', defaultActive: true },
+  { id: 'company_chart', label: 'Learners & Batches by Organization', description: 'Customizable chart of active learners, batches, courses, enrollments, and attendance.', group: 'Detailed Sections', defaultActive: true },
   { id: 'action_queue', label: 'Action Queue', description: 'Pending approvals across organizations, classes, leaves, and reallocations.', group: 'Detailed Sections', defaultActive: true },
   { id: 'recent_organizations', label: 'Organizations List', description: 'Recent organization registrations and statuses.', group: 'Detailed Sections', defaultActive: true },
   { id: 'upcoming_schedules', label: 'Upcoming Class Schedules', description: 'Next scheduled live sessions across batches.', group: 'Detailed Sections', defaultActive: true },
@@ -206,6 +206,8 @@ export function SuperAdminDashboard() {
     stats = {},
     recent_registrations = [],
     company_chart = [],
+    course_enrollment_chart = [],
+    pie_charts = {},
     upcoming_schedules = [],
   } = data;
 
@@ -710,38 +712,59 @@ export function SuperAdminDashboard() {
       {showChartRow && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {isActive('company_chart') && (
-            <Card
-              to="/super-admin/reports"
-              className={`p-6 ${isActive('action_queue') ? 'lg:col-span-2' : 'lg:col-span-3'}`}
-            >
-              <div className="mb-4 flex items-center justify-between">
-                <div>
-                  <h2 className="font-display text-base font-bold text-[#11156B]">Learners & Batches by Organization</h2>
-                  <p className="text-xs text-slate-500">Active learners, batches, and completions across organizations</p>
-                </div>
-                <Link to="/super-admin/reports" className="text-xs font-semibold text-[#2638A8] hover:underline">
-                  Full Reports →
-                </Link>
-              </div>
-              {company_chart.length === 0 ? (
-                <div className="flex h-68 items-center justify-center rounded-xl border border-dashed border-[#E2E7FB] bg-[#F8FAFF] text-xs text-slate-500">
-                  No organization activity recorded yet.
-                </div>
-              ) : (
-                <div className="h-68">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={company_chart}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#E9EDFF" />
-                      <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748B' }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#64748B' }} />
-                      <Tooltip contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }} />
-                      <Bar dataKey="learners" name="Active Learners" fill="#2638A8" radius={[8, 8, 0, 0]} />
-                      <Bar dataKey="batches" name="Batches" fill="#4F6BED" radius={[8, 8, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-            </Card>
+            <DashboardChartCard
+              storageKey="learnsphere_chart_super_admin_org"
+              title="Learners & Batches by Organization"
+              subtitle="Active learners, batches, and completions across organizations"
+              linkTo="/super-admin/reports"
+              linkLabel="Full Reports →"
+              cardTo="/super-admin/reports"
+              className={isActive('action_queue') ? 'lg:col-span-2' : 'lg:col-span-3'}
+              datasets={[
+                {
+                  key: 'organizations',
+                  label: 'By Organization',
+                  data: company_chart,
+                  emptyMessage: 'No organization activity recorded yet.',
+                  series: [
+                    { dataKey: 'learners', name: 'Active Learners', color: '#2638A8' },
+                    { dataKey: 'batches', name: 'Batches', color: '#4F6BED' },
+                    { dataKey: 'completed', name: 'Completed', color: '#10B981' },
+                  ],
+                },
+                {
+                  key: 'courses',
+                  label: 'By Course',
+                  data: course_enrollment_chart,
+                  emptyMessage: 'No course enrollment activity recorded yet.',
+                  series: [
+                    { dataKey: 'enrollments', name: 'Enrollments', color: '#2638A8' },
+                    { dataKey: 'avg_progress', name: 'Avg Progress %', color: '#10B981' },
+                  ],
+                },
+                {
+                  key: 'enrollment_status',
+                  label: 'Enrollment Status',
+                  data: pie_charts.enrollment_status || [],
+                  emptyMessage: 'No enrollment data recorded yet.',
+                  series: [{ dataKey: 'value', name: 'Enrollments', color: '#2638A8' }],
+                },
+                {
+                  key: 'attendance',
+                  label: 'Attendance',
+                  data: pie_charts.attendance || [],
+                  emptyMessage: 'No attendance records yet.',
+                  series: [{ dataKey: 'value', name: 'Attendance', color: '#10B981' }],
+                },
+                {
+                  key: 'org_status',
+                  label: 'Organization Status',
+                  data: pie_charts.organizations || [],
+                  emptyMessage: 'No organizations registered yet.',
+                  series: [{ dataKey: 'value', name: 'Organizations', color: '#4F6BED' }],
+                },
+              ]}
+            />
           )}
 
           {isActive('action_queue') && (

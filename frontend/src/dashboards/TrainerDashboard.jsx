@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BookOpen, Building2, ClipboardCheck, GraduationCap, Layers } from 'lucide-react';
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import toast from 'react-hot-toast';
 import {
   CustomizeCardsButton,
   CustomizeCardsModal,
   DisabledCardsEmptyState,
 } from '../components/dashboard/DashboardCardCustomizer';
+import { DashboardChartCard } from '../components/dashboard/DashboardChartCard';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -212,29 +212,45 @@ export function TrainerDashboard() {
       {showChartRow && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {isActive('progress_chart') && (
-            <Card
-              to="/trainer/batches"
-              className={`p-6 ${isActive('attendance_summary') ? 'lg:col-span-2' : 'lg:col-span-3'}`}
-            >
-              <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Course Completion & Progress Overview</h2>
-              {course_progress_chart.length === 0 ? (
-                <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-[#E2E7FB] bg-[#F8FAFF] text-xs text-slate-500">
-                  No batch progress data recorded yet.
-                </div>
-              ) : (
-                <div className="h-64">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={course_progress_chart}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#E9EDFF" />
-                      <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748B' }} />
-                      <YAxis domain={[0, 100]} tick={{ fontSize: 12, fill: '#64748B' }} />
-                      <Tooltip contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }} />
-                      <Bar dataKey="progress" name="Avg Progress %" fill="#2638A8" radius={[8, 8, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-            </Card>
+            <DashboardChartCard
+              storageKey="learnsphere_chart_trainer_progress"
+              title="Course Completion & Progress Overview"
+              subtitle="Batch progress, student distribution, and attendance summary"
+              linkTo="/trainer/batches"
+              linkLabel="Batches →"
+              cardTo="/trainer/batches"
+              className={isActive('attendance_summary') ? 'lg:col-span-2' : 'lg:col-span-3'}
+              heightClass="h-64"
+              datasets={[
+                {
+                  key: 'batch_progress',
+                  label: 'Batch Progress %',
+                  data: course_progress_chart,
+                  domain: [0, 100],
+                  emptyMessage: 'No batch progress data recorded yet.',
+                  series: [{ dataKey: 'progress', name: 'Avg Progress %', color: '#2638A8' }],
+                },
+                {
+                  key: 'batch_students',
+                  label: 'Batch Students',
+                  data: course_progress_chart,
+                  emptyMessage: 'No batch students recorded yet.',
+                  series: [{ dataKey: 'students', name: 'Students', color: '#4F6BED' }],
+                },
+                {
+                  key: 'attendance',
+                  label: 'Attendance',
+                  data: [
+                    { name: 'Present', value: attendance_overview?.present ?? 0 },
+                    { name: 'Late', value: attendance_overview?.late ?? 0 },
+                    { name: 'Absent', value: attendance_overview?.absent ?? 0 },
+                    { name: 'Excused / Leave', value: attendance_overview?.excused ?? 0 },
+                  ],
+                  emptyMessage: 'No attendance records marked yet.',
+                  series: [{ dataKey: 'value', name: 'Records', color: '#10B981' }],
+                },
+              ]}
+            />
           )}
 
           {isActive('attendance_summary') && (

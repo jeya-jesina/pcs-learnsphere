@@ -471,7 +471,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
           </div>
           {isSuperAdmin && (
             <>
-              <Select label="All Companies" value={companyFilter} onChange={(e) => { setCompanyFilter(e.target.value); setPage(1); }}>
+              <Select aria-label="All Companies" value={companyFilter} onChange={(e) => { setCompanyFilter(e.target.value); setPage(1); }}>
                 <option value="">All Companies</option>
                 {companies.map((c) => <option key={c.id} value={c.id}>{c.company_name}</option>)}
               </Select>
