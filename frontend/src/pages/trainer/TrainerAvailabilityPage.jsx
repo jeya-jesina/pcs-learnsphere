@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { CalendarClock, CheckCircle2, Plus, Trash2, XCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
@@ -7,11 +7,13 @@ import { Card } from '../../components/ui/Card';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
+import { FilterBar } from '../../components/ui/FilterBar';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { Tabs } from '../../components/ui/Tabs';
 import api from '../../services/api';
+import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
 export function TrainerAvailabilityPage() {
@@ -20,6 +22,9 @@ export function TrainerAvailabilityPage() {
   const [studentLeaves, setStudentLeaves] = useState([]);
   const [trainerLeaves, setTrainerLeaves] = useState([]);
   const [batches, setBatches] = useState([]);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [batchFilter, setBatchFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -113,6 +118,42 @@ export function TrainerAvailabilityPage() {
     }
   };
 
+  const batchOptions = useMemo(
+    () => extractUniqueOptions(batches, (b) => b.id, (b) => b.name),
+    [batches]
+  );
+
+  const slotStatusOptions = useMemo(
+    () => extractUniqueOptions(slots, (s) => s.status),
+    [slots]
+  );
+
+  const filteredStudentLeaves = useMemo(() => {
+    return studentLeaves.filter((l) => {
+      if (statusFilter && l.status !== statusFilter) return false;
+      if (batchFilter && String(l.batch?.id ?? l.batch_id ?? '') !== String(batchFilter)) return false;
+      return matchesSearch(
+        [l.student?.name, l.student?.user_code, l.batch?.name, l.reason],
+        search
+      );
+    });
+  }, [studentLeaves, statusFilter, batchFilter, search]);
+
+  const filteredTrainerLeaves = useMemo(() => {
+    return trainerLeaves.filter((tl) => {
+      if (statusFilter && tl.status !== statusFilter) return false;
+      if (batchFilter && String(tl.batch?.id ?? tl.batch_id ?? '') !== String(batchFilter)) return false;
+      return matchesSearch([tl.reason, tl.batch?.name], search);
+    });
+  }, [trainerLeaves, statusFilter, batchFilter, search]);
+
+  const filteredSlots = useMemo(() => {
+    return slots.filter((slot) => {
+      if (statusFilter && slot.status !== statusFilter) return false;
+      return matchesSearch([slot.notes, slot.available_from, slot.available_to, slot.status], search);
+    });
+  }, [slots, statusFilter, search]);
+
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadData} />;
 
@@ -122,6 +163,12 @@ export function TrainerAvailabilityPage() {
     { key: 'availability', label: `Training Availability (${slots.length})` },
   ];
 
+  const handleTabChange = (nextTab) => {
+    setTab(nextTab);
+    setStatusFilter('');
+    setBatchFilter('');
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -130,15 +177,65 @@ export function TrainerAvailabilityPage() {
         subtitle="Approve or reject batch student leave requests, apply for trainer leave, and publish open teaching windows."
       />
 
-      <Tabs items={tabs} activeKey={tab} onChange={setTab} />
+      <Tabs items={tabs} activeKey={tab} onChange={handleTabChange} />
+
+      <FilterBar
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder={
+          tab === 'student_leaves'
+            ? 'Search student, ID, batch, or leave reason...'
+            : tab === 'trainer_leave'
+            ? 'Search leave reason or batch...'
+            : 'Search availability notes or dates...'
+        }
+        selects={[
+          ...(tab !== 'availability'
+            ? [{
+                key: 'batch',
+                value: batchFilter,
+                onChange: setBatchFilter,
+                allLabel: 'All Batches',
+                options: batchOptions,
+              }]
+            : []),
+          {
+            key: 'status',
+            value: statusFilter,
+            onChange: setStatusFilter,
+            allLabel: 'All Statuses',
+            options:
+              tab === 'availability'
+                ? slotStatusOptions
+                : [
+                    { value: 'pending', label: 'Pending' },
+                    { value: 'approved', label: 'Approved' },
+                    { value: 'rejected', label: 'Rejected' },
+                  ],
+          },
+        ]}
+        onClear={() => {
+          setSearch('');
+          setStatusFilter('');
+          setBatchFilter('');
+        }}
+      />
 
       {tab === 'student_leaves' && (
         <Card className="p-5 space-y-3">
-          {studentLeaves.length === 0 ? (
-            <EmptyState icon={CalendarClock} title="No student leave requests" description="Leave requests submitted by students in your batches appear here." />
+          {filteredStudentLeaves.length === 0 ? (
+            <EmptyState
+              icon={CalendarClock}
+              title={studentLeaves.length === 0 ? 'No student leave requests' : 'No matching leave requests'}
+              description={
+                studentLeaves.length === 0
+                  ? 'Leave requests submitted by students in your batches appear here.'
+                  : 'Try adjusting your search or filter criteria.'
+              }
+            />
           ) : (
             <div className="divide-y divide-[#EDF1FE]">
-              {studentLeaves.map((l) => (
+              {filteredStudentLeaves.map((l) => (
                 <div key={l.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div>
                     <p className="font-bold text-[#11156B]">{l.student?.name} ({l.student?.user_code}) · {l.batch?.name}</p>
@@ -182,11 +279,15 @@ export function TrainerAvailabilityPage() {
 
           <Card className="p-6 lg:col-span-2 space-y-3">
             <h2 className="font-display text-base font-bold text-[#11156B]">My Submitted Leave Requests</h2>
-            {trainerLeaves.length === 0 ? (
-              <p className="text-xs text-slate-500">No trainer leave requests submitted yet.</p>
+            {filteredTrainerLeaves.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                {trainerLeaves.length === 0
+                  ? 'No trainer leave requests submitted yet.'
+                  : 'No matching trainer leave requests.'}
+              </p>
             ) : (
               <div className="divide-y divide-[#EDF1FE]">
-                {trainerLeaves.map((tl) => (
+                {filteredTrainerLeaves.map((tl) => (
                   <div key={tl.id} className="py-3 flex items-center justify-between text-xs">
                     <div>
                       <p className="font-bold text-[#11156B]">{formatDate(tl.from_date)} to {formatDate(tl.to_date)} {tl.batch ? `· ${tl.batch.name}` : ''}</p>
@@ -219,11 +320,15 @@ export function TrainerAvailabilityPage() {
 
           <Card className="p-6 lg:col-span-2">
             <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Published Availability Slots</h2>
-            {slots.length === 0 ? (
-              <EmptyState icon={CalendarClock} title="No availability windows" description="Publish your free training windows." />
+            {filteredSlots.length === 0 ? (
+              <EmptyState
+                icon={CalendarClock}
+                title={slots.length === 0 ? 'No availability windows' : 'No matching availability slots'}
+                description={slots.length === 0 ? 'Publish your free training windows.' : 'Try adjusting your search or filter criteria.'}
+              />
             ) : (
               <div className="space-y-3">
-                {slots.map((slot) => (
+                {filteredSlots.map((slot) => (
                   <div key={slot.id} className="flex items-center justify-between gap-3 rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3.5 text-xs">
                     <div>
                       <div className="flex items-center gap-2">

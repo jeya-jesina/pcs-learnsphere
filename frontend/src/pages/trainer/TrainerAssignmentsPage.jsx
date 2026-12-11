@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, ListTodo, Plus } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
@@ -6,17 +6,23 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
+import { FilterBar } from '../../components/ui/FilterBar';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
+import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
 export function TrainerAssignmentsPage() {
   const [tasks, setTasks] = useState([]);
   const [courses, setCourses] = useState([]);
   const [batches, setBatches] = useState([]);
+  const [search, setSearch] = useState('');
+  const [courseFilter, setCourseFilter] = useState('');
+  const [typeFilter, setTypeFilter] = useState('');
+  const [reviewFilter, setReviewFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -113,6 +119,35 @@ export function TrainerAssignmentsPage() {
     }
   };
 
+  const courseOptions = useMemo(
+    () => extractUniqueOptions(tasks, (t) => t.course?.id ?? t.course_id, (t) => t.course?.title),
+    [tasks]
+  );
+
+  const typeOptions = useMemo(
+    () => extractUniqueOptions(tasks, (t) => t.submission_type),
+    [tasks]
+  );
+
+  const filteredTasks = useMemo(() => {
+    return tasks.filter((t) => {
+      if (courseFilter && String(t.course?.id ?? t.course_id ?? '') !== String(courseFilter)) return false;
+      if (typeFilter && t.submission_type !== typeFilter) return false;
+      const subs = t.submissions || [];
+      if (reviewFilter === 'pending_review' && !subs.some((s) => s.marks === null || s.marks === undefined)) {
+        return false;
+      }
+      if (reviewFilter === 'graded' && (subs.length === 0 || subs.some((s) => s.marks === null || s.marks === undefined))) {
+        return false;
+      }
+      if (reviewFilter === 'no_submissions' && subs.length > 0) return false;
+      return matchesSearch(
+        [t.title, t.description, t.course?.title, ...subs.map((s) => s.student?.name)],
+        search
+      );
+    });
+  }, [tasks, courseFilter, typeFilter, reviewFilter, search]);
+
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadData} />;
 
@@ -130,11 +165,63 @@ export function TrainerAssignmentsPage() {
         }
       />
 
-      {tasks.length === 0 ? (
-        <EmptyState icon={ListTodo} title="No tasks published yet" description="Create tasks to track day-to-day learner practice." action={<Button onClick={() => setCreateTaskOpen(true)}><Plus className="h-4 w-4" />New Task</Button>} />
+      {tasks.length > 0 && (
+        <FilterBar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search task title, description, course, or student..."
+          selects={[
+            {
+              key: 'course',
+              value: courseFilter,
+              onChange: setCourseFilter,
+              allLabel: 'All Courses',
+              options: courseOptions,
+            },
+            {
+              key: 'type',
+              value: typeFilter,
+              onChange: setTypeFilter,
+              allLabel: 'All Types',
+              options: typeOptions,
+            },
+            {
+              key: 'review',
+              value: reviewFilter,
+              onChange: setReviewFilter,
+              allLabel: 'All Submission States',
+              options: [
+                { value: 'pending_review', label: 'Has Pending Grading' },
+                { value: 'graded', label: 'All Graded' },
+                { value: 'no_submissions', label: 'No Submissions' },
+              ],
+            },
+          ]}
+          resultCount={filteredTasks.length}
+          totalCount={tasks.length}
+          onClear={() => {
+            setSearch('');
+            setCourseFilter('');
+            setTypeFilter('');
+            setReviewFilter('');
+          }}
+        />
+      )}
+
+      {filteredTasks.length === 0 ? (
+        <EmptyState
+          icon={ListTodo}
+          title={tasks.length === 0 ? 'No tasks published yet' : 'No matching tasks'}
+          description={
+            tasks.length === 0
+              ? 'Create tasks to track day-to-day learner practice.'
+              : 'Try adjusting your search or filter criteria.'
+          }
+          action={tasks.length === 0 && <Button onClick={() => setCreateTaskOpen(true)}><Plus className="h-4 w-4" />New Task</Button>}
+        />
       ) : (
         <div className="space-y-5">
-          {tasks.map((t) => (
+          {filteredTasks.map((t) => (
             <Card key={t.id} className="p-6 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>

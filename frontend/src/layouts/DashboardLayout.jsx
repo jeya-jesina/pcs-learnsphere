@@ -22,7 +22,6 @@ import {
   Mail,
   Menu,
   MessageSquare,
-  Settings,
   Share2,
   Shield,
   ShieldCheck,
@@ -53,7 +52,6 @@ const NAV_BY_ROLE = {
     { label: 'Reports & Analytics', to: '/super-admin/reports', icon: BarChart3 },
     { label: 'Email Delivery Logs', to: '/super-admin/emails', icon: Mail },
     { label: 'Audit Logs', to: '/super-admin/audit-logs', icon: ShieldCheck },
-    { label: 'Categories & Settings', to: '/super-admin/settings', icon: Settings },
   ],
   vendor: [
     { label: 'Dashboard', to: '/vendor/dashboard', icon: LayoutDashboard },

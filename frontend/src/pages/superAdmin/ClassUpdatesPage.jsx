@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, ClipboardCheck, RotateCcw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
@@ -6,16 +6,21 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
+import { FilterBar } from '../../components/ui/FilterBar';
 import { Select, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
+import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
 export function ClassUpdatesPage() {
   const [updates, setUpdates] = useState([]);
   const [filter, setFilter] = useState('');
+  const [search, setSearch] = useState('');
+  const [batchFilter, setBatchFilter] = useState('');
+  const [courseFilter, setCourseFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [reviewModal, setReviewModal] = useState(null);
@@ -79,6 +84,35 @@ export function ClassUpdatesPage() {
     }
   };
 
+  const batchOptions = useMemo(
+    () => extractUniqueOptions(updates, (u) => u.batch?.id, (u) => u.batch?.name),
+    [updates]
+  );
+
+  const courseOptions = useMemo(
+    () => extractUniqueOptions(updates, (u) => u.course?.id, (u) => u.course?.title),
+    [updates]
+  );
+
+  const filteredUpdates = useMemo(() => {
+    return updates.filter((upd) => {
+      if (batchFilter && String(upd.batch?.id || '') !== String(batchFilter)) return false;
+      if (courseFilter && String(upd.course?.id || '') !== String(courseFilter)) return false;
+      return matchesSearch(
+        [
+          upd.topic_covered,
+          upd.class_summary,
+          upd.trainer?.name,
+          upd.trainer?.user_code,
+          upd.batch?.name,
+          upd.batch?.batch_code,
+          upd.course?.title,
+        ],
+        search
+      );
+    });
+  }, [updates, batchFilter, courseFilter, search]);
+
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadUpdates} />;
 
@@ -100,15 +134,51 @@ export function ClassUpdatesPage() {
         }
       />
 
-      {updates.length === 0 ? (
+      {updates.length > 0 && (
+        <FilterBar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search topic, trainer, batch, or summary..."
+          selects={[
+            {
+              key: 'course',
+              value: courseFilter,
+              onChange: setCourseFilter,
+              allLabel: 'All Courses',
+              options: courseOptions,
+            },
+            {
+              key: 'batch',
+              value: batchFilter,
+              onChange: setBatchFilter,
+              allLabel: 'All Batches',
+              options: batchOptions,
+            },
+          ]}
+          resultCount={filteredUpdates.length}
+          totalCount={updates.length}
+          onClear={() => {
+            setSearch('');
+            setCourseFilter('');
+            setBatchFilter('');
+            setFilter('');
+          }}
+        />
+      )}
+
+      {filteredUpdates.length === 0 ? (
         <EmptyState
           icon={ClipboardCheck}
-          title="No class completion updates yet"
-          description="Trainer reports submitted after weekend classes appear here for authorization."
+          title={updates.length === 0 ? 'No class completion updates yet' : 'No matching class updates'}
+          description={
+            updates.length === 0
+              ? 'Trainer reports submitted after weekend classes appear here for authorization.'
+              : 'Try adjusting your search or filter criteria.'
+          }
         />
       ) : (
         <div className="space-y-4">
-          {updates.map((upd) => (
+          {filteredUpdates.map((upd) => (
             <Card key={upd.id} className="p-5 space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>

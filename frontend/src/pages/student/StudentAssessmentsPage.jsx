@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ListTodo, Send } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
@@ -6,15 +6,20 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
+import { FilterBar } from '../../components/ui/FilterBar';
 import { Input, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
+import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
 export function StudentAssessmentsPage() {
   const [tasks, setTasks] = useState([]);
+  const [search, setSearch] = useState('');
+  const [courseFilter, setCourseFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -64,6 +69,20 @@ export function StudentAssessmentsPage() {
     }
   };
 
+  const courseOptions = useMemo(
+    () => extractUniqueOptions(tasks, (t) => t.course?.id ?? t.course_id, (t) => t.course?.title),
+    [tasks]
+  );
+
+  const filteredTasks = useMemo(() => {
+    return tasks.filter((t) => {
+      if (courseFilter && String(t.course?.id ?? t.course_id ?? '') !== String(courseFilter)) return false;
+      const subStatus = t.my_submission?.status || 'pending';
+      if (statusFilter && subStatus !== statusFilter) return false;
+      return matchesSearch([t.title, t.description, t.course?.title], search);
+    });
+  }, [tasks, courseFilter, statusFilter, search]);
+
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadData} />;
 
@@ -75,16 +94,61 @@ export function StudentAssessmentsPage() {
         subtitle="Complete guided tasks and submit your work for trainer evaluation."
       />
 
+      {tasks.length > 0 && (
+        <FilterBar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search task title, description, or course..."
+          selects={[
+            {
+              key: 'course',
+              value: courseFilter,
+              onChange: setCourseFilter,
+              allLabel: 'All Courses',
+              options: courseOptions,
+            },
+            {
+              key: 'status',
+              value: statusFilter,
+              onChange: setStatusFilter,
+              allLabel: 'All Submission Statuses',
+              options: [
+                { value: 'pending', label: 'Pending' },
+                { value: 'submitted', label: 'Submitted' },
+                { value: 'graded', label: 'Graded' },
+                { value: 'reviewed', label: 'Reviewed' },
+                { value: 'resubmit', label: 'Resubmit Requested' },
+              ],
+            },
+          ]}
+          resultCount={filteredTasks.length}
+          totalCount={tasks.length}
+          onClear={() => {
+            setSearch('');
+            setCourseFilter('');
+            setStatusFilter('');
+          }}
+        />
+      )}
+
       {/* Tasks */}
       <div className="space-y-3">
         <h2 className="font-display text-base font-bold text-[#11156B] flex items-center gap-2">
-          <ListTodo className="h-4 w-4 text-[#2638A8]" /> Tasks ({tasks.length})
+          <ListTodo className="h-4 w-4 text-[#2638A8]" /> Tasks ({filteredTasks.length})
         </h2>
-        {tasks.length === 0 ? (
-          <EmptyState icon={ListTodo} title="No tasks assigned yet" description="Tasks posted by your trainers will appear here." />
+        {filteredTasks.length === 0 ? (
+          <EmptyState
+            icon={ListTodo}
+            title={tasks.length === 0 ? 'No tasks assigned yet' : 'No matching tasks'}
+            description={
+              tasks.length === 0
+                ? 'Tasks posted by your trainers will appear here.'
+                : 'Try adjusting your search or filter criteria.'
+            }
+          />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {tasks.map((t) => {
+            {filteredTasks.map((t) => {
               const sub = t.my_submission;
               return (
                 <Card key={t.id} hover className="p-5 space-y-3">

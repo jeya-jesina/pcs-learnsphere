@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, ClipboardCheck, Clock, ExternalLink, Eye, Lock, Video } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
@@ -6,16 +6,22 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
+import { FilterBar } from '../../components/ui/FilterBar';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
+import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
 export function TrainerLiveClassesPage() {
   const [classes, setClasses] = useState([]);
   const [classUpdates, setClassUpdates] = useState([]);
+  const [search, setSearch] = useState('');
+  const [batchFilter, setBatchFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [platformFilter, setPlatformFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -160,6 +166,46 @@ export function TrainerLiveClassesPage() {
     }
   };
 
+  const batchOptions = useMemo(
+    () => extractUniqueOptions(classes, (c) => c.batch?.id ?? c.batch_id, (c) => c.batch?.name),
+    [classes]
+  );
+
+  const filteredClasses = useMemo(() => {
+    return classes.filter((cls) => {
+      if (batchFilter && String(cls.batch?.id ?? cls.batch_id ?? '') !== String(batchFilter)) return false;
+      if (platformFilter && cls.platform !== platformFilter) return false;
+      if (statusFilter) {
+        const accessState = cls.access_state?.state || '';
+        const meetingStatus = cls.access_state?.meeting_status || '';
+        if (statusFilter === 'active' && meetingStatus !== 'active' && cls.status !== 'live') return false;
+        if (statusFilter === 'scheduled' && !['scheduled', 'upcoming'].includes(accessState) && cls.status !== 'scheduled' && cls.status !== 'rescheduled') return false;
+        if (statusFilter === 'completed' && cls.status !== 'completed') return false;
+        if (statusFilter === 'cancelled' && !['cancelled', 'holiday'].includes(cls.status)) return false;
+      }
+      return matchesSearch(
+        [
+          cls.title,
+          cls.current_topic_title,
+          cls.category_name,
+          cls.current_module_title,
+          cls.course?.title,
+          cls.batch?.name,
+          cls.batch?.batch_code,
+          ...(cls.current_topics || []),
+        ],
+        search
+      );
+    });
+  }, [classes, batchFilter, platformFilter, statusFilter, search]);
+
+  const filteredUpdates = useMemo(() => {
+    return classUpdates.filter((u) => {
+      if (batchFilter && String(u.batch?.id ?? u.batch_id ?? '') !== String(batchFilter)) return false;
+      return matchesSearch([u.topic_covered, u.class_summary, u.batch?.name, u.course?.title], search);
+    });
+  }, [classUpdates, batchFilter, search]);
+
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadData} />;
 
@@ -171,15 +217,66 @@ export function TrainerLiveClassesPage() {
         subtitle="Conduct scheduled category classes, record attendance (Student Name & ID), upload Day & Topic notes/documents (view-only for students), and share summaries."
       />
 
-      {classes.length === 0 ? (
+      {(classes.length > 0 || classUpdates.length > 0) && (
+        <FilterBar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search topic, module, course, or batch..."
+          selects={[
+            {
+              key: 'batch',
+              value: batchFilter,
+              onChange: setBatchFilter,
+              allLabel: 'All Batches',
+              options: batchOptions,
+            },
+            {
+              key: 'status',
+              value: statusFilter,
+              onChange: setStatusFilter,
+              allLabel: 'All Statuses',
+              options: [
+                { value: 'active', label: 'Active / Live' },
+                { value: 'scheduled', label: 'Scheduled / Upcoming' },
+                { value: 'completed', label: 'Completed' },
+                { value: 'cancelled', label: 'Cancelled / Holiday' },
+              ],
+            },
+            {
+              key: 'platform',
+              value: platformFilter,
+              onChange: setPlatformFilter,
+              allLabel: 'All Platforms',
+              options: [
+                { value: 'zoom', label: 'Zoom' },
+                { value: 'google_meet', label: 'Google Meet' },
+              ],
+            },
+          ]}
+          resultCount={filteredClasses.length}
+          totalCount={classes.length}
+          onClear={() => {
+            setSearch('');
+            setBatchFilter('');
+            setStatusFilter('');
+            setPlatformFilter('');
+          }}
+        />
+      )}
+
+      {filteredClasses.length === 0 ? (
         <EmptyState
           icon={Video}
-          title="No scheduled classes assigned"
-          description="Classes scheduled by PCS Super Admin for your assigned batches will appear here."
+          title={classes.length === 0 ? 'No scheduled classes assigned' : 'No matching live classes'}
+          description={
+            classes.length === 0
+              ? 'Classes scheduled by PCS Super Admin for your assigned batches will appear here.'
+              : 'Try adjusting your search or filter criteria.'
+          }
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {classes.map((cls) => {
+          {filteredClasses.map((cls) => {
             const updateRec = classUpdates.find((u) => Number(u.live_class_id) === Number(cls.id));
             const access = cls.access_state || {};
             const canJoin = Boolean(access.can_join && cls.meeting_url);
@@ -273,13 +370,13 @@ export function TrainerLiveClassesPage() {
         </div>
       )}
 
-      {classUpdates.length > 0 && (
+      {filteredUpdates.length > 0 && (
         <Card className="p-5 space-y-3">
           <h3 className="font-bold text-[#11156B] flex items-center gap-2">
             <ClipboardCheck className="h-4 w-4 text-[#2638A8]" /> Submitted Class Completion Updates
           </h3>
           <div className="divide-y divide-[#EDF1FE] text-xs">
-            {classUpdates.map((u) => (
+            {filteredUpdates.map((u) => (
               <div key={u.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="font-bold text-[#11156B]">

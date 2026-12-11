@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Building2, Calendar, Edit3, Eye, Layers, Plus, Trash2, UserPlus, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -8,6 +8,7 @@ import { Card } from '../../components/ui/Card';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
+import { FilterBar } from '../../components/ui/FilterBar';
 import { Input, Select } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
@@ -15,6 +16,7 @@ import { ProgressBar } from '../../components/ui/ProgressBar';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
+import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
 const WEEK_DAYS = [
@@ -73,6 +75,10 @@ export function BatchesPage() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [studentSearch, setStudentSearch] = useState('');
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [typeFilter, setTypeFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
   const [saving, setSaving] = useState(false);
 
   const [form, setForm] = useState(() => buildDefaultForm());
@@ -268,6 +274,39 @@ export function BatchesPage() {
     return true;
   });
 
+  const categoryOptions = useMemo(
+    () =>
+      extractUniqueOptions(
+        batches,
+        (b) => b.course?.category?.id ?? b.course?.category_id,
+        (b) => b.course?.category?.name
+      ),
+    [batches]
+  );
+
+  const filteredBatches = useMemo(() => {
+    return batches.filter((b) => {
+      if (categoryFilter && String(b.course?.category?.id ?? b.course?.category_id ?? '') !== String(categoryFilter)) {
+        return false;
+      }
+      if (typeFilter && b.batch_type !== typeFilter) return false;
+      if (statusFilter && b.status !== statusFilter) return false;
+      return matchesSearch(
+        [
+          b.name,
+          b.batch_code,
+          b.course?.title,
+          b.course?.category?.name,
+          b.owner_company?.company_name,
+          b.institution?.name,
+          ...(b.participating_companies || []).map((c) => c.company_name),
+          ...(b.trainers || []).map((t) => t.name),
+        ],
+        search
+      );
+    });
+  }, [batches, categoryFilter, typeFilter, statusFilter, search]);
+
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadData} />;
 
@@ -287,16 +326,68 @@ export function BatchesPage() {
         }
       />
 
-      {batches.length === 0 ? (
+      {batches.length > 0 && (
+        <FilterBar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search batch name, code, course, trainer, or organization..."
+          selects={[
+            {
+              key: 'category',
+              value: categoryFilter,
+              onChange: setCategoryFilter,
+              allLabel: 'All Categories',
+              options: categoryOptions,
+            },
+            {
+              key: 'type',
+              value: typeFilter,
+              onChange: setTypeFilter,
+              allLabel: 'All Batch Types',
+              options: [
+                { value: 'single_company', label: 'Single Company' },
+                { value: 'cross_company', label: 'Cross-Company Cohort' },
+                { value: 'institution', label: 'Institution / Internship' },
+              ],
+            },
+            {
+              key: 'status',
+              value: statusFilter,
+              onChange: setStatusFilter,
+              allLabel: 'All Statuses',
+              options: [
+                { value: 'active', label: 'Active' },
+                { value: 'upcoming', label: 'Upcoming' },
+                { value: 'completed', label: 'Completed' },
+                { value: 'cancelled', label: 'Cancelled' },
+              ],
+            },
+          ]}
+          resultCount={filteredBatches.length}
+          totalCount={batches.length}
+          onClear={() => {
+            setSearch('');
+            setCategoryFilter('');
+            setTypeFilter('');
+            setStatusFilter('');
+          }}
+        />
+      )}
+
+      {filteredBatches.length === 0 ? (
         <EmptyState
           icon={Layers}
-          title="No batches found"
-          description="Create a batch to group enrolled students, assign qualified trainers, and unlock live classes and batch chat."
-          action={isAdmin && <Button onClick={openCreateModal}><Plus className="h-4 w-4" />Create First Batch</Button>}
+          title={batches.length === 0 ? 'No batches found' : 'No matching batches'}
+          description={
+            batches.length === 0
+              ? 'Create a batch to group enrolled students, assign qualified trainers, and unlock live classes and batch chat.'
+              : 'Try adjusting your search or filter criteria.'
+          }
+          action={batches.length === 0 && isAdmin && <Button onClick={openCreateModal}><Plus className="h-4 w-4" />Create First Batch</Button>}
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {batches.map((batch) => (
+          {filteredBatches.map((batch) => (
             <Card key={batch.id} hover className="p-5 flex flex-col justify-between space-y-4">
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-2">

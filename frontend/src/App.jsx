@@ -28,7 +28,6 @@ const ClassUpdatesPage = lazyPage(() => import('./pages/superAdmin/ClassUpdatesP
 const ReallocationRequestsPage = lazyPage(() => import('./pages/superAdmin/ReallocationRequestsPage'), 'ReallocationRequestsPage');
 const PaymentsReportsPage = lazyPage(() => import('./pages/superAdmin/PaymentsReportsPage'), 'PaymentsReportsPage');
 const EmailLogsPage = lazyPage(() => import('./pages/superAdmin/EmailLogsPage'), 'EmailLogsPage');
-const SettingsCategoriesPage = lazyPage(() => import('./pages/superAdmin/SettingsCategoriesPage'), 'SettingsCategoriesPage');
 const AuditLogsPage = lazyPage(() => import('./pages/superAdmin/AuditLogsPage'), 'AuditLogsPage');
 
 const VendorDashboard = lazyPage(() => import('./dashboards/VendorDashboard'), 'VendorDashboard');
@@ -54,6 +53,7 @@ const StudentAssessmentsPage = lazyPage(() => import('./pages/student/StudentAss
 const StudentCertificatesPage = lazyPage(() => import('./pages/student/StudentCertificatesPage'), 'StudentCertificatesPage');
 
 const CourseManagementPage = lazyPage(() => import('./pages/courses/CourseManagementPage'), 'CourseManagementPage');
+const CourseCreatePage = lazyPage(() => import('./pages/courses/CourseCreatePage'), 'CourseCreatePage');
 const CourseDetailPlayerPage = lazyPage(() => import('./pages/courses/CourseDetailPlayerPage'), 'CourseDetailPlayerPage');
 const CategoryCurriculumPage = lazyPage(() => import('./pages/courses/CategoryCurriculumPage'), 'CategoryCurriculumPage');
 const BatchesPage = lazyPage(() => import('./pages/shared/BatchesPage'), 'BatchesPage');
@@ -155,6 +155,7 @@ export default function App() {
                   <Route path="class-updates" element={<ClassUpdatesPage />} />
                   <Route path="reallocation-requests" element={<ReallocationRequestsPage />} />
                   <Route path="courses" element={<CourseManagementPage />} />
+                  <Route path="courses/new" element={<CourseCreatePage />} />
                   <Route path="courses/:courseId" element={<CourseDetailPlayerPage />} />
                   <Route path="categories/:categoryId" element={<CategoryCurriculumPage />} />
                   <Route path="batches" element={<BatchesPage />} />
@@ -163,7 +164,7 @@ export default function App() {
                   <Route path="reports" element={<PaymentsReportsPage />} />
                   <Route path="emails" element={<EmailLogsPage />} />
                   <Route path="audit-logs" element={<AuditLogsPage />} />
-                  <Route path="settings" element={<SettingsCategoriesPage />} />
+                  <Route path="settings" element={<Navigate to="/profile" replace />} />
                 </Route>
 
                 {/* Vendor Routes */}
@@ -181,6 +182,7 @@ export default function App() {
                   <Route path="students/:userId" element={<StudentDetailsPage />} />
                   <Route path="students/:userId/edit" element={<VendorStudentsPage initialMode="edit" />} />
                   <Route path="courses" element={<CourseManagementPage />} />
+                  <Route path="courses/new" element={<CourseCreatePage />} />
                   <Route path="courses/:courseId" element={<CourseDetailPlayerPage />} />
                   <Route path="categories/:categoryId" element={<CategoryCurriculumPage />} />
                   <Route path="batches" element={<BatchesPage />} />
@@ -202,6 +204,7 @@ export default function App() {
                 >
                   <Route path="dashboard" element={<TrainerDashboard />} />
                   <Route path="courses" element={<CourseManagementPage />} />
+                  <Route path="courses/new" element={<CourseCreatePage />} />
                   <Route path="courses/:courseId" element={<CourseDetailPlayerPage />} />
                   <Route path="categories/:categoryId" element={<CategoryCurriculumPage />} />
                   <Route path="batches" element={<BatchesPage />} />

@@ -1,21 +1,26 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Award, BarChart3, Download, GraduationCap, Layers } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Award, BarChart3, Download, Layers } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { ErrorState } from '../../components/ui/ErrorState';
+import { FilterBar } from '../../components/ui/FilterBar';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { StatCard } from '../../components/ui/StatCard';
 import { Tabs } from '../../components/ui/Tabs';
 import api from '../../services/api';
+import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
 export function PaymentsReportsPage() {
   const [tab, setTab] = useState('companies');
   const [reports, setReports] = useState(null);
   const [feedbackData, setFeedbackData] = useState({ feedback: [], averages: {} });
+  const [search, setSearch] = useState('');
+  const [companyFilter, setCompanyFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -58,13 +63,107 @@ export function PaymentsReportsPage() {
     }
   };
 
+  const companyOptions = useMemo(
+    () => extractUniqueOptions(reports?.company_breakdown || [], (c) => c.company_name),
+    [reports]
+  );
+
+  const filteredCompanies = useMemo(
+    () =>
+      (reports?.company_breakdown || []).filter((c) => {
+        if (companyFilter && c.company_name !== companyFilter) return false;
+        return matchesSearch([c.company_name, c.company_type], search);
+      }),
+    [reports, companyFilter, search]
+  );
+
+  const filteredInstitutions = useMemo(
+    () =>
+      (reports?.institutions_breakdown || []).filter((inst) =>
+        matchesSearch([inst.institution_code, inst.name, inst.institution_type], search)
+      ),
+    [reports, search]
+  );
+
+  const filteredEnrollments = useMemo(
+    () =>
+      (reports?.enrollment_report || []).filter((e) => {
+        if (companyFilter && e.company?.company_name !== companyFilter) return false;
+        if (statusFilter && e.status !== statusFilter) return false;
+        return matchesSearch(
+          [e.user?.name, e.user?.user_code, e.company?.company_name, e.course?.title, e.batch?.name, e.status],
+          search
+        );
+      }),
+    [reports, companyFilter, statusFilter, search]
+  );
+
+  const filteredBatches = useMemo(
+    () =>
+      (reports?.batch_report || []).filter((b) => {
+        if (statusFilter && b.status !== statusFilter) return false;
+        return matchesSearch(
+          [b.name, b.batch_code, b.course?.title, ...(b.trainers || []).map((t) => t.name), b.status],
+          search
+        );
+      }),
+    [reports, statusFilter, search]
+  );
+
+  const filteredStudentLeaves = useMemo(
+    () =>
+      (reports?.leave_report?.student_leaves || []).filter((l) => {
+        if (statusFilter && l.status !== statusFilter) return false;
+        return matchesSearch([l.student?.name, l.batch?.name, l.status], search);
+      }),
+    [reports, statusFilter, search]
+  );
+
+  const filteredTrainerLeaves = useMemo(
+    () =>
+      (reports?.leave_report?.trainer_leaves || []).filter((l) => {
+        if (statusFilter && l.status !== statusFilter) return false;
+        return matchesSearch([l.trainer?.name, l.status], search);
+      }),
+    [reports, statusFilter, search]
+  );
+
+  const filteredReplacements = useMemo(
+    () =>
+      (reports?.replacement_report || []).filter((r) => {
+        if (statusFilter && r.status !== statusFilter) return false;
+        return matchesSearch(
+          [r.batch?.name, r.replacement_trainer?.name, r.original_trainer?.name, r.status],
+          search
+        );
+      }),
+    [reports, statusFilter, search]
+  );
+
+  const filteredCertificates = useMemo(
+    () =>
+      (reports?.certificates_report || []).filter((c) => {
+        if (statusFilter && c.status !== statusFilter) return false;
+        return matchesSearch([c.certificate_number, c.user?.name, c.course?.title, c.status], search);
+      }),
+    [reports, statusFilter, search]
+  );
+
+  const filteredFeedback = useMemo(
+    () =>
+      (feedbackData.feedback || []).filter((f) =>
+        matchesSearch([f.student?.name, f.course?.title, f.comments], search)
+      ),
+    [feedbackData, search]
+  );
+
   if (loading) return <PageLoader />;
   if (error || !reports) return <ErrorState message={error} onRetry={loadData} />;
 
   const tabs = [
     { key: 'companies', label: 'Organizations & Institutions' },
-    { key: 'enrollments', label: `Batch Seats (${reports.enrollment_report?.length || 0})` },
-    { key: 'batches', label: `Batches (${reports.batch_report?.length || 0})` },
+    { key: 'enrollments', label: `Batch Seats (${filteredEnrollments.length})` },
+    { key: 'batches', label: `Batches (${filteredBatches.length})` },
     { key: 'attendance_tasks', label: 'Attendance & Tasks' },
     { key: 'leaves_replacements', label: 'Leaves & Replacements' },
     { key: 'certificates_feedback', label: 'Certificates & Feedback' },
@@ -92,6 +191,47 @@ export function PaymentsReportsPage() {
 
       <Tabs items={tabs} activeKey={tab} onChange={setTab} />
 
+      {tab !== 'attendance_tasks' && (
+        <FilterBar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Filter report rows by student, organization, batch, course, or certificate..."
+          selects={[
+            ...(['companies', 'enrollments'].includes(tab)
+              ? [{
+                  key: 'company',
+                  value: companyFilter,
+                  onChange: setCompanyFilter,
+                  allLabel: 'All Organizations',
+                  options: companyOptions,
+                }]
+              : []),
+            ...(tab !== 'companies'
+              ? [{
+                  key: 'status',
+                  value: statusFilter,
+                  onChange: setStatusFilter,
+                  allLabel: 'All Statuses',
+                  options: [
+                    { value: 'active', label: 'Active' },
+                    { value: 'completed', label: 'Completed' },
+                    { value: 'pending', label: 'Pending' },
+                    { value: 'approved', label: 'Approved' },
+                    { value: 'rejected', label: 'Rejected' },
+                    { value: 'valid', label: 'Valid' },
+                    { value: 'revoked', label: 'Revoked' },
+                  ],
+                }]
+              : []),
+          ]}
+          onClear={() => {
+            setSearch('');
+            setCompanyFilter('');
+            setStatusFilter('');
+          }}
+        />
+      )}
+
       {tab === 'companies' && (
         <div className="space-y-6">
           <Card className="p-6">
@@ -109,7 +249,7 @@ export function PaymentsReportsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EDF1FE]">
-                  {(reports.company_breakdown || []).map((c) => (
+                  {filteredCompanies.map((c) => (
                     <tr key={c.id} className="hover:bg-[#F8FAFF]">
                       <td className="px-4 py-3 font-bold text-[#11156B]">{c.company_name}</td>
                       <td className="px-4 py-3 capitalize">{c.company_type}</td>
@@ -126,8 +266,8 @@ export function PaymentsReportsPage() {
 
           <Card className="p-6">
             <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Institutions & Internship Groups</h2>
-            {(reports.institutions_breakdown || []).length === 0 ? (
-              <p className="text-xs text-slate-500">No institution or internship groups created yet.</p>
+            {filteredInstitutions.length === 0 ? (
+              <p className="text-xs text-slate-500">No matching institution or internship groups.</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
@@ -141,7 +281,7 @@ export function PaymentsReportsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#EDF1FE]">
-                    {(reports.institutions_breakdown || []).map((inst) => (
+                    {filteredInstitutions.map((inst) => (
                       <tr key={inst.id}>
                         <td className="px-4 py-3 font-mono text-[#2638A8]">{inst.institution_code}</td>
                         <td className="px-4 py-3 font-bold text-[#11156B]">{inst.name}</td>
@@ -174,7 +314,7 @@ export function PaymentsReportsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDF1FE]">
-                {(reports.enrollment_report || []).map((e) => (
+                {filteredEnrollments.map((e) => (
                   <tr key={e.id}>
                     <td className="px-4 py-2.5 font-semibold text-[#11156B]">{e.user?.name} ({e.user?.user_code})</td>
                     <td className="px-4 py-2.5">{e.company?.company_name}</td>
@@ -205,7 +345,7 @@ export function PaymentsReportsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDF1FE]">
-                {(reports.batch_report || []).map((b) => (
+                {filteredBatches.map((b) => (
                   <tr key={b.id}>
                     <td className="px-4 py-2.5 font-semibold text-[#11156B]">{b.name} ({b.batch_code})</td>
                     <td className="px-4 py-2.5">{b.course?.title}</td>
@@ -239,13 +379,13 @@ export function PaymentsReportsPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <Card className="p-5 space-y-2 text-xs">
             <h3 className="font-bold text-sm text-[#11156B]">Recent Leave Requests</h3>
-            {(reports.leave_report?.student_leaves || []).map((l) => (
+            {filteredStudentLeaves.map((l) => (
               <div key={`sl-${l.id}`} className="flex justify-between py-1.5 border-b border-[#EDF1FE]">
                 <span>Student: {l.student?.name} ({l.batch?.name}) · {formatDate(l.from_date)}</span>
                 <Badge status={l.status}>{l.status}</Badge>
               </div>
             ))}
-            {(reports.leave_report?.trainer_leaves || []).map((l) => (
+            {filteredTrainerLeaves.map((l) => (
               <div key={`tl-${l.id}`} className="flex justify-between py-1.5 border-b border-[#EDF1FE]">
                 <span>Trainer: {l.trainer?.name} · {formatDate(l.from_date)}</span>
                 <Badge status={l.status}>{l.status}</Badge>
@@ -254,7 +394,7 @@ export function PaymentsReportsPage() {
           </Card>
           <Card className="p-5 space-y-2 text-xs">
             <h3 className="font-bold text-sm text-[#11156B]">Trainer Replacement Report</h3>
-            {(reports.replacement_report || []).map((r) => (
+            {filteredReplacements.map((r) => (
               <div key={r.id} className="flex justify-between py-1.5 border-b border-[#EDF1FE]">
                 <span>{r.batch?.name}: {r.replacement_trainer?.name} covering {r.original_trainer?.name}</span>
                 <Badge status={r.status}>{r.status}</Badge>
@@ -268,7 +408,7 @@ export function PaymentsReportsPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <Card className="p-5 space-y-2 text-xs">
             <h3 className="font-bold text-sm text-[#11156B]">Issued Certificates</h3>
-            {(reports.certificates_report || []).map((c) => (
+            {filteredCertificates.map((c) => (
               <div key={c.id} className="flex justify-between py-1.5 border-b border-[#EDF1FE]">
                 <span>{c.certificate_number} — {c.user?.name} ({c.course?.title})</span>
                 <Badge status={c.status}>{c.status}</Badge>
@@ -279,7 +419,7 @@ export function PaymentsReportsPage() {
             <h3 className="font-bold text-sm text-[#11156B]">
               Student Course Feedback (Avg: Course {feedbackData.averages?.course_rating || 0}/5 · Trainer {feedbackData.averages?.trainer_rating || 0}/5)
             </h3>
-            {(feedbackData.feedback || []).map((f) => (
+            {filteredFeedback.map((f) => (
               <div key={f.id} className="py-1.5 border-b border-[#EDF1FE]">
                 <p className="font-semibold text-[#11156B]">{f.student?.name} · {f.course?.title} ({f.course_rating}/5)</p>
                 <p className="text-slate-600">{f.comments}</p>

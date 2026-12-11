@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FileSpreadsheet, Plus, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
@@ -6,11 +6,13 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
+import { FilterBar } from '../../components/ui/FilterBar';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
+import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
 import { getApiErrorMessage } from '../../utils/formatters';
 
 const EMPTY_Q = {
@@ -25,6 +27,9 @@ const EMPTY_Q = {
 export function TrainerQuizzesPage() {
   const [quizzes, setQuizzes] = useState([]);
   const [courses, setCourses] = useState([]);
+  const [search, setSearch] = useState('');
+  const [courseFilter, setCourseFilter] = useState('');
+  const [markingFilter, setMarkingFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -109,6 +114,21 @@ export function TrainerQuizzesPage() {
     }
   };
 
+  const courseOptions = useMemo(
+    () => extractUniqueOptions(quizzes, (q) => q.course?.id ?? q.course_id, (q) => q.course?.title),
+    [quizzes]
+  );
+
+  const filteredQuizzes = useMemo(() => {
+    return quizzes.filter((q) => {
+      if (courseFilter && String(q.course?.id ?? q.course_id ?? '') !== String(courseFilter)) return false;
+      const neg = Number(q.negative_marking || 0);
+      if (markingFilter === 'negative' && neg <= 0) return false;
+      if (markingFilter === 'standard' && neg > 0) return false;
+      return matchesSearch([q.title, q.course?.title], search);
+    });
+  }, [quizzes, courseFilter, markingFilter, search]);
+
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadData} />;
 
@@ -125,16 +145,54 @@ export function TrainerQuizzesPage() {
         }
       />
 
-      {quizzes.length === 0 ? (
+      {quizzes.length > 0 && (
+        <FilterBar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search quiz title or course..."
+          selects={[
+            {
+              key: 'course',
+              value: courseFilter,
+              onChange: setCourseFilter,
+              allLabel: 'All Courses',
+              options: courseOptions,
+            },
+            {
+              key: 'marking',
+              value: markingFilter,
+              onChange: setMarkingFilter,
+              allLabel: 'All Marking Rules',
+              options: [
+                { value: 'standard', label: 'No Negative Marking' },
+                { value: 'negative', label: 'Negative Marking Enabled' },
+              ],
+            },
+          ]}
+          resultCount={filteredQuizzes.length}
+          totalCount={quizzes.length}
+          onClear={() => {
+            setSearch('');
+            setCourseFilter('');
+            setMarkingFilter('');
+          }}
+        />
+      )}
+
+      {filteredQuizzes.length === 0 ? (
         <EmptyState
           icon={FileSpreadsheet}
-          title="No quizzes published yet"
-          description="Create your first multi-question assessment to test learner understanding."
-          action={<Button onClick={() => setModalOpen(true)}><Plus className="h-4 w-4" />Create Quiz</Button>}
+          title={quizzes.length === 0 ? 'No quizzes published yet' : 'No matching quizzes'}
+          description={
+            quizzes.length === 0
+              ? 'Create your first multi-question assessment to test learner understanding.'
+              : 'Try adjusting your search or filter criteria.'
+          }
+          action={quizzes.length === 0 && <Button onClick={() => setModalOpen(true)}><Plus className="h-4 w-4" />Create Quiz</Button>}
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {quizzes.map((q) => (
+          {filteredQuizzes.map((q) => (
             <Card key={q.id} hover className="p-5 space-y-2.5">
               <div className="flex items-center justify-between">
                 <Badge tone="blue">{q.course?.title}</Badge>

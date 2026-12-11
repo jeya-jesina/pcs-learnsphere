@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, RefreshCw, Users, XCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
@@ -6,15 +6,20 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
+import { FilterBar } from '../../components/ui/FilterBar';
 import { Select, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
+import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
 export function ReallocationRequestsPage() {
   const [requests, setRequests] = useState([]);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [companyFilter, setCompanyFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -84,6 +89,41 @@ export function ReallocationRequestsPage() {
     }
   };
 
+  const companyOptions = useMemo(
+    () => extractUniqueOptions(requests, (r) => r.company?.company_name),
+    [requests]
+  );
+
+  const statusOptions = useMemo(
+    () =>
+      extractUniqueOptions(
+        requests,
+        (r) => r.status,
+        (r) => String(r.status || '').replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase())
+      ),
+    [requests]
+  );
+
+  const filteredRequests = useMemo(() => {
+    return requests.filter((req) => {
+      if (statusFilter && req.status !== statusFilter) return false;
+      if (companyFilter && req.company?.company_name !== companyFilter) return false;
+      return matchesSearch(
+        [
+          req.student?.name,
+          req.student?.user_code,
+          req.course?.title,
+          req.company?.company_name,
+          req.current_batch?.name,
+          req.current_batch?.batch_code,
+          req.reason,
+          req.request_details,
+        ],
+        search
+      );
+    });
+  }, [requests, statusFilter, companyFilter, search]);
+
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadRequests} />;
 
@@ -95,15 +135,50 @@ export function ReallocationRequestsPage() {
         subtitle="Review 10–14 day absence continuation requests, inspect attendance records, and authorize batch transfers or qualified continuation trainers while preserving full learning history."
       />
 
-      {requests.length === 0 ? (
+      {requests.length > 0 && (
+        <FilterBar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search student, ID, batch, course, or reason..."
+          selects={[
+            {
+              key: 'company',
+              value: companyFilter,
+              onChange: setCompanyFilter,
+              allLabel: 'All Organizations',
+              options: companyOptions,
+            },
+            {
+              key: 'status',
+              value: statusFilter,
+              onChange: setStatusFilter,
+              allLabel: 'All Statuses',
+              options: statusOptions,
+            },
+          ]}
+          resultCount={filteredRequests.length}
+          totalCount={requests.length}
+          onClear={() => {
+            setSearch('');
+            setCompanyFilter('');
+            setStatusFilter('');
+          }}
+        />
+      )}
+
+      {filteredRequests.length === 0 ? (
         <EmptyState
           icon={RefreshCw}
-          title="No reallocation requests"
-          description="Student requests for continuation or batch reallocation after extended absences appear here."
+          title={requests.length === 0 ? 'No reallocation requests' : 'No matching reallocation requests'}
+          description={
+            requests.length === 0
+              ? 'Student requests for continuation or batch reallocation after extended absences appear here.'
+              : 'Try adjusting your search or filter criteria.'
+          }
         />
       ) : (
         <div className="space-y-4">
-          {requests.map((req) => (
+          {filteredRequests.map((req) => (
             <Card key={req.id} className="p-5 space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>

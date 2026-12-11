@@ -37,6 +37,8 @@ class DashboardController extends Controller
 {
     public function superAdmin(Request $request): JsonResponse
     {
+        MeetingScheduleService::reconcileIfDue();
+
         $trainerRoleId = Role::where('name', Role::TRAINER)->value('id');
         $studentRoleId = Role::where('name', Role::STUDENT)->value('id');
 
@@ -52,9 +54,20 @@ class DashboardController extends Controller
             $coursesQuery->where('company_id', $companyId);
             $usersQuery->where('company_id', $companyId);
             $enrollmentsQuery->where('company_id', $companyId);
-            $batchesQuery->where('owner_company_id', $companyId);
+            $batchesQuery->where(function ($q) use ($companyId) {
+                $q->where('owner_company_id', $companyId)
+                    ->orWhereHas('participatingCompanies', fn ($sub) => $sub->where('companies.id', $companyId));
+            });
             $certificatesQuery->where('company_id', $companyId);
         }
+
+        $liveClassCompanyScope = function ($q) use ($companyId) {
+            $q->where('company_id', $companyId)
+                ->orWhereHas('batch', function ($bq) use ($companyId) {
+                    $bq->where('owner_company_id', $companyId)
+                        ->orWhereHas('participatingCompanies', fn ($pq) => $pq->where('companies.id', $companyId));
+                });
+        };
 
         $totalCompanies = Company::where('company_type', 'vendor')->count();
         $activeVendors = Company::where('company_type', 'vendor')->where('status', 'active')->count();
@@ -81,13 +94,215 @@ class DashboardController extends Controller
         $activeCourses = (clone $coursesQuery)->where('status', 'published')->count();
         $totalBatches = (clone $batchesQuery)->count();
         $activeBatches = (clone $batchesQuery)->where('status', 'active')->count();
-        $upcomingSchedules = LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'trainer:id,name'])
+
+        $sessionRelations = [
+            'course:id,title,course_code,category_id',
+            'course.category:id,name',
+            'batch:id,name,batch_code,owner_company_id,institution_id,class_days,start_time,end_time,timezone,platform,meeting_url,max_capacity,status,schedule_summary',
+            'batch.ownerCompany:id,company_name',
+            'batch.institution:id,name',
+            'trainer:id,name,user_code',
+            'replacementTrainer:id,name,user_code',
+            'lesson:id,title,day_number,course_id',
+            'company:id,company_name',
+            'classCompletionUpdate:id,live_class_id,topic_covered,day_number,completion_status,review_status,actual_start_time,actual_end_time,class_summary',
+        ];
+
+        $formatSession = function (LiveClass $lc): array {
+            $access = $lc->accessState();
+            $arr = $lc->toArray();
+            $arr['access_state'] = $access;
+            $arr['meeting_status'] = $access['meeting_status'];
+            $arr['topic_label'] = $lc->topic_title ?: ($lc->lesson?->title ?: $lc->title);
+            $arr['attendance_total_count'] = (int) ($lc->attendance_records_count ?? 0);
+            $arr['attendance_present_count'] = (int) ($lc->present_attendance_count ?? 0);
+            if ($lc->batch) {
+                $arr['batch']['enrolled_students_count'] = (int) ($lc->batch->active_students_count ?? 0);
+            }
+
+            return $arr;
+        };
+
+        $upcomingQuery = LiveClass::with($sessionRelations)
+            ->withCount([
+                'attendanceRecords',
+                'attendanceRecords as present_attendance_count' => fn ($q) => $q->whereIn('status', ['present', 'late']),
+            ])
+            ->when($companyId, $liveClassCompanyScope)
             ->whereIn('status', ['scheduled', 'rescheduled', 'live'])
             ->where('scheduled_at', '>=', now()->subHours(2))
-            ->orderBy('scheduled_at')
+            ->orderBy('scheduled_at');
+
+        $upcomingModels = (clone $upcomingQuery)->take(8)->get();
+
+        $upcomingBatchIds = $upcomingModels->pluck('batch_id')->filter()->unique()->values();
+        $recentPastModels = LiveClass::with($sessionRelations)
+            ->withCount([
+                'attendanceRecords',
+                'attendanceRecords as present_attendance_count' => fn ($q) => $q->whereIn('status', ['present', 'late']),
+            ])
+            ->when($companyId, $liveClassCompanyScope)
+            ->whereNotIn('id', $upcomingModels->pluck('id'))
+            ->orderByDesc('scheduled_at')
             ->take(6)
             ->get();
-        $activeClasses = LiveClass::whereIn('status', ['scheduled', 'rescheduled', 'live'])->count();
+
+        $allSessionBatchIds = $upcomingBatchIds
+            ->merge($recentPastModels->pluck('batch_id'))
+            ->filter()
+            ->unique()
+            ->values();
+
+        $batchStudentCounts = $allSessionBatchIds->isNotEmpty()
+            ? Enrollment::whereIn('batch_id', $allSessionBatchIds)
+                ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+                ->selectRaw('batch_id, COUNT(DISTINCT user_id) as cnt')
+                ->groupBy('batch_id')
+                ->pluck('cnt', 'batch_id')
+            : collect();
+
+        $attachBatchStudentCount = function (LiveClass $lc) use ($batchStudentCounts, $formatSession): array {
+            if ($lc->batch) {
+                $lc->batch->setAttribute('active_students_count', (int) ($batchStudentCounts[$lc->batch_id] ?? 0));
+            }
+            return $formatSession($lc);
+        };
+
+        $upcomingSchedules = $upcomingModels->take(6)->map($attachBatchStudentCount)->values();
+        $classDetailSessions = $upcomingModels->concat($recentPastModels)->take(12)->map($attachBatchStudentCount)->values();
+
+        $totalSessionsCount = LiveClass::when($companyId, $liveClassCompanyScope)->count();
+        $activeClasses = LiveClass::when($companyId, $liveClassCompanyScope)->whereIn('status', ['scheduled', 'rescheduled', 'live'])->count();
+        $completedSessionsCount = LiveClass::when($companyId, $liveClassCompanyScope)->where('status', 'completed')->count();
+        $liveNowCount = $upcomingModels->filter(function (LiveClass $lc) {
+            $access = $lc->accessState();
+            return $lc->status === 'live' || ($access['meeting_status'] ?? null) === LiveClass::MEETING_STATUS_ACTIVE;
+        })->count();
+
+        $dashboardBatches = (clone $batchesQuery)
+            ->with([
+                'course:id,title,course_code,category_id',
+                'course.category:id,name',
+                'ownerCompany:id,company_name',
+                'institution:id,name',
+                'participatingCompanies:id,company_name',
+                'trainers:id,name,user_code',
+            ])
+            ->withCount([
+                'liveClasses as planned_classes_count',
+                'liveClasses as completed_classes_count' => fn ($q) => $q->where('status', 'completed'),
+            ])
+            ->latest()
+            ->take(20)
+            ->get()
+            ->sortBy(fn (Batch $b) => match ($b->status) {
+                'active' => 0,
+                'upcoming' => 1,
+                'completed' => 2,
+                default => 3,
+            })
+            ->take(10)
+            ->values();
+
+        $dashBatchIds = $dashboardBatches->pluck('id')->values();
+        $dashBatchStudentCounts = $dashBatchIds->isNotEmpty()
+            ? Enrollment::whereIn('batch_id', $dashBatchIds)
+                ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+                ->selectRaw('batch_id, COUNT(DISTINCT user_id) as cnt')
+                ->groupBy('batch_id')
+                ->pluck('cnt', 'batch_id')
+            : collect();
+
+        $nextSessionByBatch = $dashBatchIds->isNotEmpty()
+            ? LiveClass::with(['trainer:id,name', 'lesson:id,title,day_number'])
+                ->whereIn('batch_id', $dashBatchIds)
+                ->whereIn('status', ['scheduled', 'rescheduled', 'live'])
+                ->where('scheduled_at', '>=', now()->subHours(2))
+                ->orderBy('scheduled_at')
+                ->get()
+                ->groupBy('batch_id')
+                ->map(fn ($group) => $group->first())
+            : collect();
+
+        $latestUpdateByBatch = $dashBatchIds->isNotEmpty()
+            ? ClassCompletionUpdate::with('trainer:id,name')
+                ->whereIn('batch_id', $dashBatchIds)
+                ->latest()
+                ->get()
+                ->groupBy('batch_id')
+                ->map(fn ($group) => $group->first())
+            : collect();
+
+        $classDetailBatches = $dashboardBatches->map(function (Batch $b) use ($dashBatchStudentCounts, $nextSessionByBatch, $latestUpdateByBatch) {
+            $nextSession = $nextSessionByBatch->get($b->id);
+            $latestUpdate = $latestUpdateByBatch->get($b->id);
+            $planned = (int) ($b->planned_classes_count ?? 0);
+            $completed = (int) ($b->completed_classes_count ?? 0);
+
+            return [
+                'id' => $b->id,
+                'batch_code' => $b->batch_code,
+                'name' => $b->name,
+                'status' => $b->status,
+                'batch_type' => $b->batch_type,
+                'start_date' => $b->start_date,
+                'end_date' => $b->end_date,
+                'class_days' => $b->class_days ?? [],
+                'start_time' => $b->start_time,
+                'end_time' => $b->end_time,
+                'timezone' => $b->timezone ?: MeetingScheduleService::DEFAULT_TIMEZONE,
+                'schedule_summary' => $b->schedule_summary,
+                'platform' => $b->platform,
+                'meeting_url' => $b->meeting_url,
+                'max_capacity' => $b->max_capacity,
+                'course' => $b->course,
+                'owner_company' => $b->ownerCompany,
+                'institution' => $b->institution,
+                'participating_companies' => $b->participatingCompanies,
+                'trainers' => $b->trainers,
+                'students_count' => (int) ($dashBatchStudentCounts[$b->id] ?? 0),
+                'planned_classes_count' => $planned,
+                'completed_classes_count' => $completed,
+                'completion_percent' => $planned > 0 ? (int) round(($completed / $planned) * 100) : 0,
+                'next_session' => $nextSession ? [
+                    'id' => $nextSession->id,
+                    'title' => $nextSession->title,
+                    'topic_label' => $nextSession->topic_title ?: ($nextSession->lesson?->title ?: $nextSession->title),
+                    'day_number' => $nextSession->lesson?->day_number,
+                    'scheduled_at' => $nextSession->scheduled_at,
+                    'end_time' => $nextSession->end_time,
+                    'status' => $nextSession->status,
+                    'meeting_status' => $nextSession->accessState()['meeting_status'],
+                    'trainer_name' => $nextSession->trainer?->name,
+                ] : null,
+                'latest_update' => $latestUpdate ? [
+                    'id' => $latestUpdate->id,
+                    'topic_covered' => $latestUpdate->topic_covered,
+                    'day_number' => $latestUpdate->day_number,
+                    'class_date' => $latestUpdate->class_date,
+                    'completion_status' => $latestUpdate->completion_status,
+                    'review_status' => $latestUpdate->review_status,
+                    'trainer_name' => $latestUpdate->trainer?->name,
+                ] : null,
+            ];
+        })->values();
+
+        $recentClassUpdates = ClassCompletionUpdate::with([
+            'batch:id,name,batch_code',
+            'course:id,title',
+            'trainer:id,name,user_code',
+            'confirmer:id,name',
+        ])
+            ->when($companyId, function ($q) use ($companyId) {
+                $q->where('company_id', $companyId)
+                    ->orWhereHas('batch', function ($bq) use ($companyId) {
+                        $bq->where('owner_company_id', $companyId)
+                            ->orWhereHas('participatingCompanies', fn ($pq) => $pq->where('companies.id', $companyId));
+                    });
+            })
+            ->latest()
+            ->take(6)
+            ->get();
 
         $pendingEnrollmentRequests = (clone $enrollmentsQuery)->whereIn('status', ['pending', 'under_review', 'trainer_required'])->count();
         $totalEnrollments = (clone $enrollmentsQuery)->count();
@@ -185,6 +400,20 @@ class DashboardController extends Controller
             'trainer_request_analytics' => $trainerRequestStats,
             'recent_trainer_requests' => $recentTrainerRequests,
             'upcoming_schedules' => $upcomingSchedules,
+            'class_details' => [
+                'summary' => [
+                    'total_sessions' => $totalSessionsCount,
+                    'live_now_count' => $liveNowCount,
+                    'upcoming_count' => $activeClasses,
+                    'completed_sessions_count' => $completedSessionsCount,
+                    'active_batches_count' => $activeBatches,
+                    'total_batches_count' => $totalBatches,
+                    'pending_class_updates_count' => $pendingClassUpdates,
+                ],
+                'sessions' => $classDetailSessions,
+                'batches' => $classDetailBatches,
+                'recent_updates' => $recentClassUpdates,
+            ],
             'company_chart' => $companyLearningChart,
             'course_enrollment_chart' => $courseEnrollmentChart,
         ]);

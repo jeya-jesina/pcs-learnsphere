@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CalendarOff, Clock, ExternalLink, Eye, Lock, Plus, RefreshCw, Video } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -7,11 +7,13 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
+import { FilterBar } from '../../components/ui/FilterBar';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
+import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
 export function StudentLiveClassesPage() {
@@ -19,6 +21,10 @@ export function StudentLiveClassesPage() {
   const [batches, setBatches] = useState([]);
   const [leaves, setLeaves] = useState([]);
   const [reallocations, setReallocations] = useState([]);
+  const [search, setSearch] = useState('');
+  const [batchFilter, setBatchFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [platformFilter, setPlatformFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [leaveOpen, setLeaveOpen] = useState(false);
@@ -131,6 +137,40 @@ export function StudentLiveClassesPage() {
     }
   };
 
+  const batchOptions = useMemo(
+    () => extractUniqueOptions(classes, (c) => c.batch?.id ?? c.batch_id, (c) => c.batch?.name),
+    [classes]
+  );
+
+  const filteredClasses = useMemo(() => {
+    return classes.filter((cls) => {
+      if (batchFilter && String(cls.batch?.id ?? cls.batch_id ?? '') !== String(batchFilter)) return false;
+      if (platformFilter && cls.platform !== platformFilter) return false;
+      if (statusFilter) {
+        const access = cls.access_state || {};
+        const canJoin = Boolean(access.can_join && cls.meeting_url);
+        if (statusFilter === 'active' && !canJoin && cls.status !== 'live') return false;
+        if (statusFilter === 'scheduled' && !['scheduled', 'upcoming'].includes(access.state) && cls.status !== 'scheduled' && cls.status !== 'rescheduled') return false;
+        if (statusFilter === 'completed' && cls.status !== 'completed') return false;
+        if (statusFilter === 'inactive' && !['expired', 'inactive', 'cancelled'].includes(access.state) && !['cancelled', 'holiday'].includes(cls.status)) return false;
+      }
+      return matchesSearch(
+        [
+          cls.title,
+          cls.current_topic_title,
+          cls.category_name,
+          cls.current_module_title,
+          cls.course?.title,
+          cls.batch?.name,
+          cls.trainer?.name,
+          cls.replacement_trainer?.name,
+          ...(cls.current_topics || []),
+        ],
+        search
+      );
+    });
+  }, [classes, batchFilter, platformFilter, statusFilter, search]);
+
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadData} />;
 
@@ -154,15 +194,66 @@ export function StudentLiveClassesPage() {
         }
       />
 
-      {classes.length === 0 ? (
+      {classes.length > 0 && (
+        <FilterBar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search topic, module, course, trainer, or batch..."
+          selects={[
+            {
+              key: 'batch',
+              value: batchFilter,
+              onChange: setBatchFilter,
+              allLabel: 'All Batches',
+              options: batchOptions,
+            },
+            {
+              key: 'status',
+              value: statusFilter,
+              onChange: setStatusFilter,
+              allLabel: 'All Statuses',
+              options: [
+                { value: 'active', label: 'Active (Join Now)' },
+                { value: 'scheduled', label: 'Scheduled / Upcoming' },
+                { value: 'completed', label: 'Completed' },
+                { value: 'inactive', label: 'Inactive / Cancelled' },
+              ],
+            },
+            {
+              key: 'platform',
+              value: platformFilter,
+              onChange: setPlatformFilter,
+              allLabel: 'All Platforms',
+              options: [
+                { value: 'zoom', label: 'Zoom' },
+                { value: 'google_meet', label: 'Google Meet' },
+              ],
+            },
+          ]}
+          resultCount={filteredClasses.length}
+          totalCount={classes.length}
+          onClear={() => {
+            setSearch('');
+            setBatchFilter('');
+            setStatusFilter('');
+            setPlatformFilter('');
+          }}
+        />
+      )}
+
+      {filteredClasses.length === 0 ? (
         <EmptyState
           icon={Video}
-          title="No live classes scheduled yet"
-          description="Scheduled live classes for your allocated batch categories will appear here."
+          title={classes.length === 0 ? 'No live classes scheduled yet' : 'No matching live classes'}
+          description={
+            classes.length === 0
+              ? 'Scheduled live classes for your allocated batch categories will appear here.'
+              : 'Try adjusting your search or filter criteria.'
+          }
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {classes.map((cls) => {
+          {filteredClasses.map((cls) => {
             const access = cls.access_state || {};
             const canJoin = Boolean(access.can_join && cls.meeting_url);
             const joinedAt = cls.my_attendance?.join_clicked_at;

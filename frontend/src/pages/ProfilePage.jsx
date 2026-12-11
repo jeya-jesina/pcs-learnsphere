@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { KeyRound, Save, Upload } from 'lucide-react';
+import { KeyRound, Save, Settings, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -13,6 +13,7 @@ import { getApiErrorMessage } from '../utils/formatters';
 
 export function ProfilePage() {
   const { user, refreshMe } = useAuth();
+  const isSuperAdmin = user?.role === 'super_admin';
 
   const [profile, setProfile] = useState({
     name: user?.name || '',
@@ -25,6 +26,29 @@ export function ProfilePage() {
   const [avatarFile, setAvatarFile] = useState(null);
   const [avatarPreview, setAvatarPreview] = useState(user?.avatar_url || null);
   const [savingProfile, setSavingProfile] = useState(false);
+
+  const [settings, setSettings] = useState([]);
+  const [loadingSettings, setLoadingSettings] = useState(isSuperAdmin);
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  useEffect(() => {
+    if (!isSuperAdmin) return undefined;
+    let active = true;
+    api
+      .get('/super-admin/settings')
+      .then((res) => {
+        if (active) setSettings(res.data.settings || []);
+      })
+      .catch((err) => {
+        if (active) toast.error(getApiErrorMessage(err, 'Failed to load platform settings.'));
+      })
+      .finally(() => {
+        if (active) setLoadingSettings(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isSuperAdmin]);
 
   const handleProfileSave = async (e) => {
     e.preventDefault();
@@ -49,12 +73,29 @@ export function ProfilePage() {
     }
   };
 
+  const handleSaveSettings = async (e) => {
+    e.preventDefault();
+    setSavingSettings(true);
+    try {
+      await api.put('/super-admin/settings', { settings });
+      toast.success('Platform settings saved.');
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
         breadcrumbs={[{ label: 'Dashboard', to: '/' }, { label: 'My Profile' }]}
         title="Account Profile"
-        subtitle="Manage your personal details and notification preferences."
+        subtitle={
+          isSuperAdmin
+            ? 'Manage your personal details, notification preferences, and platform configuration.'
+            : 'Manage your personal details and notification preferences.'
+        }
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -138,6 +179,46 @@ export function ProfilePage() {
           </Link>
         </Card>
       </div>
+
+      {isSuperAdmin && (
+        <Card className="p-6 space-y-4">
+          <div className="flex items-center gap-2">
+            <Settings className="h-5 w-5 text-[#2638A8]" />
+            <div>
+              <h2 className="font-display text-base font-bold text-[#11156B]">Platform Configuration</h2>
+              <p className="text-xs text-slate-500">
+                Configure platform-wide registration policies and default LMS settings.
+              </p>
+            </div>
+          </div>
+
+          {loadingSettings ? (
+            <p className="text-xs text-slate-500 py-2">Loading platform settings...</p>
+          ) : settings.length === 0 ? (
+            <p className="text-xs text-slate-500 py-2">No platform settings configured.</p>
+          ) : (
+            <form onSubmit={handleSaveSettings} className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {settings.map((item, idx) => (
+                  <Input
+                    key={item.key}
+                    label={item.key.replace(/_/g, ' ').toUpperCase()}
+                    value={item.value || ''}
+                    onChange={(e) => {
+                      const next = [...settings];
+                      next[idx] = { ...item, value: e.target.value };
+                      setSettings(next);
+                    }}
+                  />
+                ))}
+              </div>
+              <Button type="submit" loading={savingSettings}>
+                <Save className="h-4 w-4" /> Save All Settings
+              </Button>
+            </form>
+          )}
+        </Card>
+      )}
     </div>
   );
 }

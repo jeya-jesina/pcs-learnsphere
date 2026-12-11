@@ -1,20 +1,25 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Award, BarChart3, CheckCircle2, Download, GraduationCap, Layers, Send } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { ErrorState } from '../../components/ui/ErrorState';
+import { FilterBar } from '../../components/ui/FilterBar';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { ProgressBar } from '../../components/ui/ProgressBar';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { StatCard } from '../../components/ui/StatCard';
 import api from '../../services/api';
+import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
 export function VendorReportsPage() {
   const [reports, setReports] = useState(null);
   const [certificates, setCertificates] = useState([]);
+  const [search, setSearch] = useState('');
+  const [courseFilter, setCourseFilter] = useState('');
+  const [deliveryFilter, setDeliveryFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [sharingId, setSharingId] = useState(null);
@@ -84,6 +89,40 @@ export function VendorReportsPage() {
     }
   };
 
+  const courseOptions = useMemo(
+    () =>
+      extractUniqueOptions(
+        [
+          ...certificates.map((c) => c.course).filter(Boolean),
+          ...(reports?.courses_performance || []),
+        ],
+        (c) => c.id,
+        (c) => c.title
+      ),
+    [certificates, reports]
+  );
+
+  const filteredCertificates = useMemo(() => {
+    return certificates.filter((cert) => {
+      if (courseFilter && String(cert.course?.id || cert.course_id || '') !== String(courseFilter)) {
+        return false;
+      }
+      if (deliveryFilter === 'shared' && !cert.released_to_student) return false;
+      if (deliveryFilter === 'ready' && cert.released_to_student) return false;
+      return matchesSearch(
+        [cert.certificate_number, cert.user?.name, cert.user?.user_code, cert.course?.title],
+        search
+      );
+    });
+  }, [certificates, courseFilter, deliveryFilter, search]);
+
+  const filteredCoursesPerformance = useMemo(() => {
+    return (reports?.courses_performance || []).filter((c) => {
+      if (courseFilter && String(c.id) !== String(courseFilter)) return false;
+      return matchesSearch([c.title, c.status], search);
+    });
+  }, [reports, courseFilter, search]);
+
   if (loading) return <PageLoader />;
   if (error || !reports) return <ErrorState message={error} onRetry={loadData} />;
 
@@ -120,10 +159,48 @@ export function VendorReportsPage() {
         </div>
       </Card>
 
+      {(certificates.length > 0 || (reports.courses_performance || []).length > 0) && (
+        <FilterBar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search student, student ID, certificate number, or course..."
+          selects={[
+            {
+              key: 'course',
+              value: courseFilter,
+              onChange: setCourseFilter,
+              allLabel: 'All Courses',
+              options: courseOptions,
+            },
+            {
+              key: 'delivery',
+              value: deliveryFilter,
+              onChange: setDeliveryFilter,
+              allLabel: 'All Delivery Statuses',
+              options: [
+                { value: 'shared', label: 'Shared with Student' },
+                { value: 'ready', label: 'Ready to Share' },
+              ],
+            },
+          ]}
+          resultCount={filteredCertificates.length}
+          totalCount={certificates.length}
+          onClear={() => {
+            setSearch('');
+            setCourseFilter('');
+            setDeliveryFilter('');
+          }}
+        />
+      )}
+
       <Card className="p-6">
         <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Student Certificates & Delivery</h2>
-        {certificates.length === 0 ? (
-          <p className="text-xs text-slate-500">No certificates generated for your students yet.</p>
+        {filteredCertificates.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            {certificates.length === 0
+              ? 'No certificates generated for your students yet.'
+              : 'No certificates match the current filters.'}
+          </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -138,7 +215,7 @@ export function VendorReportsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDF1FE]">
-                {certificates.map((cert) => (
+                {filteredCertificates.map((cert) => (
                   <tr key={cert.id} className="hover:bg-[#F8FAFF]">
                     <td className="px-4 py-3 font-mono font-bold text-[#11156B]">{cert.certificate_number}</td>
                     <td className="px-4 py-3">
@@ -192,10 +269,10 @@ export function VendorReportsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EDF1FE]">
-              {reports.courses_performance.length === 0 ? (
-                <tr><td colSpan="4" className="px-4 py-6 text-center text-xs text-slate-500">No course metrics yet.</td></tr>
+              {filteredCoursesPerformance.length === 0 ? (
+                <tr><td colSpan="4" className="px-4 py-6 text-center text-xs text-slate-500">No matching course metrics found.</td></tr>
               ) : (
-                reports.courses_performance.map((c) => (
+                filteredCoursesPerformance.map((c) => (
                   <tr key={c.id}>
                     <td className="px-4 py-3 font-bold text-[#11156B]">{c.title}</td>
                     <td className="px-4 py-3">{c.enrollments_count}</td>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Award, Download, ExternalLink, Printer } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -7,10 +7,12 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
+import { FilterBar } from '../../components/ui/FilterBar';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PcsLogo } from '../../components/ui/PcsLogo';
 import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
+import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
 function VerificationQrBadge({ certificateNumber }) {
@@ -39,6 +41,9 @@ function VerificationQrBadge({ certificateNumber }) {
 
 export function StudentCertificatesPage() {
   const [certificates, setCertificates] = useState([]);
+  const [search, setSearch] = useState('');
+  const [courseFilter, setCourseFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -76,6 +81,23 @@ export function StudentCertificatesPage() {
     }
   };
 
+  const courseOptions = useMemo(
+    () => extractUniqueOptions(certificates, (c) => c.course?.id ?? c.course_id, (c) => c.course?.title),
+    [certificates]
+  );
+
+  const filteredCertificates = useMemo(() => {
+    return certificates.filter((cert) => {
+      if (courseFilter && String(cert.course?.id ?? cert.course_id ?? '') !== String(courseFilter)) return false;
+      const certStatus = cert.status === 'revoked' ? 'revoked' : 'valid';
+      if (statusFilter && certStatus !== statusFilter) return false;
+      return matchesSearch(
+        [cert.certificate_number, cert.course?.title, cert.company?.company_name, cert.user?.name],
+        search
+      );
+    });
+  }, [certificates, courseFilter, statusFilter, search]);
+
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadCertificates} />;
 
@@ -87,20 +109,60 @@ export function StudentCertificatesPage() {
         subtitle="Credentials automatically issued when course completion criteria are satisfied."
       />
 
-      {certificates.length === 0 ? (
+      {certificates.length > 0 && (
+        <FilterBar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search certificate ID, course, or organization..."
+          selects={[
+            {
+              key: 'course',
+              value: courseFilter,
+              onChange: setCourseFilter,
+              allLabel: 'All Courses',
+              options: courseOptions,
+            },
+            {
+              key: 'status',
+              value: statusFilter,
+              onChange: setStatusFilter,
+              allLabel: 'All Statuses',
+              options: [
+                { value: 'valid', label: 'Verified' },
+                { value: 'revoked', label: 'Revoked' },
+              ],
+            },
+          ]}
+          resultCount={filteredCertificates.length}
+          totalCount={certificates.length}
+          onClear={() => {
+            setSearch('');
+            setCourseFilter('');
+            setStatusFilter('');
+          }}
+        />
+      )}
+
+      {filteredCertificates.length === 0 ? (
         <EmptyState
           icon={Award}
-          title="No certificates earned yet"
-          description="Complete all required lessons and tasks in an enrolled course to earn your official PCS LearnSphere certificate."
+          title={certificates.length === 0 ? 'No certificates earned yet' : 'No matching certificates'}
+          description={
+            certificates.length === 0
+              ? 'Complete all required lessons and tasks in an enrolled course to earn your official PCS LearnSphere certificate.'
+              : 'Try adjusting your search or filter criteria.'
+          }
           action={
-            <Link to="/student/courses">
-              <Button size="sm">Go to My Courses</Button>
-            </Link>
+            certificates.length === 0 && (
+              <Link to="/student/courses">
+                <Button size="sm">Go to My Courses</Button>
+              </Link>
+            )
           }
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {certificates.map((cert) => (
+          {filteredCertificates.map((cert) => (
             <Card key={cert.id} className="p-6 border-2 border-[#2638A8]/20 bg-gradient-to-br from-white via-[#F8FAFF] to-[#EEF2FF]">
               <div className="flex items-center justify-between">
                 <PcsLogo className="h-8 w-auto" />
