@@ -95,6 +95,32 @@ function getPortalDisplayName(user) {
   return user?.role_display_name ? `${user.role_display_name} Portal` : 'Portal';
 }
 
+function getProfileDisplay(user) {
+  if (user?.role === 'super_admin') {
+    return {
+      initials: 'PCS',
+      title: 'PCS Software Solutions',
+      buttonSubtitle: 'Administrator',
+      dropdownSubtitle: 'Administrator',
+    };
+  }
+  if (user?.role === 'vendor') {
+    const companyName = user?.company?.company_name || user?.name || 'Organization';
+    return {
+      initials: companyName.slice(0, 2).toUpperCase(),
+      title: companyName,
+      buttonSubtitle: 'Organization',
+      dropdownSubtitle: 'Organization',
+    };
+  }
+  return {
+    initials: user?.name?.slice(0, 2).toUpperCase(),
+    title: user?.name,
+    buttonSubtitle: user?.email,
+    dropdownSubtitle: getRoleDisplayLabel(user),
+  };
+}
+
 function SidebarContent({ user, navItems, collapsed, isMobile, onToggleCollapse, onCloseMobile, onLogout }) {
   return (
     <div className="flex h-full flex-col justify-between bg-white border-r border-[#E2E7FB]">
@@ -138,7 +164,7 @@ function SidebarContent({ user, navItems, collapsed, isMobile, onToggleCollapse,
           )}
         </div>
 
-        {(!collapsed || isMobile) && user?.company && user?.role !== 'super_admin' && (
+        {(!collapsed || isMobile) && user?.company && user?.role !== 'super_admin' && user?.role !== 'vendor' && (
           <div className="mx-3 mt-4 rounded-xl border border-[#E2E7FB] bg-[#F6F8FC] p-3">
             <div className="flex items-center gap-2.5">
               {user.company.company_logo_url ? (
@@ -224,6 +250,7 @@ export function DashboardLayout() {
   const [notifications, setNotifications] = useState([]);
 
   const navItems = NAV_BY_ROLE[user?.role] || [];
+  const profileDisplay = getProfileDisplay(user);
 
   useEffect(() => {
     let active = true;
@@ -326,7 +353,7 @@ export function DashboardLayout() {
             >
               <Menu className="h-5 w-5" />
             </button>
-            {user?.role !== 'super_admin' && (
+            {user?.role !== 'super_admin' && user?.role !== 'vendor' && (
               <div className="min-w-0">
                 <p className="truncate text-[11px] font-bold uppercase tracking-wider text-[#4F6BED]">
                   {user?.company?.company_name || 'PCS LearnSphere'}
@@ -425,14 +452,14 @@ export function DashboardLayout() {
                 aria-label="Account menu"
               >
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#EEF2FF] text-xs font-bold text-[#11156B]">
-                  {user?.role === 'super_admin' ? 'PCS' : user?.name?.slice(0, 2).toUpperCase()}
+                  {profileDisplay.initials}
                 </div>
                 <div className="hidden sm:block text-left">
                   <p className="text-xs font-bold text-[#171A35] leading-none">
-                    {user?.role === 'super_admin' ? 'PCS Software Solutions' : user?.name}
+                    {profileDisplay.title}
                   </p>
                   <p className="mt-0.5 text-[11px] text-slate-500 leading-none">
-                    {user?.role === 'super_admin' ? 'Administrator' : user?.email}
+                    {profileDisplay.buttonSubtitle}
                   </p>
                 </div>
                 <ChevronDown className="hidden sm:block h-3.5 w-3.5 text-slate-400" />
@@ -449,10 +476,10 @@ export function DashboardLayout() {
                   >
                     <div className="border-b border-[#EDF1FE] px-3 py-2">
                       <p className="text-xs font-bold text-[#11156B] truncate">
-                        {user?.role === 'super_admin' ? 'PCS Software Solutions' : user?.name}
+                        {profileDisplay.title}
                       </p>
                       <p className="text-[11px] text-slate-500 truncate">
-                        {user?.role === 'super_admin' ? 'Administrator' : getRoleDisplayLabel(user)}
+                        {profileDisplay.dropdownSubtitle}
                       </p>
                     </div>
                     <button
