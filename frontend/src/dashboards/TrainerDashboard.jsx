@@ -3,6 +3,11 @@ import { Link } from 'react-router-dom';
 import { BookOpen, Building2, ClipboardCheck, GraduationCap, Layers } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import toast from 'react-hot-toast';
+import {
+  CustomizeCardsButton,
+  CustomizeCardsModal,
+  DisabledCardsEmptyState,
+} from '../components/dashboard/DashboardCardCustomizer';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -11,14 +16,37 @@ import { Select } from '../components/ui/Input';
 import { PageHeader } from '../components/ui/PageHeader';
 import { PageLoader } from '../components/ui/Skeleton';
 import { StatCard } from '../components/ui/StatCard';
+import { useDashboardCards } from '../hooks/useDashboardCards';
 import api from '../services/api';
 import { formatDate, getApiErrorMessage } from '../utils/formatters';
+
+const TRAINER_DASHBOARD_CARDS = [
+  { id: 'assigned_courses', label: 'Assigned Courses', description: 'Total courses assigned to your teaching cohorts.', group: 'Summary Cards', defaultActive: true },
+  { id: 'assigned_companies', label: 'Assigned Companies', description: 'Number of organizations you are training.', group: 'Summary Cards', defaultActive: true },
+  { id: 'total_students', label: 'Total Students', description: 'Active learners across your assigned batches.', group: 'Summary Cards', defaultActive: true },
+  { id: 'pending_evaluations', label: 'Pending Evaluations', description: 'Submitted tasks waiting for grading.', group: 'Summary Cards', defaultActive: true },
+  { id: 'assigned_courses_list', label: 'Assigned Courses & Modules', description: 'Cards for each assigned course and daily plan.', group: 'Detailed Sections', defaultActive: true },
+  { id: 'progress_chart', label: 'Course Completion & Progress Overview', description: 'Batch completion progress chart.', group: 'Detailed Sections', defaultActive: true },
+  { id: 'attendance_summary', label: 'Attendance Summary', description: 'Present, late, and absent counts across batches.', group: 'Detailed Sections', defaultActive: true },
+  { id: 'upcoming_classes', label: 'Upcoming Live Classes', description: 'Next scheduled live sessions.', group: 'Detailed Sections', defaultActive: true },
+  { id: 'pending_evaluations_list', label: 'Pending Task Evaluations', description: 'Student submissions awaiting evaluation.', group: 'Detailed Sections', defaultActive: true },
+];
 
 export function TrainerDashboard() {
   const [data, setData] = useState(null);
   const [companyFilter, setCompanyFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+
+  const {
+    activeMap,
+    defaultMap,
+    isActive,
+    saveSelection,
+    activeCount,
+    totalCount,
+  } = useDashboardCards('trainer', TRAINER_DASHBOARD_CARDS);
 
   const loadDashboard = (cid = companyFilter) => {
     setLoading(true);
@@ -71,6 +99,14 @@ export function TrainerDashboard() {
     new Map((assigned_companies || []).map((a) => [a.company?.id, a.company])).values()
   ).filter(Boolean);
 
+  const showKpiRow =
+    isActive('assigned_courses') ||
+    isActive('assigned_companies') ||
+    isActive('total_students') ||
+    isActive('pending_evaluations');
+  const showChartRow = isActive('progress_chart') || isActive('attendance_summary');
+  const showBottomRow = isActive('upcoming_classes') || isActive('pending_evaluations_list');
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -78,23 +114,44 @@ export function TrainerDashboard() {
         title="Trainer Workspace"
         subtitle="Manage assigned courses, cross-company cohorts, live sessions, and student evaluations."
         actions={
-          <div className="w-full sm:w-64">
-            <Select value={companyFilter} onChange={(e) => setCompanyFilter(e.target.value)} aria-label="Assigned company selector">
-              <option value="">All Assigned Companies</option>
-              {uniqueCompanies.map((c) => <option key={c.id} value={c.id}>{c.company_name}</option>)}
-            </Select>
+          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+            <CustomizeCardsButton
+              activeCount={activeCount}
+              totalCount={totalCount}
+              onClick={() => setCustomizeOpen(true)}
+            />
+            <div className="w-full sm:w-64">
+              <Select value={companyFilter} onChange={(e) => setCompanyFilter(e.target.value)} aria-label="Assigned company selector">
+                <option value="">All Assigned Companies</option>
+                {uniqueCompanies.map((c) => <option key={c.id} value={c.id}>{c.company_name}</option>)}
+              </Select>
+            </div>
           </div>
         }
       />
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <StatCard title="Assigned Courses" value={stats.assigned_courses ?? 0} icon={BookOpen} to="/trainer/courses" />
-        <StatCard title="Assigned Companies" value={stats.assigned_companies ?? 0} icon={Building2} to="/trainer/batches" />
-        <StatCard title="Total Students" value={stats.total_students ?? 0} icon={GraduationCap} to="/trainer/batches" />
-        <StatCard title="Pending Evaluations" value={stats.pending_evaluations ?? 0} subtitle={`${stats.upcoming_classes ?? 0} upcoming classes`} icon={ClipboardCheck} to="/trainer/assignments" />
-      </div>
+      {activeCount === 0 && (
+        <DisabledCardsEmptyState onOpenCustomize={() => setCustomizeOpen(true)} />
+      )}
 
-      {courses.length > 0 && (
+      {showKpiRow && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          {isActive('assigned_courses') && (
+            <StatCard title="Assigned Courses" value={stats.assigned_courses ?? 0} icon={BookOpen} to="/trainer/courses" />
+          )}
+          {isActive('assigned_companies') && (
+            <StatCard title="Assigned Companies" value={stats.assigned_companies ?? 0} icon={Building2} to="/trainer/batches" />
+          )}
+          {isActive('total_students') && (
+            <StatCard title="Total Students" value={stats.total_students ?? 0} icon={GraduationCap} to="/trainer/batches" />
+          )}
+          {isActive('pending_evaluations') && (
+            <StatCard title="Pending Evaluations" value={stats.pending_evaluations ?? 0} subtitle={`${stats.upcoming_classes ?? 0} upcoming classes`} icon={ClipboardCheck} to="/trainer/assignments" />
+          )}
+        </div>
+      )}
+
+      {isActive('assigned_courses_list') && courses.length > 0 && (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <div>
@@ -152,100 +209,131 @@ export function TrainerDashboard() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card to="/trainer/batches" className="p-6 lg:col-span-2">
-          <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Course Completion & Progress Overview</h2>
-          {course_progress_chart.length === 0 ? (
-            <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-[#E2E7FB] bg-[#F8FAFF] text-xs text-slate-500">
-              No batch progress data recorded yet.
-            </div>
-          ) : (
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={course_progress_chart}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E9EDFF" />
-                  <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748B' }} />
-                  <YAxis domain={[0, 100]} tick={{ fontSize: 12, fill: '#64748B' }} />
-                  <Tooltip contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }} />
-                  <Bar dataKey="progress" name="Avg Progress %" fill="#2638A8" radius={[8, 8, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+      {showChartRow && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {isActive('progress_chart') && (
+            <Card
+              to="/trainer/batches"
+              className={`p-6 ${isActive('attendance_summary') ? 'lg:col-span-2' : 'lg:col-span-3'}`}
+            >
+              <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Course Completion & Progress Overview</h2>
+              {course_progress_chart.length === 0 ? (
+                <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-[#E2E7FB] bg-[#F8FAFF] text-xs text-slate-500">
+                  No batch progress data recorded yet.
+                </div>
+              ) : (
+                <div className="h-64">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={course_progress_chart}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#E9EDFF" />
+                      <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748B' }} />
+                      <YAxis domain={[0, 100]} tick={{ fontSize: 12, fill: '#64748B' }} />
+                      <Tooltip contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }} />
+                      <Bar dataKey="progress" name="Avg Progress %" fill="#2638A8" radius={[8, 8, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </Card>
           )}
-        </Card>
 
-        <Card to="/trainer/live-classes" className="p-6">
-          <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Attendance Summary</h2>
-          <div className="space-y-3">
-            {[
-              { label: 'Present', count: attendance_overview?.present ?? 0, tone: 'success' },
-              { label: 'Late', count: attendance_overview?.late ?? 0, tone: 'warning' },
-              { label: 'Absent', count: attendance_overview?.absent ?? 0, tone: 'danger' },
-            ].map((item) => (
-              <div key={item.label} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3.5">
-                <span className="text-sm font-semibold text-[#171A35]">{item.label}</span>
-                <Badge tone={item.tone}>{item.count}</Badge>
+          {isActive('attendance_summary') && (
+            <Card
+              to="/trainer/live-classes"
+              className={`p-6 ${isActive('progress_chart') ? '' : 'lg:col-span-3'}`}
+            >
+              <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Attendance Summary</h2>
+              <div className="space-y-3">
+                {[
+                  { label: 'Present', count: attendance_overview?.present ?? 0, tone: 'success' },
+                  { label: 'Late', count: attendance_overview?.late ?? 0, tone: 'warning' },
+                  { label: 'Absent', count: attendance_overview?.absent ?? 0, tone: 'danger' },
+                ].map((item) => (
+                  <div key={item.label} className="flex items-center justify-between rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3.5">
+                    <span className="text-sm font-semibold text-[#171A35]">{item.label}</span>
+                    <Badge tone={item.tone}>{item.count}</Badge>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </Card>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card to="/trainer/live-classes" className="p-6">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-display text-base font-bold text-[#11156B]">Upcoming Live Classes</h2>
-            <Link to="/trainer/live-classes" className="text-xs font-semibold text-[#2638A8] hover:underline">Manage →</Link>
-          </div>
-          {upcoming_classes.length === 0 ? (
-            <p className="text-xs text-slate-500">No upcoming live classes scheduled.</p>
-          ) : (
-            <div className="space-y-3">
-              {upcoming_classes.map((cls) => (
-                <Link
-                  key={cls.id}
-                  to="/trainer/live-classes"
-                  className="block rounded-xl border border-[#EDF1FE] p-3.5 transition hover:border-[#4F6BED] hover:bg-[#F8FAFF]"
-                >
-                  <div className="flex items-center justify-between">
-                    <p className="text-sm font-bold text-[#11156B]">{cls.title}</p>
-                    <Badge status={cls.status}>{cls.status}</Badge>
-                  </div>
-                  <p className="mt-1 text-xs text-slate-500">
-                    {cls.company?.company_name} · {cls.course?.title} · {formatDate(cls.scheduled_at, true)}
-                  </p>
-                </Link>
-              ))}
-            </div>
+            </Card>
           )}
-        </Card>
+        </div>
+      )}
 
-        <Card to="/trainer/assignments" className="p-6">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-display text-base font-bold text-[#11156B]">Pending Task Evaluations</h2>
-            <Link to="/trainer/assignments" className="text-xs font-semibold text-[#2638A8] hover:underline">Evaluate →</Link>
-          </div>
-          {pending_submissions.length === 0 ? (
-            <p className="text-xs text-slate-500">All submitted tasks have been graded!</p>
-          ) : (
-            <div className="space-y-3">
-              {pending_submissions.map((sub) => (
-                <Link
-                  key={sub.id}
-                  to="/trainer/assignments"
-                  className="flex items-center justify-between rounded-xl border border-[#EDF1FE] p-3.5 transition hover:border-[#4F6BED] hover:bg-[#F8FAFF]"
-                >
-                  <div>
-                    <p className="text-sm font-bold text-[#11156B]">{sub.student?.name}</p>
-                    <p className="text-xs text-slate-500">{sub.assignment?.title}</p>
-                  </div>
-                  <Badge status={sub.status}>{sub.status}</Badge>
-                </Link>
-              ))}
-            </div>
+      {showBottomRow && (
+        <div
+          className={`grid grid-cols-1 ${
+            isActive('upcoming_classes') && isActive('pending_evaluations_list') ? 'lg:grid-cols-2' : ''
+          } gap-6`}
+        >
+          {isActive('upcoming_classes') && (
+            <Card to="/trainer/live-classes" className="p-6">
+              <div className="mb-4 flex items-center justify-between">
+                <h2 className="font-display text-base font-bold text-[#11156B]">Upcoming Live Classes</h2>
+                <Link to="/trainer/live-classes" className="text-xs font-semibold text-[#2638A8] hover:underline">Manage →</Link>
+              </div>
+              {upcoming_classes.length === 0 ? (
+                <p className="text-xs text-slate-500">No upcoming live classes scheduled.</p>
+              ) : (
+                <div className="space-y-3">
+                  {upcoming_classes.map((cls) => (
+                    <Link
+                      key={cls.id}
+                      to="/trainer/live-classes"
+                      className="block rounded-xl border border-[#EDF1FE] p-3.5 transition hover:border-[#4F6BED] hover:bg-[#F8FAFF]"
+                    >
+                      <div className="flex items-center justify-between">
+                        <p className="text-sm font-bold text-[#11156B]">{cls.title}</p>
+                        <Badge status={cls.status}>{cls.status}</Badge>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {cls.company?.company_name} · {cls.course?.title} · {formatDate(cls.scheduled_at, true)}
+                      </p>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </Card>
           )}
-        </Card>
-      </div>
+
+          {isActive('pending_evaluations_list') && (
+            <Card to="/trainer/assignments" className="p-6">
+              <div className="mb-4 flex items-center justify-between">
+                <h2 className="font-display text-base font-bold text-[#11156B]">Pending Task Evaluations</h2>
+                <Link to="/trainer/assignments" className="text-xs font-semibold text-[#2638A8] hover:underline">Evaluate →</Link>
+              </div>
+              {pending_submissions.length === 0 ? (
+                <p className="text-xs text-slate-500">All submitted tasks have been graded!</p>
+              ) : (
+                <div className="space-y-3">
+                  {pending_submissions.map((sub) => (
+                    <Link
+                      key={sub.id}
+                      to="/trainer/assignments"
+                      className="flex items-center justify-between rounded-xl border border-[#EDF1FE] p-3.5 transition hover:border-[#4F6BED] hover:bg-[#F8FAFF]"
+                    >
+                      <div>
+                        <p className="text-sm font-bold text-[#11156B]">{sub.student?.name}</p>
+                        <p className="text-xs text-slate-500">{sub.assignment?.title}</p>
+                      </div>
+                      <Badge status={sub.status}>{sub.status}</Badge>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </Card>
+          )}
+        </div>
+      )}
+
+      <CustomizeCardsModal
+        open={customizeOpen}
+        onClose={() => setCustomizeOpen(false)}
+        cards={TRAINER_DASHBOARD_CARDS}
+        activeMap={activeMap}
+        defaultMap={defaultMap}
+        onSave={saveSelection}
+      />
     </div>
   );
 }
