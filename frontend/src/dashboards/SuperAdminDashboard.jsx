@@ -26,7 +26,7 @@ const SUPER_ADMIN_DASHBOARD_CARDS = [
   { id: 'trainers_students', label: 'Trainers & All Students', description: 'Platform trainers, students, and institution groups.', group: 'Summary Cards', defaultActive: true },
   { id: 'pending_authorizations', label: 'Pending Authorizations', description: 'Organization applications, class updates, and reallocations awaiting review.', group: 'Summary Cards', defaultActive: true },
   { id: 'student_progress', label: 'Student Progress', description: 'Overall learning progress and completion metrics.', group: 'Summary Cards', defaultActive: true },
-  { id: 'attendance_tasks', label: 'Attendance & Tasks', description: 'Platform attendance rate and task submission marks.', group: 'Summary Cards', defaultActive: true },
+  { id: 'attendance_tasks', label: 'Attendance', description: 'Platform attendance rate.', group: 'Summary Cards', defaultActive: true },
   { id: 'class_schedules', label: 'Class Schedules', description: 'Active live classes and upcoming scheduled sessions.', group: 'Summary Cards', defaultActive: true },
   { id: 'certificates_feedback', label: 'Certificates & Feedback', description: 'Issued certificates and average course feedback rating.', group: 'Summary Cards', defaultActive: true },
   { id: 'company_chart', label: 'Learners & Batches by Organization', description: 'Bar chart of active learners and batches per organization.', group: 'Detailed Sections', defaultActive: true },
@@ -205,10 +205,9 @@ export function SuperAdminDashboard() {
           )}
           {isActive('attendance_tasks') && (
             <StatCard
-              title="Attendance & Tasks"
+              title="Attendance"
               value={stats.attendance_rate ?? 0}
               suffix="%"
-              subtitle={`${stats.completed_task_submissions ?? 0} tasks done · Avg marks: ${stats.avg_task_marks ?? 0}`}
               icon={CheckCircle2}
               to="/super-admin/reports"
             />
