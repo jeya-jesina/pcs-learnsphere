@@ -84,6 +84,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::put('/users/{user}', [SuperAdminController::class, 'updateUser']);
             Route::post('/users/{user}', [SuperAdminController::class, 'updateUser']);
             Route::patch('/users/{user}/status', [SuperAdminController::class, 'updateUserStatus']);
+            Route::post('/users/{user}/allocate-trainer', [SuperAdminController::class, 'allocateTrainer']);
             Route::get('/courses/{course}/monitor', [SuperAdminController::class, 'courseMonitor']);
             Route::get('/categories', [SuperAdminController::class, 'categories']);
             Route::post('/categories', [SuperAdminController::class, 'storeCategory']);

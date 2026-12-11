@@ -146,10 +146,20 @@ class EnterpriseLmsEndToEndTest extends TestCase
             'expertise' => 'Full-Stack Laravel & React',
             'eligible_course_ids' => [$course->id],
         ])->assertCreated()
-            ->assertJsonPath('email_delivery.sent', true);
+            ->assertJsonPath('email_delivery.sent', false)
+            ->assertJsonPath('user.status', 'pending')
+            ->assertJsonPath('user.is_trainer_allocated', false);
 
+        $trainerId = $trainerRes->json('user.id');
         $trainerCode = $trainerRes->json('user.user_code');
         $this->assertStringStartsWith('TRN-', $trainerCode);
+        Mail::assertNotSent(PlatformNotificationMail::class, fn (PlatformNotificationMail $mail) => $mail->hasTo('meera.trainer@pcs.test'));
+
+        $this->postJson("/api/super-admin/users/{$trainerId}/allocate-trainer")
+            ->assertOk()
+            ->assertJsonPath('email_delivery.sent', true)
+            ->assertJsonPath('user.status', 'active')
+            ->assertJsonPath('user.is_trainer_allocated', true);
 
         Sanctum::actingAs($vendorAdmin->fresh());
         $studentRes = $this->postJson('/api/vendor/users', [
@@ -1199,6 +1209,30 @@ class EnterpriseLmsEndToEndTest extends TestCase
         $trainerCode = $res->json('user.user_code');
         $this->assertMatchesRegularExpression('/^TRN-\d{4}-\d{5}$/', $trainerCode);
 
+        // No email is sent until trainer is allocated
+        Mail::assertNothingSent();
+
+        // Resume endpoint works for Super Admin
+        $this->get("/api/super-admin/users/{$trainerId}/resume")->assertOk();
+
+        // Update trainer employment type via POST while pending
+        $this->post("/api/super-admin/users/{$trainerId}", [
+            'name' => 'Prakash Raj',
+            'email' => 'prakash.trainer@pcs.test',
+            'employment_type' => 'full_time',
+            'expertise' => 'Python, Django, AWS, Docker',
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('user.employment_type', 'full_time');
+
+        Mail::assertNothingSent();
+
+        // Allocate as Trainer -> sends credential email and activates login
+        $this->postJson("/api/super-admin/users/{$trainerId}/allocate-trainer")
+            ->assertOk()
+            ->assertJsonPath('email_delivery.sent', true)
+            ->assertJsonPath('user.is_trainer_allocated', true);
+
         $trainerPassword = null;
         Mail::assertSent(PlatformNotificationMail::class, function (PlatformNotificationMail $mail) use (&$trainerPassword, $trainerCode) {
             if (! $mail->hasTo('prakash.trainer@pcs.test')) {
@@ -1212,19 +1246,6 @@ class EnterpriseLmsEndToEndTest extends TestCase
             return false;
         });
         $this->assertNotNull($trainerPassword);
-
-        // Resume endpoint works for Super Admin
-        $this->get("/api/super-admin/users/{$trainerId}/resume")->assertOk();
-
-        // Update trainer employment type via POST
-        $this->post("/api/super-admin/users/{$trainerId}", [
-            'name' => 'Prakash Raj',
-            'email' => 'prakash.trainer@pcs.test',
-            'employment_type' => 'full_time',
-            'expertise' => 'Python, Django, AWS, Docker',
-        ], ['Accept' => 'application/json'])
-            ->assertOk()
-            ->assertJsonPath('user.employment_type', 'full_time');
 
         // Trainer can sign in with Trainer ID & proper Password
         $this->postJson('/api/auth/login', [

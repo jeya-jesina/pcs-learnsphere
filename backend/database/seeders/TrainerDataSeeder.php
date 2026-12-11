@@ -221,6 +221,7 @@ class TrainerDataSeeder extends Seeder
                     'resume_name' => $resumeName,
                     'password' => $existing?->password ?: $passwordHash,
                     'status' => $row['status'],
+                    'trainer_allocated_at' => $row['status'] === 'active' ? ($existing?->trainer_allocated_at ?? now()) : null,
                     'must_change_password' => false,
                     'email_verified_at' => $existing?->email_verified_at ?? now(),
                 ]

@@ -47,6 +47,7 @@ class User extends Authenticatable
         'email_verified_at',
         'password',
         'status',
+        'trainer_allocated_at',
         'must_change_password',
         'last_login_at',
         'notification_preferences',
@@ -106,6 +107,7 @@ class User extends Authenticatable
             'password' => 'hashed',
             'must_change_password' => 'boolean',
             'last_login_at' => 'datetime',
+            'trainer_allocated_at' => 'datetime',
             'notification_preferences' => 'array',
         ];
     }
@@ -198,6 +200,11 @@ class User extends Authenticatable
     public function isTrainer(): bool
     {
         return $this->hasRole(Role::TRAINER);
+    }
+
+    public function isTrainerAllocated(): bool
+    {
+        return $this->trainer_allocated_at !== null || $this->status === 'active';
     }
 
     public function isStudent(): bool

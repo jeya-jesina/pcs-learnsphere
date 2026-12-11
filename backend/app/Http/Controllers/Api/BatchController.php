@@ -740,6 +740,10 @@ class BatchController extends Controller
         foreach ($trainerIds as $tid) {
             $trainer = User::find($tid);
             if ($trainer) {
+                if (! $trainer->isTrainerAllocated()) {
+                    TenantAccessService::allocateTrainerAccount($trainer, auth()->id());
+                    $trainer->refresh();
+                }
                 TenantAccessService::notify($trainer->id, 'Assigned to Batch', "You have been assigned as Trainer for {$batch->name} ({$course->title}).", 'batch_trainer_assigned', "/trainer/batches/{$batch->id}", $trainer->company_id, false);
                 TenantAccessService::sendMailSafe(
                     $trainer->email,
@@ -1156,6 +1160,12 @@ class BatchController extends Controller
         }
 
         $batch->trainers()->sync($syncData);
+        foreach ($syncData as $tid => $pivot) {
+            $assignedTrainer = User::find($tid);
+            if ($assignedTrainer && ! $assignedTrainer->isTrainerAllocated()) {
+                TenantAccessService::allocateTrainerAccount($assignedTrainer, $user->id);
+            }
+        }
         if (! empty($batch->meeting_url)) {
             MeetingScheduleService::syncBatchSchedule($batch->fresh());
         }

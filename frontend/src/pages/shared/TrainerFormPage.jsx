@@ -135,23 +135,8 @@ export function TrainerFormPage() {
       }
 
       const { data } = await api.post(`${baseApi}/users`, fd);
-      if (data.email_delivery?.sent) {
-        toast.success(data.message);
-        navigate(`${basePath}/trainers`);
-      } else {
-        toast.error(data.message);
-        navigate(`${basePath}/trainers`, {
-          state: {
-            emailAlert: {
-              name: data.user?.name,
-              userCode: data.user?.user_code,
-              email: data.user?.email,
-              error: data.email_delivery?.message,
-              emailLogId: data.email_delivery?.email_log?.id,
-            },
-          },
-        });
-      }
+      toast.success(data.message);
+      navigate(`${basePath}/trainers`);
     } catch (err) {
       toast.error(getApiErrorMessage(err));
     } finally {
@@ -174,7 +159,7 @@ export function TrainerFormPage() {
         subtitle={
           isEdit
             ? `Trainer ID: ${existingTrainer?.user_code || ''}`
-            : 'Auto-generates Trainer User ID & proper Password and emails them directly.'
+            : 'Save trainer details and documents first. Allocate them as a Trainer later to send login credentials.'
         }
         actions={
           <Link to={`${basePath}/trainers`}>
@@ -275,7 +260,7 @@ export function TrainerFormPage() {
           </Link>
           <Button type="submit" loading={saving}>
             {isEdit ? <Save className="h-4 w-4" /> : <UserPlus className="h-4 w-4" />}
-            {isEdit ? 'Save Trainer Changes' : 'Create Trainer & Email ID'}
+            {isEdit ? 'Save Trainer Changes' : 'Save Trainer Details'}
           </Button>
         </div>
       </form>

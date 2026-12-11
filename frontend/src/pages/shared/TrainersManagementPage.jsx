@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Edit3, Eye, FileText, MailWarning, Plus, RefreshCw, Search, UserCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { AllocateTrainerModal } from '../../components/trainers/AllocateTrainerModal';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -32,11 +33,13 @@ export function TrainersManagementPage() {
 
   const [trainers, setTrainers] = useState([]);
   const [employmentFilter, setEmploymentFilter] = useState('');
+  const [allocationFilter, setAllocationFilter] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [resumeViewer, setResumeViewer] = useState(null);
+  const [allocateTarget, setAllocateTarget] = useState(null);
   const [emailAlert, setEmailAlert] = useState(() => location.state?.emailAlert || null);
   const [resending, setResending] = useState(false);
 
@@ -60,14 +63,19 @@ export function TrainersManagementPage() {
     loadData();
   }, [loadData]);
 
+  const isPendingAllocation = (t) => !t.is_trainer_allocated || t.status === 'pending';
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return trainers.filter((t) => {
       if (employmentFilter && t.employment_type !== employmentFilter) return false;
+      if (allocationFilter === 'pending' && !isPendingAllocation(t)) return false;
+      if (allocationFilter === 'allocated' && (isPendingAllocation(t) || t.status !== 'active')) return false;
+      if (allocationFilter === 'inactive' && t.status !== 'inactive') return false;
       if (q && !`${t.name} ${t.email} ${t.user_code || ''} ${t.expertise || ''}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [trainers, employmentFilter, search]);
+  }, [trainers, employmentFilter, allocationFilter, search]);
 
   const pageSize = 10;
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
@@ -136,7 +144,7 @@ export function TrainersManagementPage() {
       <PageHeader
         breadcrumbs={[{ label: 'Dashboard', to: `${basePath}/dashboard` }, { label: 'Trainer Management' }]}
         title="Trainer Management"
-        subtitle="Manage trainers, employment type, documents, and auto-emailed portal credentials."
+        subtitle="Save trainer profiles first, allocate them as Trainers when ready, and manage documents & credentials."
         actions={
           <Link to={`${basePath}/trainers/new`}>
             <Button>
@@ -168,7 +176,7 @@ export function TrainersManagementPage() {
       )}
 
       <Card className="p-4">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
           <div className="md:col-span-2">
             <Input
               icon={Search}
@@ -182,11 +190,17 @@ export function TrainersManagementPage() {
             <option value="full_time">Full-Time</option>
             <option value="part_time">Part-Time</option>
           </Select>
+          <Select value={allocationFilter} onChange={(e) => { setAllocationFilter(e.target.value); setPage(1); }}>
+            <option value="">All Allocation Statuses</option>
+            <option value="pending">Pending Allocation</option>
+            <option value="allocated">Allocated (Active)</option>
+            <option value="inactive">Inactive</option>
+          </Select>
         </div>
       </Card>
 
       {filtered.length === 0 ? (
-        <EmptyState icon={UserCheck} title="No trainers found" description="Add your first trainer to send their User ID and Password automatically." />
+        <EmptyState icon={UserCheck} title="No trainers found" description="Add trainer details first, then allocate them as a Trainer when required." />
       ) : (
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
@@ -235,7 +249,13 @@ export function TrainersManagementPage() {
                         <span className="text-slate-400">Not uploaded</span>
                       )}
                     </td>
-                    <td className="px-4 py-3"><Badge status={t.status}>{t.status}</Badge></td>
+                    <td className="px-4 py-3">
+                      {isPendingAllocation(t) ? (
+                        <Badge tone="warning">Pending Allocation</Badge>
+                      ) : (
+                        <Badge status={t.status}>{t.status === 'active' ? 'Allocated' : t.status}</Badge>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1.5">
                         <Link to={`${basePath}/trainers/${t.id}`}>
@@ -246,9 +266,15 @@ export function TrainersManagementPage() {
                             <Edit3 className="h-3.5 w-3.5" /> Edit
                           </Button>
                         </Link>
-                        <Button size="sm" variant="outline" onClick={() => toggleStatus(t)}>
-                          {t.status === 'active' ? 'Deactivate' : 'Activate'}
-                        </Button>
+                        {isPendingAllocation(t) ? (
+                          <Button size="sm" onClick={() => setAllocateTarget(t)}>
+                            <UserCheck className="h-3.5 w-3.5" /> Allocate as Trainer
+                          </Button>
+                        ) : (
+                          <Button size="sm" variant="outline" onClick={() => toggleStatus(t)}>
+                            {t.status === 'active' ? 'Deactivate' : 'Activate'}
+                          </Button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -259,6 +285,13 @@ export function TrainersManagementPage() {
           <Pagination currentPage={page} totalItems={filtered.length} pageSize={pageSize} onPageChange={setPage} />
         </Card>
       )}
+
+      <AllocateTrainerModal
+        trainer={allocateTarget}
+        onClose={() => setAllocateTarget(null)}
+        onAllocated={() => loadData()}
+        onEmailFailed={(alert) => setEmailAlert(alert)}
+      />
 
       <Modal
         open={Boolean(resumeViewer)}

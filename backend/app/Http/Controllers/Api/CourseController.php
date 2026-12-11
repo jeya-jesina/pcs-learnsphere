@@ -1211,7 +1211,7 @@ class CourseController extends Controller
 
             $eligibleQuery = User::with('company:id,company_name,vendor_code')
                 ->whereHas('role', fn ($q) => $q->where('name', Role::TRAINER))
-                ->where('status', 'active');
+                ->whereIn('status', $user->isSuperAdmin() ? ['active', 'pending'] : ['active']);
 
             if ($mappedIds->isNotEmpty()) {
                 $eligibleQuery->whereIn('id', $mappedIds);
@@ -1219,7 +1219,7 @@ class CourseController extends Controller
                 $eligibleQuery->where('company_id', $user->company_id);
             }
 
-            $eligible = $eligibleQuery->get(['id', 'user_code', 'name', 'email', 'company_id', 'expertise', 'availability_notes']);
+            $eligible = $eligibleQuery->get(['id', 'user_code', 'name', 'email', 'company_id', 'expertise', 'availability_notes', 'status', 'trainer_allocated_at']);
 
             $eligible = $this->attachTrainerConflictFlags($eligible, $request);
 
@@ -1232,14 +1232,14 @@ class CourseController extends Controller
 
         $query = User::with('company:id,company_name,vendor_code')
             ->whereHas('role', fn ($q) => $q->where('name', Role::TRAINER))
-            ->where('status', 'active');
+            ->whereIn('status', $user->isSuperAdmin() ? ['active', 'pending'] : ['active']);
 
         if (! $user->isSuperAdmin()) {
             $query->where('company_id', $user->company_id);
         }
 
         $instructors = $this->attachTrainerConflictFlags(
-            $query->get(['id', 'user_code', 'name', 'email', 'company_id', 'expertise', 'availability_notes']),
+            $query->get(['id', 'user_code', 'name', 'email', 'company_id', 'expertise', 'availability_notes', 'status', 'trainer_allocated_at']),
             $request
         );
 

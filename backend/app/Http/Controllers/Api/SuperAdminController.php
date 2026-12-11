@@ -1028,9 +1028,10 @@ class SuperAdminController extends Controller
         $plainPassword = ! empty($data['password']) ? $data['password'] : CodeGeneratorService::properPassword($data['name']);
         $prefix = $company->company_type === 'owner' ? 'PCS' : ($company->vendor_code ?? 'VND');
 
+        $isTrainerCreate = $data['role'] === Role::TRAINER;
         $requiresPasswordSetup = ! in_array($data['role'], [Role::TRAINER, Role::STUDENT], true);
 
-        $user = DB::transaction(function () use ($data, $company, $managementType, $role, $plainPassword, $prefix, $documentAttrs, $requiresPasswordSetup, $request) {
+        $user = DB::transaction(function () use ($data, $company, $managementType, $role, $plainPassword, $prefix, $documentAttrs, $isTrainerCreate, $requiresPasswordSetup, $request) {
             $user = User::create([
                 'user_code' => CodeGeneratorService::userCode($prefix, $data['role']),
                 'company_id' => $company->id,
@@ -1050,7 +1051,8 @@ class SuperAdminController extends Controller
                 'expertise' => $data['expertise'] ?? null,
                 'availability_notes' => $data['availability_notes'] ?? null,
                 'password' => Hash::make($plainPassword),
-                'status' => $data['status'] ?? 'active',
+                'status' => $isTrainerCreate ? 'pending' : ($data['status'] ?? 'active'),
+                'trainer_allocated_at' => null,
                 'must_change_password' => $requiresPasswordSetup,
                 'email_verified_at' => now(),
             ]);
@@ -1091,6 +1093,29 @@ class SuperAdminController extends Controller
 
             return $user;
         });
+
+        if ($isTrainerCreate) {
+            AuditLogService::record(
+                'trainer.saved',
+                "Super Admin saved trainer details {$user->user_code} (pending allocation).",
+                $request->user()->id,
+                $company->id,
+                User::class,
+                $user->id,
+                ['role' => $role->name, 'management_type' => $managementType, 'email_status' => 'deferred'],
+                $request
+            );
+
+            return response()->json([
+                'message' => "Trainer details saved (ID: {$user->user_code}). Allocate as Trainer when ready to send credentials.",
+                'email_delivery' => [
+                    'sent' => false,
+                    'status' => 'deferred',
+                    'message' => 'Trainer email/notification will be sent after allocation.',
+                ],
+                'user' => TenantAccessService::sanitizeStudentForViewer($user->load(['role', 'company', 'institution:id,institution_code,name,institution_type', 'course:id,title,course_code', 'taughtCourses:id,title,course_code']), $request->user()),
+            ], 201);
+        }
 
         $idLabel = match ($data['role']) {
             Role::TRAINER => 'Trainer ID',
@@ -1521,6 +1546,7 @@ class SuperAdminController extends Controller
                     'has_aadhaar_card' => (bool) $user->aadhaar_card_path,
                     'has_pan_card' => (bool) $user->pan_card_path,
                     'has_course_certificate' => (bool) $user->course_certificate_path,
+                    'is_trainer_allocated' => $user->isTrainerAllocated(),
                 ]),
                 'courses' => $courses,
                 'batches' => $batches,
@@ -1570,7 +1596,23 @@ class SuperAdminController extends Controller
             'status' => ['required', Rule::in(['active', 'inactive', 'pending'])],
         ]);
 
+        $user->load('role');
         $oldStatus = $user->status;
+
+        if ($user->role?->name === Role::TRAINER && $data['status'] === 'active' && ! $user->isTrainerAllocated()) {
+            $allocation = TenantAccessService::allocateTrainerAccount($user, $request->user()->id);
+            $emailResult = $allocation['email_delivery'];
+            $allocatedUser = $allocation['user'];
+
+            return response()->json([
+                'message' => $emailResult['sent']
+                    ? "Trainer allocated (ID: {$allocatedUser->user_code}) and credentials emailed."
+                    : "Trainer allocated (ID: {$allocatedUser->user_code}), but email delivery needs attention: " . ($emailResult['message'] ?? 'Check Email Logs.'),
+                'email_delivery' => $emailResult,
+                'user' => TenantAccessService::sanitizeStudentForViewer($allocatedUser->load(['role', 'company', 'institution:id,institution_code,name,institution_type', 'course:id,title,course_code', 'taughtCourses:id,title,course_code']), $request->user()),
+            ]);
+        }
+
         $user->update(['status' => $data['status']]);
         if ($data['status'] !== 'active') {
             $user->tokens()->delete();
@@ -1588,6 +1630,44 @@ class SuperAdminController extends Controller
         );
 
         return response()->json(['message' => 'User status updated.', 'user' => $user->load(['role', 'company'])]);
+    }
+
+    public function allocateTrainer(Request $request, User $user): JsonResponse
+    {
+        $user->load(['role', 'company', 'institution']);
+        if ($user->role?->name !== Role::TRAINER) {
+            return response()->json(['message' => 'Selected user is not a Trainer.'], 422);
+        }
+
+        if ($user->isTrainerAllocated()) {
+            return response()->json(['message' => 'This person is already allocated as a Trainer.'], 422);
+        }
+
+        $data = $request->validate([
+            'eligible_course_ids' => ['nullable', 'array'],
+            'eligible_course_ids.*' => ['integer', 'exists:courses,id'],
+        ]);
+
+        $allocation = TenantAccessService::allocateTrainerAccount(
+            $user,
+            $request->user()->id,
+            array_key_exists('eligible_course_ids', $data) ? $data['eligible_course_ids'] : null
+        );
+        $emailResult = $allocation['email_delivery'];
+        $allocatedUser = $allocation['user'];
+
+        $msg = $emailResult['sent']
+            ? "Trainer allocated (ID: {$allocatedUser->user_code}) and credentials emailed."
+            : "Trainer allocated (ID: {$allocatedUser->user_code}), but email delivery needs attention: " . ($emailResult['message'] ?? 'Check Email Logs.');
+
+        return response()->json([
+            'message' => $msg,
+            'email_delivery' => $emailResult,
+            'user' => TenantAccessService::sanitizeStudentForViewer(
+                $allocatedUser->load(['role', 'company', 'institution:id,institution_code,name,institution_type', 'course:id,title,course_code', 'taughtCourses:id,title,course_code']),
+                $request->user()
+            ),
+        ]);
     }
 
     public function categories(): JsonResponse

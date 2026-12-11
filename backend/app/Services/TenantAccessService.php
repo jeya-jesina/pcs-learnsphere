@@ -9,6 +9,7 @@ use App\Models\CompanyCourseOffering;
 use App\Models\Course;
 use App\Models\CourseTrainer;
 use App\Models\Enrollment;
+use App\Models\Institution;
 use App\Models\Notification;
 use App\Models\Role;
 use App\Models\TrainerAssignment;
@@ -16,6 +17,7 @@ use App\Models\User;
 use App\Models\VendorSubscription;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 
 class TenantAccessService
@@ -321,12 +323,105 @@ class TenantAccessService
         $data['has_aadhaar_card'] = (bool) $student->aadhaar_card_path;
         $data['has_pan_card'] = (bool) $student->pan_card_path;
         $data['has_course_certificate'] = (bool) $student->course_certificate_path;
+        $data['is_trainer_allocated'] = $student->isTrainerAllocated();
 
         if ($viewer->isSuperAdmin() && $student->role?->name === Role::STUDENT && self::isVendorCompany($student->company, $student->company_id)) {
             unset($data['email'], $data['phone']);
         }
 
         return $data;
+    }
+
+    /**
+     * Allocate a saved trainer candidate as an active Trainer and deliver credentials + notification.
+     *
+     * @param array<int>|null $eligibleCourseIds
+     * @return array<string, mixed>
+     */
+    public static function allocateTrainerAccount(User $trainer, ?int $actorId = null, ?array $eligibleCourseIds = null): array
+    {
+        $trainer->loadMissing(['role', 'company', 'institution']);
+
+        if ($trainer->isTrainerAllocated()) {
+            return [
+                'already_allocated' => true,
+                'email_delivery' => null,
+                'user' => $trainer,
+            ];
+        }
+
+        $plainPassword = CodeGeneratorService::properPassword($trainer->name);
+
+        DB::transaction(function () use ($trainer, $plainPassword, $actorId, $eligibleCourseIds) {
+            $trainer->update([
+                'password' => Hash::make($plainPassword),
+                'status' => 'active',
+                'trainer_allocated_at' => now(),
+                'must_change_password' => false,
+            ]);
+
+            if ($eligibleCourseIds !== null) {
+                $syncData = [];
+                foreach ($eligibleCourseIds as $cid) {
+                    $syncData[(int) $cid] = ['role_type' => 'co_trainer', 'assigned_by' => $actorId];
+                }
+                $trainer->taughtCourses()->sync($syncData);
+            }
+        });
+
+        $trainer->refresh();
+        $orgLabel = $trainer->institution?->name ?: ($trainer->company?->company_name ?? 'PCS LearnSphere');
+        $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
+        $loginUrl = "{$frontendUrl}/login";
+
+        self::notify(
+            $trainer->id,
+            'Allocated as Trainer',
+            "You have been assigned as a Trainer under {$orgLabel}. Your Trainer ID is {$trainer->user_code}.",
+            'trainer_allocated',
+            '/trainer/dashboard',
+            $trainer->company_id,
+            false
+        );
+
+        $emailResult = self::sendMailSafe(
+            $trainer->email,
+            new PlatformNotificationMail(
+                mailSubject: 'PCS LearnSphere — Your Trainer ID & Login Credentials',
+                recipientName: $trainer->name,
+                heading: 'You Have Been Assigned as a Trainer',
+                lines: [
+                    "You have been allocated as a Trainer under {$orgLabel}.",
+                    "Sign in using your Trainer ID ({$trainer->user_code}) and password below. Do NOT use email as your login username.",
+                ],
+                actionLabel: 'Sign In to PCS LearnSphere',
+                actionUrl: $loginUrl,
+                highlightBox: "Trainer ID: {$trainer->user_code}\nProgram / Organization: {$orgLabel}\nPassword: {$plainPassword}\nLogin URL: {$loginUrl}"
+            ),
+            'trainer_allocated',
+            [
+                'company_id' => $trainer->company_id,
+                'recipient_user_id' => $trainer->id,
+                'related_type' => User::class,
+                'related_id' => $trainer->id,
+            ]
+        );
+
+        AuditLogService::record(
+            'trainer.allocated',
+            "Super Admin allocated {$trainer->user_code} as Trainer.",
+            $actorId,
+            $trainer->company_id,
+            User::class,
+            $trainer->id,
+            ['email_status' => $emailResult['status']]
+        );
+
+        return [
+            'already_allocated' => false,
+            'email_delivery' => $emailResult,
+            'user' => $trainer,
+        ];
     }
 
     /**

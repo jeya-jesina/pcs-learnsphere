@@ -475,6 +475,11 @@ export function BatchesPage() {
                       />
                       <span className="font-semibold text-[#11156B] truncate">{t.name}</span>
                       <span className="text-slate-400 shrink-0">({t.user_code})</span>
+                      {t.status === 'pending' && (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800 shrink-0">
+                          Pending Allocation
+                        </span>
+                      )}
                     </span>
                     {t.has_schedule_conflict && (
                       <span className="text-[10px] font-semibold text-rose-700 shrink-0" title={t.conflict_message}>

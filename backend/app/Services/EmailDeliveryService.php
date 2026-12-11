@@ -129,7 +129,7 @@ class EmailDeliveryService
      */
     public static function resend(EmailLog $log, ?User $actor = null): array
     {
-        $credentialEvents = ['vendor_created', 'trainer_created', 'student_created', 'user_created', 'institution_created', 'college_management_created'];
+        $credentialEvents = ['vendor_created', 'trainer_created', 'trainer_allocated', 'student_created', 'user_created', 'institution_created', 'college_management_created'];
         $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
 
         if (in_array($log->event_type, $credentialEvents, true) && $log->recipient_user_id) {

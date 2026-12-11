@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, BookOpen, Calendar, FileText, Layers, UserCheck, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { AllocateTrainerModal } from '../../components/trainers/AllocateTrainerModal';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -28,6 +29,7 @@ export function TrainerDetailsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [docViewer, setDocViewer] = useState(null);
+  const [allocateTarget, setAllocateTarget] = useState(null);
 
   const loadDetails = useCallback(async () => {
     setLoading(true);
@@ -79,6 +81,7 @@ export function TrainerDetailsPage() {
   if (error || !data) return <ErrorState message={error || 'Trainer not found'} onRetry={loadDetails} />;
 
   const trainer = data.user;
+  const isPendingAllocation = !trainer.is_trainer_allocated || trainer.status === 'pending';
   const tabs = [
     { key: 'overview', label: 'Overview' },
     { key: 'courses', label: `Courses (${data.courses?.length || 0})` },
@@ -101,6 +104,11 @@ export function TrainerDetailsPage() {
           <div className="flex gap-2">
             <Link to={`${basePath}/trainers`}><Button variant="outline"><ArrowLeft className="h-4 w-4" /> Back to List</Button></Link>
             <Link to={`${basePath}/trainers/${trainer.id}/edit`}><Button variant="secondary">Edit Trainer</Button></Link>
+            {isSuperAdmin && isPendingAllocation && (
+              <Button onClick={() => setAllocateTarget(trainer)}>
+                <UserCheck className="h-4 w-4" /> Allocate as Trainer
+              </Button>
+            )}
           </div>
         }
       />
@@ -108,14 +116,35 @@ export function TrainerDetailsPage() {
       <Tabs items={tabs} activeKey={tab} onChange={setTab} />
 
       {tab === 'overview' && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div className="space-y-4">
+          {isSuperAdmin && isPendingAllocation && (
+            <Card className="p-4 border-amber-300 bg-amber-50 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-amber-950">
+                <p className="font-bold">Saved — Pending Trainer Allocation</p>
+                <p className="mt-0.5 text-amber-800">
+                  Details and documents are stored, and no credential email or notification has been sent yet. Allocate as Trainer when ready to activate portal access.
+                </p>
+              </div>
+              <Button size="sm" onClick={() => setAllocateTarget(trainer)}>
+                <UserCheck className="h-3.5 w-3.5" /> Allocate as Trainer
+              </Button>
+            </Card>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           <Card className="p-5 md:col-span-2 space-y-3 text-sm">
             <div className="flex items-center gap-2 text-[#11156B] font-bold">
               <UserCheck className="h-5 w-5 text-[#2638A8]" /> Trainer Profile
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div><span className="text-slate-500">Trainer ID:</span> <span className="font-mono font-bold text-[#11156B]">{trainer.user_code}</span></div>
-              <div><span className="text-slate-500">Status:</span> <Badge status={trainer.status}>{trainer.status}</Badge></div>
+              <div>
+                <span className="text-slate-500">Status:</span>{' '}
+                {isPendingAllocation ? (
+                  <Badge tone="warning">Pending Allocation</Badge>
+                ) : (
+                  <Badge status={trainer.status}>{trainer.status === 'active' ? 'Allocated' : trainer.status}</Badge>
+                )}
+              </div>
               <div><span className="text-slate-500">Email:</span> <span className="font-semibold">{trainer.email}</span></div>
               <div><span className="text-slate-500">Phone:</span> <span className="font-semibold">{trainer.phone || '—'}</span></div>
               <div>
@@ -155,6 +184,7 @@ export function TrainerDetailsPage() {
             <p>Scheduled Classes: <strong>{data.schedule?.length || 0}</strong></p>
             <p>Allocated Students: <strong>{data.student_progress?.length || 0}</strong></p>
           </Card>
+        </div>
         </div>
       )}
 
@@ -264,6 +294,12 @@ export function TrainerDetailsPage() {
           </table>
         </Card>
       )}
+      <AllocateTrainerModal
+        trainer={allocateTarget}
+        onClose={() => setAllocateTarget(null)}
+        onAllocated={() => loadDetails()}
+      />
+
       <Modal
         open={Boolean(docViewer)}
         onClose={closeDocViewer}

@@ -571,6 +571,11 @@ class TrainerSharingController extends Controller
             return $assignment;
         });
 
+        if (! $trainer->isTrainerAllocated()) {
+            TenantAccessService::allocateTrainerAccount($trainer, $admin->id);
+            $trainer->refresh();
+        }
+
         TenantAccessService::notify(
             $trainer->id,
             'New Company Training Assignment',
