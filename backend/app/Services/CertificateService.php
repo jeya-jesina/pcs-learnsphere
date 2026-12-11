@@ -292,20 +292,54 @@ class CertificateService
         $certNo = $certificate->certificate_number;
         $verifyUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/') . '/verify/' . $certNo;
 
+        $tpl = is_array($certificate->company?->certificate_template) ? $certificate->company->certificate_template : [];
+        $useCustom = (bool) ($tpl['enabled'] ?? false);
+        $hidePcsBranding = $useCustom && (bool) ($tpl['hide_pcs_branding'] ?? false);
+        $fallbackOrg = $certificate->company?->company_name ?? $providerName;
+
+        $headerLine = ($useCustom && ! empty($tpl['issuer_name']))
+            ? strtoupper($tpl['issuer_name'])
+            : ($hidePcsBranding ? strtoupper($fallbackOrg) : 'PAVITHA CONSULTANCY SERVICES (PCS) - PCS LEARNSPHERE');
+        $titleLine = ($useCustom && ! empty($tpl['title']))
+            ? strtoupper($tpl['title'])
+            : 'CERTIFICATE OF COURSE COMPLETION';
+        $subtitleLine = ($useCustom && ! empty($tpl['subtitle']))
+            ? $tpl['subtitle']
+            : 'Has successfully completed the training program:';
+
+        $customSignatoryParts = array_filter([
+            $useCustom ? ($tpl['signatory_name'] ?? null) : null,
+            $useCustom ? ($tpl['signatory_title'] ?? null) : null,
+        ]);
+        $signatoryLine = ! empty($customSignatoryParts)
+            ? 'Authorized Signature: ' . implode(', ', $customSignatoryParts)
+            : ($hidePcsBranding ? "Authorized Signature: {$fallbackOrg}" : 'Authorized Signature: Director, Pavitha Consultancy Services (PCS)');
+        $footerLine = ($useCustom && ! empty($tpl['footer_text']))
+            ? $tpl['footer_text']
+            : ($hidePcsBranding ? "Issued by {$fallbackOrg}" : 'Verified by PCS LearnSphere');
+
+        $showOrgLine = ! $useCustom || ($tpl['show_company_name'] ?? true);
+        $orgLine = $showOrgLine
+            ? ('Organization: ' . ($certificate->company?->company_name ?? $providerName))
+            : ('Issued via ' . $providerName);
+
+        $accentHex = ($useCustom && ! empty($tpl['accent_color'])) ? $tpl['accent_color'] : '#11156B';
+        $accentRgb = self::hexToPdfRgb($accentHex);
+
         $pdfBytes = self::buildPdfDocument([
-            'PAVITHA CONSULTANCY SERVICES (PCS) - PCS LEARNSPHERE',
-            'CERTIFICATE OF COURSE COMPLETION',
+            $headerLine,
+            $titleLine,
             'Certificate ID: ' . $certNo,
             $studentName . ' (' . $studentCode . ')',
-            'Organization: ' . ($certificate->company?->company_name ?? $providerName),
-            'Has successfully completed the training program:',
+            $orgLine,
+            $subtitleLine,
             $courseTitle,
             'Course Duration: ' . $durationLabel . ' | Start Date: ' . $startDate . ' | End Date: ' . $endDate,
             'Issue Date: ' . $issuedDate . ' | Status: ' . strtoupper($certificate->status ?? 'VALID'),
-            'Authorized Signature: Director, Pavitha Consultancy Services (PCS)',
-            'Verified by PCS LearnSphere',
+            $signatoryLine,
+            $footerLine,
             'Verify Authenticity / QR Link: ' . $verifyUrl,
-        ]);
+        ], $accentRgb);
 
         $path = 'certificates/' . $certNo . '.pdf';
         Storage::disk('local')->put($path, $pdfBytes);
@@ -314,18 +348,31 @@ class CertificateService
         return $path;
     }
 
-    private static function buildPdfDocument(array $lines): string
+    private static function hexToPdfRgb(string $hex): string
+    {
+        $clean = ltrim(trim($hex), '#');
+        if (strlen($clean) !== 6 || ! ctype_xdigit($clean)) {
+            return '0.067 0.082 0.420';
+        }
+        $r = number_format(hexdec(substr($clean, 0, 2)) / 255, 3, '.', '');
+        $g = number_format(hexdec(substr($clean, 2, 2)) / 255, 3, '.', '');
+        $b = number_format(hexdec(substr($clean, 4, 2)) / 255, 3, '.', '');
+
+        return "{$r} {$g} {$b}";
+    }
+
+    private static function buildPdfDocument(array $lines, string $accentRgb = '0.067 0.082 0.420'): string
     {
         $esc = fn (string $s): string => str_replace(['\\', '(', ')'], ['\\\\', '\\(', '\\)'], preg_replace('/[^\x20-\x7E]/', ' ', $s));
 
         $streamLines = [
-            '0.067 0.082 0.420 RG',
+            $accentRgb . ' RG',
             '2 w',
             '36 36 720 540 re S',
             '0.149 0.220 0.659 RG',
             '0.75 w',
             '44 44 704 524 re S',
-            '0.067 0.082 0.420 rg',
+            $accentRgb . ' rg',
             'BT',
             '/F2 11 Tf',
             '70 520 Td',
@@ -347,7 +394,7 @@ class CertificateService
             '0 -28 Td',
             '(' . $esc($lines[5]) . ') Tj',
             '0 -24 Td',
-            '0.149 0.220 0.659 rg',
+            $accentRgb . ' rg',
             '/F2 16 Tf',
             '(' . $esc($lines[6]) . ') Tj',
             '0 -32 Td',

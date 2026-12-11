@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Award, BarChart3, CheckCircle2, Download, GraduationCap, Layers, Send } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Award, BarChart3, CheckCircle2, Download, GraduationCap, Layers, Palette, Send } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -17,6 +18,8 @@ import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 export function VendorReportsPage() {
   const [reports, setReports] = useState(null);
   const [certificates, setCertificates] = useState([]);
+  const [templateEnabled, setTemplateEnabled] = useState(false);
+  const [templateMode, setTemplateMode] = useState('template');
   const [search, setSearch] = useState('');
   const [courseFilter, setCourseFilter] = useState('');
   const [deliveryFilter, setDeliveryFilter] = useState('');
@@ -27,10 +30,17 @@ export function VendorReportsPage() {
   const loadData = useCallback(() => {
     setLoading(true);
     setError(null);
-    Promise.all([api.get('/vendor/reports'), api.get('/certificates')])
-      .then(([rRes, cRes]) => {
+    Promise.all([
+      api.get('/vendor/reports'),
+      api.get('/certificates'),
+      api.get('/vendor/certificate-template'),
+    ])
+      .then(([rRes, cRes, tRes]) => {
         setReports(rRes.data);
         setCertificates(cRes.data.certificates || []);
+        const tpl = tRes.data?.certificate_template;
+        setTemplateEnabled(Boolean(tpl?.enabled));
+        setTemplateMode(tpl?.mode || 'template');
       })
       .catch((err) => {
         const msg = getApiErrorMessage(err);
@@ -133,10 +143,18 @@ export function VendorReportsPage() {
         title="Organization Progress, Attendance & Certificates"
         subtitle="Track your students' attendance, course completion, and deliver generated certificates directly to your students."
         actions={
-          <Button variant="outline" onClick={exportCsv}>
-            <Download className="h-4 w-4" />
-            Export Enrollments CSV
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link to="/vendor/certificates/customize">
+              <Button variant="secondary">
+                <Palette className="h-4 w-4" />
+                Customize Certificate (Optional)
+              </Button>
+            </Link>
+            <Button variant="outline" onClick={exportCsv}>
+              <Download className="h-4 w-4" />
+              Export Enrollments CSV
+            </Button>
+          </div>
         }
       />
 
@@ -194,7 +212,24 @@ export function VendorReportsPage() {
       )}
 
       <Card className="p-6">
-        <h2 className="font-display text-base font-bold text-[#11156B] mb-4">Student Certificates & Delivery</h2>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 className="font-display text-base font-bold text-[#11156B]">Student Certificates & Delivery</h2>
+            <Badge tone={templateEnabled ? 'blue' : 'neutral'}>
+              {!templateEnabled
+                ? 'Standard PCS Design'
+                : templateMode === 'custom'
+                ? 'Custom Company Certificate'
+                : 'Edited Template Active'}
+            </Badge>
+          </div>
+          <Link to="/vendor/certificates/customize">
+            <Button size="sm" variant="outline">
+              <Palette className="h-3.5 w-3.5" />
+              {templateEnabled ? 'Edit Certificate Design' : 'Customize (Optional)'}
+            </Button>
+          </Link>
+        </div>
         {filteredCertificates.length === 0 ? (
           <p className="text-xs text-slate-500">
             {certificates.length === 0

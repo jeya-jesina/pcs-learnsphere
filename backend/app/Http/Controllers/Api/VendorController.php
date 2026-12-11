@@ -25,6 +25,7 @@ use App\Models\TrainerLeave;
 use App\Models\User;
 use App\Models\VendorSubscription;
 use App\Services\AuditLogService;
+use App\Services\CertificateService;
 use App\Services\CodeGeneratorService;
 use App\Services\EmailDeliveryService;
 use App\Services\TenantAccessService;
@@ -33,6 +34,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
@@ -336,6 +338,162 @@ class VendorController extends Controller
             'email_delivery' => $emailResult,
             'student_code' => $user->user_code,
         ], $emailResult['sent'] ? 200 : 422);
+    }
+
+    public function certificateTemplate(Request $request): JsonResponse
+    {
+        $company = $request->user()->company()->firstOrFail();
+
+        return response()->json([
+            'certificate_template' => $company->certificate_template ?? [
+                'enabled' => false,
+                'mode' => 'template',
+                'preset_id' => 'pcs_classic',
+                'issuer_name' => '',
+                'title' => 'Certificate of Completion',
+                'subtitle' => 'has successfully completed',
+                'signatory_name' => '',
+                'signatory_title' => '',
+                'accent_color' => '#11156B',
+                'footer_text' => '',
+                'show_company_name' => true,
+                'hide_pcs_branding' => false,
+                'custom_background_path' => null,
+                'custom_background_url' => null,
+                'custom_logo_path' => null,
+                'custom_logo_url' => null,
+            ],
+            'company_name' => $company->company_name,
+            'company_logo_url' => $company->company_logo ? url('/api/storage/' . ltrim($company->company_logo, '/')) : null,
+        ]);
+    }
+
+    public function updateCertificateTemplate(Request $request): JsonResponse
+    {
+        $vendor = $request->user();
+        $company = $vendor->company()->firstOrFail();
+
+        $data = $request->validate([
+            'enabled' => ['sometimes', 'boolean'],
+            'mode' => ['nullable', Rule::in(['template', 'custom'])],
+            'preset_id' => ['nullable', 'string', 'max:64'],
+            'issuer_name' => ['nullable', 'string', 'max:160'],
+            'title' => ['nullable', 'string', 'max:120'],
+            'subtitle' => ['nullable', 'string', 'max:250'],
+            'signatory_name' => ['nullable', 'string', 'max:120'],
+            'signatory_title' => ['nullable', 'string', 'max:120'],
+            'accent_color' => ['nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'footer_text' => ['nullable', 'string', 'max:180'],
+            'show_company_name' => ['sometimes', 'boolean'],
+            'hide_pcs_branding' => ['sometimes', 'boolean'],
+            'remove_custom_background' => ['sometimes', 'boolean'],
+            'remove_custom_logo' => ['sometimes', 'boolean'],
+            'custom_background' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp', 'max:5120'],
+            'custom_logo' => ['nullable', 'file', 'mimes:png,jpg,jpeg,webp,svg', 'max:2048'],
+        ]);
+
+        $existing = is_array($company->certificate_template) ? $company->certificate_template : [];
+        $bgPath = $existing['custom_background_path'] ?? null;
+        $logoPath = $existing['custom_logo_path'] ?? null;
+
+        if ($request->boolean('remove_custom_background') && $bgPath) {
+            Storage::disk('public')->delete($bgPath);
+            $bgPath = null;
+        }
+        if ($request->hasFile('custom_background')) {
+            if ($bgPath) {
+                Storage::disk('public')->delete($bgPath);
+            }
+            $bgPath = $request->file('custom_background')->store('certificate_templates', 'public');
+        }
+
+        if ($request->boolean('remove_custom_logo') && $logoPath) {
+            Storage::disk('public')->delete($logoPath);
+            $logoPath = null;
+        }
+        if ($request->hasFile('custom_logo')) {
+            if ($logoPath) {
+                Storage::disk('public')->delete($logoPath);
+            }
+            $logoPath = $request->file('custom_logo')->store('certificate_templates', 'public');
+        }
+
+        $template = [
+            'enabled' => $request->has('enabled') ? $request->boolean('enabled') : true,
+            'mode' => $data['mode'] ?? ($existing['mode'] ?? 'template'),
+            'preset_id' => $data['preset_id'] ?? ($existing['preset_id'] ?? 'pcs_classic'),
+            'issuer_name' => trim((string) ($data['issuer_name'] ?? '')),
+            'title' => trim((string) ($data['title'] ?? '')),
+            'subtitle' => trim((string) ($data['subtitle'] ?? '')),
+            'signatory_name' => trim((string) ($data['signatory_name'] ?? '')),
+            'signatory_title' => trim((string) ($data['signatory_title'] ?? '')),
+            'accent_color' => $data['accent_color'] ?? '#11156B',
+            'footer_text' => trim((string) ($data['footer_text'] ?? '')),
+            'show_company_name' => $request->has('show_company_name') ? $request->boolean('show_company_name') : true,
+            'hide_pcs_branding' => $request->has('hide_pcs_branding') ? $request->boolean('hide_pcs_branding') : false,
+            'custom_background_path' => $bgPath,
+            'custom_background_url' => $bgPath ? url('/api/storage/' . ltrim($bgPath, '/')) : null,
+            'custom_logo_path' => $logoPath,
+            'custom_logo_url' => $logoPath ? url('/api/storage/' . ltrim($logoPath, '/')) : null,
+        ];
+
+        $company->update(['certificate_template' => $template]);
+
+        Certificate::where('company_id', $company->id)
+            ->get()
+            ->each(fn (Certificate $cert) => CertificateService::generateAndStorePdf($cert));
+
+        AuditLogService::record(
+            'vendor.certificate_template_updated',
+            'Organization certificate customization updated.',
+            $vendor->id,
+            $company->id,
+            null,
+            null,
+            ['enabled' => $template['enabled'], 'mode' => $template['mode']],
+            $request
+        );
+
+        return response()->json([
+            'message' => 'Certificate customization saved.',
+            'certificate_template' => $template,
+        ]);
+    }
+
+    public function resetCertificateTemplate(Request $request): JsonResponse
+    {
+        $vendor = $request->user();
+        $company = $vendor->company()->firstOrFail();
+
+        $existing = is_array($company->certificate_template) ? $company->certificate_template : [];
+        if (! empty($existing['custom_background_path'])) {
+            Storage::disk('public')->delete($existing['custom_background_path']);
+        }
+        if (! empty($existing['custom_logo_path'])) {
+            Storage::disk('public')->delete($existing['custom_logo_path']);
+        }
+
+        $company->update(['certificate_template' => null]);
+
+        Certificate::where('company_id', $company->id)
+            ->get()
+            ->each(fn (Certificate $cert) => CertificateService::generateAndStorePdf($cert));
+
+        AuditLogService::record(
+            'vendor.certificate_template_reset',
+            'Organization certificate reset to default PCS template.',
+            $vendor->id,
+            $company->id,
+            null,
+            null,
+            [],
+            $request
+        );
+
+        return response()->json([
+            'message' => 'Certificate template reset to default design.',
+            'certificate_template' => null,
+        ]);
     }
 
     public function shareCertificate(Request $request, Certificate $certificate): JsonResponse

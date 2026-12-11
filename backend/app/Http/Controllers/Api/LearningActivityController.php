@@ -1604,7 +1604,7 @@ class LearningActivityController extends Controller
             'course:id,title,duration,total_days,total_hours,instructor_id',
             'course.instructor:id,name',
             'batch:id,name,batch_code,start_date,end_date',
-            'company:id,company_name,company_type',
+            'company:id,company_name,company_type,company_logo,certificate_template',
             'user.role:id,name',
             'user.company:id,company_name,company_type',
         ]);

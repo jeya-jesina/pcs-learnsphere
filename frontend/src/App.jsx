@@ -33,6 +33,7 @@ const AuditLogsPage = lazyPage(() => import('./pages/superAdmin/AuditLogsPage'),
 const VendorDashboard = lazyPage(() => import('./dashboards/VendorDashboard'), 'VendorDashboard');
 const VendorStudentsPage = lazyPage(() => import('./pages/vendor/VendorStudentsPage'), 'VendorStudentsPage');
 const VendorReportsPage = lazyPage(() => import('./pages/vendor/VendorReportsPage'), 'VendorReportsPage');
+const VendorCertificateCustomizePage = lazyPage(() => import('./pages/vendor/VendorCertificateCustomizePage'), 'VendorCertificateCustomizePage');
 
 const TrainersManagementPage = lazyPage(() => import('./pages/shared/TrainersManagementPage'), 'TrainersManagementPage');
 const TrainerFormPage = lazyPage(() => import('./pages/shared/TrainerFormPage'), 'TrainerFormPage');
@@ -189,6 +190,7 @@ export default function App() {
                   <Route path="batches/:batchId" element={<BatchDetailsPage />} />
                   <Route path="discussions" element={<CourseDiscussionsPage />} />
                   <Route path="reports" element={<VendorReportsPage />} />
+                  <Route path="certificates/customize" element={<VendorCertificateCustomizePage />} />
                   <Route path="emails" element={<EmailLogsPage />} />
                   <Route path="audit-logs" element={<AuditLogsPage />} />
                 </Route>

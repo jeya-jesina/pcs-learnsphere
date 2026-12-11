@@ -1,16 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Globe, KeyRound, Save, Settings, Upload } from 'lucide-react';
+import { KeyRound, Save, Settings, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
-import { Input, Select, Textarea } from '../components/ui/Input';
+import { Input, Textarea } from '../components/ui/Input';
 import { PageHeader } from '../components/ui/PageHeader';
 import { useAuth } from '../hooks/useAuth';
 import api from '../services/api';
-import { formatTime, getApiErrorMessage } from '../utils/formatters';
-import { getBrowserTimezone, getTimezoneOptions, resolveUserTimezone } from '../utils/timezone';
+import { getApiErrorMessage } from '../utils/formatters';
 
 export function ProfilePage() {
   const { user, refreshMe } = useAuth();
@@ -22,14 +21,9 @@ export function ProfilePage() {
     phone: user?.phone || '',
     job_title: user?.job_title || '',
     expertise: user?.expertise || '',
-    timezone: user?.timezone || '',
-    company_timezone: user?.company?.timezone || '',
     bio: user?.bio || '',
     email_notifications: user?.notification_preferences?.email ?? true,
   });
-  const detectedBrowserTz = getBrowserTimezone();
-  const effectiveTimezone = profile.timezone || resolveUserTimezone(user);
-  const timezoneOptions = getTimezoneOptions([user?.timezone, user?.company?.timezone]);
   const [avatarFile, setAvatarFile] = useState(null);
   const [avatarPreview, setAvatarPreview] = useState(user?.avatar_url || null);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -37,14 +31,6 @@ export function ProfilePage() {
   const [settings, setSettings] = useState([]);
   const [loadingSettings, setLoadingSettings] = useState(isSuperAdmin);
   const [savingSettings, setSavingSettings] = useState(false);
-  const [nowIso, setNowIso] = useState(() => new Date().toISOString());
-
-  useEffect(() => {
-    const id = setInterval(() => {
-      setNowIso(new Date().toISOString());
-    }, 30000);
-    return () => clearInterval(id);
-  }, []);
 
   useEffect(() => {
     if (!isSuperAdmin) return undefined;
@@ -75,10 +61,6 @@ export function ProfilePage() {
       fd.append('job_title', profile.job_title);
       fd.append('expertise', profile.expertise);
       fd.append('bio', profile.bio);
-      fd.append('timezone', profile.timezone || '');
-      if (isVendor) {
-        fd.append('company_timezone', profile.company_timezone || profile.timezone || '');
-      }
       fd.append('notification_preferences[email]', profile.email_notifications ? '1' : '0');
       if (avatarFile) fd.append('avatar', avatarFile);
 
@@ -166,60 +148,6 @@ export function ProfilePage() {
               {user?.role === 'trainer' && (
                 <Input label="Expertise / Skills" value={profile.expertise} onChange={(e) => setProfile({ ...profile, expertise: e.target.value })} />
               )}
-            </div>
-            <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3.5 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-semibold text-[#11156B]">
-                  <Globe className="h-4 w-4 text-[#2638A8]" />
-                  <span>Local Time Zone</span>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    setProfile((prev) => ({
-                      ...prev,
-                      timezone: detectedBrowserTz,
-                      ...(isVendor ? { company_timezone: detectedBrowserTz } : {}),
-                    }))
-                  }
-                >
-                  Use Browser Time Zone ({detectedBrowserTz})
-                </Button>
-              </div>
-              <div className={`grid grid-cols-1 ${isVendor ? 'sm:grid-cols-2' : ''} gap-3`}>
-                <Select
-                  label="Your Time Zone"
-                  value={profile.timezone}
-                  onChange={(e) => setProfile({ ...profile, timezone: e.target.value })}
-                >
-                  <option value="">Auto ({resolveUserTimezone({ ...user, timezone: '' })})</option>
-                  {timezoneOptions.map((tz) => (
-                    <option key={tz.value} value={tz.value}>
-                      {tz.label}
-                    </option>
-                  ))}
-                </Select>
-                {isVendor && (
-                  <Select
-                    label="Organization Time Zone"
-                    value={profile.company_timezone}
-                    onChange={(e) => setProfile({ ...profile, company_timezone: e.target.value })}
-                  >
-                    <option value="">Infer from Organization Location ({user?.company?.effective_timezone || detectedBrowserTz})</option>
-                    {timezoneOptions.map((tz) => (
-                      <option key={tz.value} value={tz.value}>
-                        {tz.label}
-                      </option>
-                    ))}
-                  </Select>
-                )}
-              </div>
-              <p className="text-[11px] text-slate-500">
-                Active local time zone: <strong className="text-[#11156B]">{effectiveTimezone}</strong> · Current local time:{' '}
-                <strong className="text-[#11156B]">{formatTime(nowIso, effectiveTimezone)}</strong>
-              </p>
             </div>
             <Textarea label="Bio" rows={3} value={profile.bio} onChange={(e) => setProfile({ ...profile, bio: e.target.value })} />
             <label className="flex items-center gap-2 text-xs cursor-pointer">

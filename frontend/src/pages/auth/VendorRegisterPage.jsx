@@ -7,7 +7,7 @@ import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { useAuth } from '../../hooks/useAuth';
 import { getApiErrorMessage } from '../../utils/formatters';
-import { getBrowserTimezone, getTimezoneOptions, inferTimezoneFromLocation } from '../../utils/timezone';
+import { getBrowserTimezone, inferTimezoneFromLocation } from '../../utils/timezone';
 
 export function VendorRegisterPage() {
   const { registerVendor } = useAuth();
@@ -261,19 +261,6 @@ export function VendorRegisterPage() {
               required
             />
           </div>
-
-          <Select
-            label="Organization Time Zone"
-            value={form.timezone}
-            onChange={(e) => updateField('timezone', e.target.value)}
-            error={errors.timezone}
-          >
-            {getTimezoneOptions([form.timezone]).map((tz) => (
-              <option key={tz.value} value={tz.value}>
-                {tz.label}
-              </option>
-            ))}
-          </Select>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <Input

@@ -18,7 +18,7 @@ import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
-import { getActiveTimezone, getTimezoneOptions, resolveUserTimezone } from '../../utils/timezone';
+import { getActiveTimezone, resolveUserTimezone } from '../../utils/timezone';
 
 const WEEK_DAYS = [
   { value: 'Mon', label: 'Monday (Mon)' },
@@ -516,12 +516,6 @@ export function BatchesPage() {
               </Select>
             )}
           </div>
-
-          <Select label="Time Zone" value={form.timezone} onChange={(e) => setForm({ ...form, timezone: e.target.value })} required>
-            {getTimezoneOptions([form.timezone]).map((tz) => (
-              <option key={tz.value} value={tz.value}>{tz.label}</option>
-            ))}
-          </Select>
 
           <Input label="Class Meeting Link" placeholder="https://zoom.us/j/... or https://meet.google.com/..." value={form.meeting_url} onChange={(e) => setForm({ ...form, meeting_url: e.target.value })} required={!editingBatch} />
           <p className="text-[11px] text-slate-500 -mt-2">

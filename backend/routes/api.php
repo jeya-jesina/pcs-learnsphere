@@ -31,7 +31,7 @@ Route::get('/public/certificates/verify/{certificateNumber}', [LearningActivityC
 // Public media serving ONLY for public branding assets (logos, avatars, course thumbnails)
 Route::get('/storage/{path}', function (string $path) {
     $cleanPath = ltrim($path, '/');
-    $allowedPrefixes = ['company_logos/', 'institution_logos/', 'course_thumbnails/', 'avatars/'];
+    $allowedPrefixes = ['company_logos/', 'institution_logos/', 'course_thumbnails/', 'avatars/', 'certificate_templates/'];
     $allowed = false;
     foreach ($allowedPrefixes as $prefix) {
         if (str_starts_with($cleanPath, $prefix)) {
@@ -116,6 +116,10 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::post('/users/bulk-import', [VendorController::class, 'bulkImportUsers']);
             Route::patch('/users/{user}/status', [VendorController::class, 'updateUserStatus']);
             Route::get('/enrollments', [VendorController::class, 'enrollments']);
+            Route::get('/certificate-template', [VendorController::class, 'certificateTemplate']);
+            Route::put('/certificate-template', [VendorController::class, 'updateCertificateTemplate']);
+            Route::post('/certificate-template', [VendorController::class, 'updateCertificateTemplate']);
+            Route::delete('/certificate-template', [VendorController::class, 'resetCertificateTemplate']);
             Route::post('/certificates/{certificate}/share', [VendorController::class, 'shareCertificate']);
             Route::get('/reports', [VendorController::class, 'reports']);
             Route::get('/reports/export', [VendorController::class, 'exportReportCsv']);

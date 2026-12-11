@@ -37,6 +37,7 @@ class Company extends Model
         'proof_document_name',
         'additional_info',
         'brand_color',
+        'certificate_template',
     ];
 
     protected function casts(): array
@@ -44,6 +45,7 @@ class Company extends Model
         return [
             'subscription_expiry' => 'datetime',
             'reviewed_at' => 'datetime',
+            'certificate_template' => 'array',
         ];
     }
 
