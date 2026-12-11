@@ -1,3 +1,5 @@
+import { getActiveTimezone, isValidTimezone } from './timezone';
+
 export function formatCurrency(amount, currency = 'INR') {
   const parsed = Number(amount);
   const num = Number.isFinite(parsed) ? parsed : 0;
@@ -8,16 +10,47 @@ export function formatCurrency(amount, currency = 'INR') {
   }).format(num);
 }
 
-export function formatDate(dateString, includeTime = false) {
+export function formatDate(dateString, includeTime = false, timeZone = getActiveTimezone()) {
   if (!dateString) return '—';
   const date = new Date(dateString);
   if (Number.isNaN(date.getTime())) return '—';
-  return date.toLocaleDateString('en-IN', {
+
+  const resolvedTz = isValidTimezone(timeZone) ? timeZone : getActiveTimezone();
+  const options = {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
     ...(includeTime ? { hour: '2-digit', minute: '2-digit' } : {}),
-  });
+    ...(resolvedTz ? { timeZone: resolvedTz } : {}),
+  };
+
+  try {
+    return date.toLocaleDateString(undefined, options);
+  } catch {
+    return date.toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      ...(includeTime ? { hour: '2-digit', minute: '2-digit' } : {}),
+    });
+  }
+}
+
+export function formatTime(dateString, timeZone = getActiveTimezone()) {
+  if (!dateString) return '—';
+  const date = new Date(dateString);
+  if (Number.isNaN(date.getTime())) return '—';
+
+  const resolvedTz = isValidTimezone(timeZone) ? timeZone : getActiveTimezone();
+  try {
+    return date.toLocaleTimeString(undefined, {
+      hour: '2-digit',
+      minute: '2-digit',
+      ...(resolvedTz ? { timeZone: resolvedTz } : {}),
+    });
+  } catch {
+    return date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  }
 }
 
 export function requiresPasswordSetup(user) {

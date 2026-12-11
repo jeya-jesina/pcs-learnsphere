@@ -11,6 +11,7 @@ use App\Models\Batch;
 use App\Models\BatchNote;
 use App\Models\Certificate;
 use App\Models\ClassCompletionUpdate;
+use App\Models\Company;
 use App\Models\Course;
 use App\Models\CourseDiscussion;
 use App\Models\CourseFeedback;
@@ -31,6 +32,7 @@ use App\Services\BatchScheduleConflictService;
 use App\Services\CodeGeneratorService;
 use App\Services\MeetingScheduleService;
 use App\Services\TenantAccessService;
+use App\Services\TimezoneService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -172,7 +174,10 @@ class BatchController extends Controller
         }
         $data['class_days'] = $normalizedDays;
 
-        $timezone = $data['timezone'] ?? 'Asia/Kolkata';
+        $ownerCompany = ! empty($data['owner_company_id']) ? Company::find($data['owner_company_id']) : $user->company;
+        $timezone = ! empty($data['timezone'])
+            ? $data['timezone']
+            : TimezoneService::resolveForCompany($ownerCompany ?? $user->company);
 
         if ($timeUrlError = $this->validateTimeAndMeetingUrl(
             $data['start_time'] ?? null,
@@ -397,7 +402,7 @@ class BatchController extends Controller
             $normalizedDays = $batch->class_days ?? [];
         }
 
-        $timezone = $data['timezone'] ?? $batch->timezone ?? 'Asia/Kolkata';
+        $timezone = $data['timezone'] ?? $batch->timezone ?? TimezoneService::resolveForUser($user);
         $startTime = array_key_exists('start_time', $data) ? $data['start_time'] : $batch->start_time;
         $endTime = array_key_exists('end_time', $data) ? $data['end_time'] : $batch->end_time;
         $platform = array_key_exists('platform', $data) ? ($data['platform'] ?? 'zoom') : ($batch->platform ?? 'zoom');

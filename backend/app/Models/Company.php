@@ -29,6 +29,7 @@ class Company extends Model
         'address',
         'state',
         'district',
+        'timezone',
         'website',
         'registration_number',
         'gst_number',

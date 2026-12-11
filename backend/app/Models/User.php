@@ -44,6 +44,7 @@ class User extends Authenticatable
         'bio',
         'expertise',
         'availability_notes',
+        'timezone',
         'email_verified_at',
         'password',
         'status',

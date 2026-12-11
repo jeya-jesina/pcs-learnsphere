@@ -35,6 +35,7 @@ use App\Services\CodeGeneratorService;
 use App\Services\EmailDeliveryService;
 use App\Services\MeetingScheduleService;
 use App\Services\TenantAccessService;
+use App\Services\TimezoneService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -150,6 +151,9 @@ class SuperAdminController extends Controller
             'contact_person' => ['required', 'string', 'max:255'],
             'phone' => ['required', 'string', 'max:40'],
             'address' => ['required', 'string', 'max:500'],
+            'state' => ['nullable', 'string', 'max:100'],
+            'district' => ['nullable', 'string', 'max:100'],
+            'timezone' => ['nullable', 'string', 'max:64', 'timezone'],
             'registration_number' => ['nullable', 'string', 'max:100'],
             'gst_number' => ['nullable', 'string', 'max:50'],
             'status' => ['sometimes', Rule::in(['active', 'suspended'])],
@@ -178,6 +182,11 @@ class SuperAdminController extends Controller
                 'contact_person' => $data['contact_person'],
                 'phone' => $data['phone'],
                 'address' => $data['address'],
+                'state' => $data['state'] ?? null,
+                'district' => $data['district'] ?? null,
+                'timezone' => ! empty($data['timezone'])
+                    ? $data['timezone']
+                    : TimezoneService::inferFromLocation($data['state'] ?? null, $data['district'] ?? null, $data['address']),
                 'registration_number' => $data['registration_number'] ?? null,
                 'gst_number' => $data['gst_number'] ?? null,
                 'brand_color' => $data['brand_color'] ?? '#2638A8',

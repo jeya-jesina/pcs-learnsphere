@@ -18,6 +18,7 @@ import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
+import { getActiveTimezone, getTimezoneOptions, resolveUserTimezone } from '../../utils/timezone';
 
 const WEEK_DAYS = [
   { value: 'Mon', label: 'Monday (Mon)' },
@@ -34,7 +35,7 @@ const getDefaultCategoryId = (groups) => {
   return defaultCat ? String(defaultCat.id) : '';
 };
 
-const buildDefaultForm = (categoryId = '') => ({
+const buildDefaultForm = (categoryId = '', defaultTimezone = getActiveTimezone()) => ({
   category_id: categoryId,
   name: '',
   start_date: new Date().toISOString().slice(0, 10),
@@ -42,7 +43,7 @@ const buildDefaultForm = (categoryId = '') => ({
   class_days: ['Mon', 'Wed', 'Fri'],
   start_time: '10:00',
   end_time: '11:30',
-  timezone: 'Asia/Kolkata',
+  timezone: defaultTimezone,
   platform: 'google_meet',
   meeting_url: '',
   max_capacity: '50',
@@ -194,7 +195,7 @@ export function BatchesPage() {
       class_days: Array.isArray(batch.class_days) && batch.class_days.length > 0 ? batch.class_days : ['Mon', 'Wed', 'Fri'],
       start_time: batch.start_time ? String(batch.start_time).slice(0, 5) : '10:00',
       end_time: batch.end_time ? String(batch.end_time).slice(0, 5) : '11:30',
-      timezone: batch.timezone || 'Asia/Kolkata',
+      timezone: batch.timezone || resolveUserTimezone(user),
       platform: batch.platform || 'google_meet',
       meeting_url: batch.meeting_url || '',
       max_capacity: String(batch.max_capacity ?? 50),
@@ -516,9 +517,15 @@ export function BatchesPage() {
             )}
           </div>
 
+          <Select label="Time Zone" value={form.timezone} onChange={(e) => setForm({ ...form, timezone: e.target.value })} required>
+            {getTimezoneOptions([form.timezone]).map((tz) => (
+              <option key={tz.value} value={tz.value}>{tz.label}</option>
+            ))}
+          </Select>
+
           <Input label="Class Meeting Link" placeholder="https://zoom.us/j/... or https://meet.google.com/..." value={form.meeting_url} onChange={(e) => setForm({ ...form, meeting_url: e.target.value })} required={!editingBatch} />
           <p className="text-[11px] text-slate-500 -mt-2">
-            Automated scheduling (Asia/Kolkata): meeting links activate automatically 2 hours before class start time and deactivate 1 hour after class end time on each scheduled class day.
+            Automated scheduling ({form.timezone || getActiveTimezone()}): meeting links activate automatically 2 hours before class start time and deactivate 1 hour after class end time on each scheduled class day.
           </p>
 
           <div>

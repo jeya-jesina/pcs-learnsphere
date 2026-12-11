@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\AuditLogService;
 use App\Services\CodeGeneratorService;
 use App\Services\TenantAccessService;
+use App\Services\TimezoneService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -175,6 +176,7 @@ class AuthController extends Controller
             'address' => ['required', 'string', 'max:500'],
             'state' => ['required', 'string', 'max:100'],
             'district' => ['required', 'string', 'max:100'],
+            'timezone' => ['nullable', 'string', 'max:64', 'timezone'],
             'website' => ['nullable', 'url', 'max:255'],
             'registration_number' => ['required', 'string', 'max:100'],
             'proof_document' => ['required', 'file', 'mimes:pdf,png,jpg,jpeg,doc,docx', 'max:10240'],
@@ -202,6 +204,9 @@ class AuthController extends Controller
             'address' => trim($data['address']),
             'state' => trim($data['state']),
             'district' => trim($data['district']),
+            'timezone' => ! empty($data['timezone'])
+                ? $data['timezone']
+                : TimezoneService::inferFromLocation($data['state'], $data['district'], $data['address']),
             'website' => $data['website'] ?? null,
             'registration_number' => trim($data['registration_number']),
             'proof_document_path' => $proofPath,
@@ -426,6 +431,8 @@ class AuthController extends Controller
             'job_title' => ['nullable', 'string', 'max:120'],
             'bio' => ['nullable', 'string', 'max:1000'],
             'expertise' => ['nullable', 'string', 'max:255'],
+            'timezone' => ['nullable', 'string', 'max:64', 'timezone'],
+            'company_timezone' => ['nullable', 'string', 'max:64', 'timezone'],
             'avatar' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp', 'max:2048'],
             'notification_preferences' => ['nullable', 'array'],
         ]);
@@ -440,9 +447,16 @@ class AuthController extends Controller
             'job_title' => $data['job_title'] ?? $user->job_title,
             'bio' => $data['bio'] ?? $user->bio,
             'expertise' => $data['expertise'] ?? $user->expertise,
+            'timezone' => array_key_exists('timezone', $data) ? ($data['timezone'] ?: null) : $user->timezone,
             'avatar' => $data['avatar'] ?? $user->avatar,
             'notification_preferences' => $data['notification_preferences'] ?? $user->notification_preferences,
         ]);
+
+        if ($user->isVendor() && array_key_exists('company_timezone', $data) && $user->company) {
+            $user->company->update([
+                'timezone' => $data['company_timezone'] ?: null,
+            ]);
+        }
 
         $user->load(['role', 'company']);
 
@@ -523,6 +537,8 @@ class AuthController extends Controller
             'bio' => $user->bio,
             'expertise' => $user->expertise,
             'availability_notes' => $user->availability_notes,
+            'timezone' => $user->timezone,
+            'effective_timezone' => TimezoneService::resolveForUser($user),
             'management_type' => $user->management_type ?? 'vendor',
             'institution_id' => $user->institution_id,
             'institution' => $user->institution,
@@ -544,6 +560,11 @@ class AuthController extends Controller
                 'company_type' => $user->company->company_type,
                 'status' => $user->company->status,
                 'brand_color' => $user->company->brand_color,
+                'address' => $user->company->address,
+                'state' => $user->company->state,
+                'district' => $user->company->district,
+                'timezone' => $user->company->timezone,
+                'effective_timezone' => TimezoneService::resolveForCompany($user->company),
             ] : null,
         ];
     }

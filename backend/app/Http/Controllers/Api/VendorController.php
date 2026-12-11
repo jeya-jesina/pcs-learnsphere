@@ -28,6 +28,7 @@ use App\Services\AuditLogService;
 use App\Services\CodeGeneratorService;
 use App\Services\EmailDeliveryService;
 use App\Services\TenantAccessService;
+use App\Services\TimezoneService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -69,6 +70,9 @@ class VendorController extends Controller
             'contact_person' => ['required', 'string', 'max:255'],
             'phone' => ['required', 'string', 'max:40'],
             'address' => ['required', 'string', 'max:500'],
+            'state' => ['nullable', 'string', 'max:100'],
+            'district' => ['nullable', 'string', 'max:100'],
+            'timezone' => ['nullable', 'string', 'max:64', 'timezone'],
             'registration_number' => ['nullable', 'string', 'max:100'],
             'gst_number' => ['nullable', 'string', 'max:50'],
             'brand_color' => ['nullable', 'string', 'max:20'],
@@ -84,6 +88,11 @@ class VendorController extends Controller
             'contact_person' => $data['contact_person'],
             'phone' => $data['phone'],
             'address' => $data['address'],
+            'state' => array_key_exists('state', $data) ? $data['state'] : $company->state,
+            'district' => array_key_exists('district', $data) ? $data['district'] : $company->district,
+            'timezone' => array_key_exists('timezone', $data)
+                ? ($data['timezone'] ?: TimezoneService::inferFromLocation($data['state'] ?? $company->state, $data['district'] ?? $company->district, $data['address']))
+                : ($company->timezone ?: TimezoneService::inferFromLocation($data['state'] ?? $company->state, $data['district'] ?? $company->district, $data['address'])),
             'registration_number' => $data['registration_number'] ?? $company->registration_number,
             'gst_number' => $data['gst_number'] ?? $company->gst_number,
             'brand_color' => $data['brand_color'] ?? $company->brand_color,

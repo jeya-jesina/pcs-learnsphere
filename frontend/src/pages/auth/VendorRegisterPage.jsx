@@ -7,6 +7,7 @@ import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { useAuth } from '../../hooks/useAuth';
 import { getApiErrorMessage } from '../../utils/formatters';
+import { getBrowserTimezone, getTimezoneOptions, inferTimezoneFromLocation } from '../../utils/timezone';
 
 export function VendorRegisterPage() {
   const { registerVendor } = useAuth();
@@ -21,6 +22,7 @@ export function VendorRegisterPage() {
     address: '',
     state: '',
     district: '',
+    timezone: getBrowserTimezone(),
     website: '',
     registration_number: '',
     additional_info: '',
@@ -235,7 +237,12 @@ export function VendorRegisterPage() {
               icon={MapPin}
               placeholder="e.g. Tamil Nadu"
               value={form.state}
-              onChange={(e) => updateField('state', e.target.value)}
+              onChange={(e) => {
+                const nextState = e.target.value;
+                updateField('state', nextState);
+                const inferred = inferTimezoneFromLocation(nextState, form.district, form.address);
+                if (inferred) updateField('timezone', inferred);
+              }}
               error={errors.state}
               required
             />
@@ -244,11 +251,29 @@ export function VendorRegisterPage() {
               icon={MapPin}
               placeholder="e.g. Chennai"
               value={form.district}
-              onChange={(e) => updateField('district', e.target.value)}
+              onChange={(e) => {
+                const nextDistrict = e.target.value;
+                updateField('district', nextDistrict);
+                const inferred = inferTimezoneFromLocation(form.state, nextDistrict, form.address);
+                if (inferred) updateField('timezone', inferred);
+              }}
               error={errors.district}
               required
             />
           </div>
+
+          <Select
+            label="Organization Time Zone"
+            value={form.timezone}
+            onChange={(e) => updateField('timezone', e.target.value)}
+            error={errors.timezone}
+          >
+            {getTimezoneOptions([form.timezone]).map((tz) => (
+              <option key={tz.value} value={tz.value}>
+                {tz.label}
+              </option>
+            ))}
+          </Select>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <Input

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AuthContext } from './authContextInstance';
 import api from '../services/api';
+import { resolveUserTimezone, setActiveTimezone } from '../utils/timezone';
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
@@ -21,6 +22,7 @@ export function AuthProvider({ children }) {
     if (userData) {
       localStorage.setItem('pcs_user', JSON.stringify(userData));
       setUser(userData);
+      setActiveTimezone(resolveUserTimezone(userData));
     }
   }, []);
 
@@ -34,12 +36,14 @@ export function AuthProvider({ children }) {
       const { data } = await api.get('/auth/me');
       localStorage.setItem('pcs_user', JSON.stringify(data.user));
       setUser(data.user);
+      setActiveTimezone(resolveUserTimezone(data.user));
       setUnreadNotifications(data.unread_notifications || 0);
       return data;
     } catch {
       localStorage.removeItem('pcs_token');
       localStorage.removeItem('pcs_user');
       setUser(null);
+      setActiveTimezone(null);
       return null;
     } finally {
       setLoading(false);
@@ -56,6 +60,7 @@ export function AuthProvider({ children }) {
         if (!active) return;
         localStorage.setItem('pcs_user', JSON.stringify(data.user));
         setUser(data.user);
+        setActiveTimezone(resolveUserTimezone(data.user));
         setUnreadNotifications(data.unread_notifications || 0);
       })
       .catch(() => {
@@ -63,6 +68,7 @@ export function AuthProvider({ children }) {
         localStorage.removeItem('pcs_token');
         localStorage.removeItem('pcs_user');
         setUser(null);
+        setActiveTimezone(null);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -109,6 +115,7 @@ export function AuthProvider({ children }) {
       localStorage.removeItem('pcs_token');
       localStorage.removeItem('pcs_user');
       setUser(null);
+      setActiveTimezone(null);
       setUnreadNotifications(0);
     }
   };

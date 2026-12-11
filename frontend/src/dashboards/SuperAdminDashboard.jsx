@@ -35,7 +35,8 @@ import { StatCard } from '../components/ui/StatCard';
 import { Tabs } from '../components/ui/Tabs';
 import { useDashboardCards } from '../hooks/useDashboardCards';
 import api from '../services/api';
-import { formatDate, getApiErrorMessage } from '../utils/formatters';
+import { formatDate, formatTime, getApiErrorMessage } from '../utils/formatters';
+import { getActiveTimezone } from '../utils/timezone';
 
 const SUPER_ADMIN_DASHBOARD_CARDS = [
   { id: 'courses_batches', label: 'Platform Courses & Batches', description: 'Active courses and cohort batches across the platform.', group: 'Summary Cards', defaultActive: true },
@@ -53,14 +54,14 @@ const SUPER_ADMIN_DASHBOARD_CARDS = [
   { id: 'upcoming_schedules', label: 'Upcoming Class Schedules', description: 'Next scheduled live sessions across batches.', group: 'Detailed Sections', defaultActive: true },
 ];
 
-const formatTimeRange = (startAt, endAt, startTime, endTime, durationMinutes) => {
+const formatTimeRange = (startAt, endAt, startTime, endTime, durationMinutes, timeZone = getActiveTimezone()) => {
   if (startTime && endTime) {
     return `${startTime} – ${endTime}`;
   }
   if (startAt) {
-    const startLabel = new Date(startAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+    const startLabel = formatTime(startAt, timeZone);
     if (endAt) {
-      const endLabel = new Date(endAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+      const endLabel = formatTime(endAt, timeZone);
       return `${startLabel} – ${endLabel}`;
     }
     return durationMinutes ? `${startLabel} (${durationMinutes} mins)` : startLabel;

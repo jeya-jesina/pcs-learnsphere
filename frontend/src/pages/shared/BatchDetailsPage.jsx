@@ -38,6 +38,7 @@ import { PollComposer, PollMessageCard } from '../../components/chat/PollCard';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
+import { getActiveTimezone } from '../../utils/timezone';
 
 export function BatchDetailsPage() {
   const { batchId } = useParams();
@@ -265,7 +266,7 @@ export function BatchDetailsPage() {
         platform: classForm.platform,
         meeting_url: classForm.meeting_url,
         scheduled_at: classForm.scheduled_at,
-        timezone: data.batch.timezone || 'Asia/Kolkata',
+        timezone: data.batch.timezone || getActiveTimezone(),
         duration_minutes: Number(classForm.duration_minutes),
         reminder_minutes_before: Number(classForm.reminder_minutes_before),
       });
@@ -957,7 +958,7 @@ export function BatchDetailsPage() {
                       {lc.topic_completed && <Badge tone="green">Topic Covered</Badge>}
                     </div>
                     <p className="text-slate-600">
-                      {formatDate(lc.scheduled_at, true)} ({lc.timezone || 'Asia/Kolkata'}) · {lc.duration_minutes}m · {lc.platform?.replace('_', ' ').toUpperCase()}
+                      {formatDate(lc.scheduled_at, true)} ({getActiveTimezone()}{lc.timezone && lc.timezone !== getActiveTimezone() ? ` · Class TZ: ${lc.timezone}` : ''}) · {lc.duration_minutes}m · {lc.platform?.replace('_', ' ').toUpperCase()}
                     </p>
                     {(access.activate_at || lc.activate_at) && (access.deactivate_at || lc.deactivate_at) && (
                       <p className="text-[11px] text-slate-500">
