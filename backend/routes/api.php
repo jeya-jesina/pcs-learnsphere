@@ -80,6 +80,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::post('/users', [SuperAdminController::class, 'storeUser']);
             Route::get('/users/{user}', [SuperAdminController::class, 'userDetails']);
             Route::get('/users/{user}/resume', [SuperAdminController::class, 'viewUserResume']);
+            Route::get('/users/{user}/documents/{documentType}', [SuperAdminController::class, 'viewUserDocument']);
             Route::put('/users/{user}', [SuperAdminController::class, 'updateUser']);
             Route::post('/users/{user}', [SuperAdminController::class, 'updateUser']);
             Route::patch('/users/{user}/status', [SuperAdminController::class, 'updateUserStatus']);

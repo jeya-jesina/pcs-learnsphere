@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { Edit3, Eye, FileText, MailWarning, Plus, RefreshCw, Search, UserCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
@@ -15,15 +15,7 @@ import { PageLoader } from '../../components/ui/Skeleton';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { getApiErrorMessage } from '../../utils/formatters';
-
-const EMPTY_FORM = {
-  name: '',
-  email: '',
-  phone: '',
-  employment_type: 'full_time',
-  expertise: '',
-  resume: null,
-};
+import { TRAINER_DOCUMENT_FIELDS } from '../../utils/trainerDocuments';
 
 function formatEmploymentType(type) {
   if (type === 'part_time') return 'Part-Time';
@@ -31,10 +23,9 @@ function formatEmploymentType(type) {
   return '—';
 }
 
-export function TrainersManagementPage({ initialMode = 'list' }) {
+export function TrainersManagementPage() {
   const { user } = useAuth();
-  const navigate = useNavigate();
-  const { userId: editRouteUserId } = useParams();
+  const location = useLocation();
   const isSuperAdmin = user?.role === 'super_admin';
   const baseApi = isSuperAdmin ? '/super-admin' : '/vendor';
   const basePath = isSuperAdmin ? '/super-admin' : '/vendor';
@@ -45,13 +36,9 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [modalOpen, setModalOpen] = useState(initialMode === 'create' || initialMode === 'edit');
-  const [editingTrainer, setEditingTrainer] = useState(null);
   const [resumeViewer, setResumeViewer] = useState(null);
-  const [emailAlert, setEmailAlert] = useState(null);
+  const [emailAlert, setEmailAlert] = useState(() => location.state?.emailAlert || null);
   const [resending, setResending] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState(EMPTY_FORM);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -60,22 +47,6 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
       const res = await api.get(`${baseApi}/users`, { params: { role: 'trainer' } });
       const list = (res.data.users || []).filter((u) => u.role?.name === 'trainer');
       setTrainers(list);
-
-      if (initialMode === 'edit' && editRouteUserId) {
-        const target = list.find((t) => String(t.id) === String(editRouteUserId));
-        if (target) {
-          setEditingTrainer(target);
-          setForm({
-            name: target.name || '',
-            email: target.email || '',
-            phone: target.phone || '',
-            employment_type: target.employment_type || 'full_time',
-            expertise: target.expertise || '',
-            resume: null,
-          });
-          setModalOpen(true);
-        }
-      }
     } catch (err) {
       const msg = getApiErrorMessage(err);
       setError(msg);
@@ -83,7 +54,7 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
     } finally {
       setLoading(false);
     }
-  }, [baseApi, initialMode, editRouteUserId]);
+  }, [baseApi]);
 
   useEffect(() => {
     loadData();
@@ -101,68 +72,6 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
   const pageSize = 10;
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
 
-  const openCreate = () => {
-    setEditingTrainer(null);
-    setForm(EMPTY_FORM);
-    setModalOpen(true);
-  };
-
-  const openEdit = (t) => {
-    setEditingTrainer(t);
-    setForm({
-      name: t.name || '',
-      email: t.email || '',
-      phone: t.phone || '',
-      employment_type: t.employment_type || 'full_time',
-      expertise: t.expertise || '',
-      resume: null,
-    });
-    setModalOpen(true);
-  };
-
-  const handleSaveTrainer = async (e) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      const fd = new FormData();
-      fd.append('role', 'trainer');
-      fd.append('name', form.name);
-      fd.append('email', form.email);
-      if (form.phone) fd.append('phone', form.phone);
-      fd.append('employment_type', form.employment_type);
-      if (form.expertise) fd.append('expertise', form.expertise);
-      if (form.resume) fd.append('resume', form.resume);
-
-      if (editingTrainer) {
-        const { data } = await api.post(`${baseApi}/users/${editingTrainer.id}`, fd);
-        toast.success(data.message);
-      } else {
-        const { data } = await api.post(`${baseApi}/users`, fd);
-        if (data.email_delivery?.sent) {
-          toast.success(data.message);
-          setEmailAlert(null);
-        } else {
-          toast.error(data.message);
-          setEmailAlert({
-            name: data.user?.name,
-            userCode: data.user?.user_code,
-            email: data.user?.email,
-            error: data.email_delivery?.message,
-            emailLogId: data.email_delivery?.email_log?.id,
-          });
-        }
-      }
-
-      setModalOpen(false);
-      if (initialMode !== 'list') navigate(`${basePath}/trainers`);
-      loadData();
-    } catch (err) {
-      toast.error(getApiErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handleRetryEmail = async () => {
     if (!emailAlert?.emailLogId) return;
     setResending(true);
@@ -177,28 +86,29 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
     }
   };
 
-  const openResume = async (trainer) => {
+  const openDocument = async (trainer, docField) => {
     try {
-      const res = await api.get(`/super-admin/users/${trainer.id}/resume`, { responseType: 'blob' });
+      const res = await api.get(`/super-admin/users/${trainer.id}/documents/${docField.key}`, { responseType: 'blob' });
       const mime = res.headers?.['content-type'] || res.data?.type || 'application/pdf';
+      const fileName = trainer[docField.nameKey] || docField.label;
       const url = URL.createObjectURL(res.data);
       if (mime.startsWith('image/') || mime === 'application/pdf') {
         setResumeViewer({
           url,
           mime,
-          title: `${trainer.name} — ${trainer.resume_name || 'Resume'}`,
+          title: `${trainer.name} — ${docField.label} (${fileName})`,
         });
       } else {
         const a = document.createElement('a');
         a.href = url;
-        a.download = trainer.resume_name || `${trainer.user_code || 'trainer'}-resume`;
+        a.download = fileName || `${trainer.user_code || 'trainer'}-${docField.key}`;
         document.body.appendChild(a);
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
       }
     } catch (err) {
-      toast.error(getApiErrorMessage(err, 'Unable to open trainer resume.'));
+      toast.error(getApiErrorMessage(err, `Unable to open trainer ${docField.label.toLowerCase()}.`));
     }
   };
 
@@ -226,11 +136,13 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
       <PageHeader
         breadcrumbs={[{ label: 'Dashboard', to: `${basePath}/dashboard` }, { label: 'Trainer Management' }]}
         title="Trainer Management"
-        subtitle="Manage trainers, employment type, resumes, and auto-emailed portal credentials."
+        subtitle="Manage trainers, employment type, documents, and auto-emailed portal credentials."
         actions={
-          <Button onClick={openCreate}>
-            <Plus className="h-4 w-4" /> Add Trainer
-          </Button>
+          <Link to={`${basePath}/trainers/new`}>
+            <Button>
+              <Plus className="h-4 w-4" /> Add Trainer
+            </Button>
+          </Link>
         }
       />
 
@@ -284,7 +196,7 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
                   <th className="px-4 py-3 font-semibold">Trainer & ID</th>
                   <th className="px-4 py-3 font-semibold">Employment Type</th>
                   <th className="px-4 py-3 font-semibold">Skills & Expertise</th>
-                  <th className="px-4 py-3 font-semibold">Resume</th>
+                  <th className="px-4 py-3 font-semibold">Documents</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold text-right">Actions</th>
                 </tr>
@@ -306,10 +218,19 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
                       <p className="font-medium text-[#171A35]">{t.expertise || 'General Faculty'}</p>
                     </td>
                     <td className="px-4 py-3">
-                      {t.has_resume ? (
-                        <Button size="sm" variant="outline" onClick={() => openResume(t)}>
-                          <FileText className="h-3.5 w-3.5" /> View Resume
-                        </Button>
+                      {TRAINER_DOCUMENT_FIELDS.some((doc) => t[doc.hasKey]) ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {TRAINER_DOCUMENT_FIELDS.filter((doc) => t[doc.hasKey]).map((doc) => (
+                            <Button
+                              key={doc.key}
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openDocument(t, doc)}
+                            >
+                              <FileText className="h-3.5 w-3.5" /> {doc.label}
+                            </Button>
+                          ))}
+                        </div>
                       ) : (
                         <span className="text-slate-400">Not uploaded</span>
                       )}
@@ -320,9 +241,11 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
                         <Link to={`${basePath}/trainers/${t.id}`}>
                           <Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> Details</Button>
                         </Link>
-                        <Button size="sm" variant="outline" onClick={() => openEdit(t)}>
-                          <Edit3 className="h-3.5 w-3.5" /> Edit
-                        </Button>
+                        <Link to={`${basePath}/trainers/${t.id}/edit`}>
+                          <Button size="sm" variant="outline">
+                            <Edit3 className="h-3.5 w-3.5" /> Edit
+                          </Button>
+                        </Link>
                         <Button size="sm" variant="outline" onClick={() => toggleStatus(t)}>
                           {t.status === 'active' ? 'Deactivate' : 'Activate'}
                         </Button>
@@ -336,57 +259,6 @@ export function TrainersManagementPage({ initialMode = 'list' }) {
           <Pagination currentPage={page} totalItems={filtered.length} pageSize={pageSize} onPageChange={setPage} />
         </Card>
       )}
-
-      <Modal
-        open={modalOpen}
-        onClose={() => { setModalOpen(false); if (initialMode !== 'list') navigate(`${basePath}/trainers`); }}
-        title={editingTrainer ? `Edit Trainer — ${editingTrainer.name}` : 'Add New Trainer'}
-        subtitle={editingTrainer ? `Trainer ID: ${editingTrainer.user_code}` : 'Auto-generates Trainer User ID & proper Password and emails them directly.'}
-        maxWidth="max-w-xl"
-      >
-        <form onSubmit={handleSaveTrainer} className="space-y-3.5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input label="Full Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-            <Input label="Email Address" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
-            <Input label="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-            <Select
-              label="Employment Type"
-              value={form.employment_type}
-              onChange={(e) => setForm({ ...form, employment_type: e.target.value })}
-              required
-            >
-              <option value="full_time">Full-Time</option>
-              <option value="part_time">Part-Time</option>
-            </Select>
-          </div>
-          <Input
-            label="Skills & Expertise"
-            placeholder="Python, React, Cloud"
-            value={form.expertise}
-            onChange={(e) => setForm({ ...form, expertise: e.target.value })}
-          />
-          <div>
-            <label className="block text-xs font-medium text-[#171A35] mb-1">
-              Upload Resume (PDF, DOC, DOCX, JPG, PNG)
-            </label>
-            <input
-              type="file"
-              accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
-              onChange={(e) => setForm({ ...form, resume: e.target.files?.[0] || null })}
-              className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#EEF2FF] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#2638A8] hover:file:bg-[#E2E7FB]"
-            />
-            {editingTrainer?.resume_name && !form.resume && (
-              <p className="mt-1 text-[11px] text-slate-500">Current file: {editingTrainer.resume_name}</p>
-            )}
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => setModalOpen(false)}>Cancel</Button>
-            <Button type="submit" loading={saving}>
-              {editingTrainer ? 'Save Trainer Changes' : 'Create Trainer & Email ID'}
-            </Button>
-          </div>
-        </form>
-      </Modal>
 
       <Modal
         open={Boolean(resumeViewer)}

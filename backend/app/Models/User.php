@@ -35,6 +35,12 @@ class User extends Authenticatable
         'employment_type',
         'resume_path',
         'resume_name',
+        'aadhaar_card_path',
+        'aadhaar_card_name',
+        'pan_card_path',
+        'pan_card_name',
+        'course_certificate_path',
+        'course_certificate_name',
         'bio',
         'expertise',
         'availability_notes',
@@ -88,6 +94,9 @@ class User extends Authenticatable
         'password',
         'remember_token',
         'resume_path',
+        'aadhaar_card_path',
+        'pan_card_path',
+        'course_certificate_path',
     ];
 
     protected function casts(): array

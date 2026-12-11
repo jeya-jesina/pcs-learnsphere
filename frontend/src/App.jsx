@@ -23,6 +23,7 @@ const ProfilePage = lazyPage(() => import('./pages/ProfilePage'), 'ProfilePage')
 const SuperAdminDashboard = lazyPage(() => import('./dashboards/SuperAdminDashboard'), 'SuperAdminDashboard');
 const CompaniesPage = lazyPage(() => import('./pages/superAdmin/CompaniesPage'), 'CompaniesPage');
 const InstitutionsPage = lazyPage(() => import('./pages/superAdmin/InstitutionsPage'), 'InstitutionsPage');
+const InstitutionFormPage = lazyPage(() => import('./pages/superAdmin/InstitutionFormPage'), 'InstitutionFormPage');
 const ClassUpdatesPage = lazyPage(() => import('./pages/superAdmin/ClassUpdatesPage'), 'ClassUpdatesPage');
 const ReallocationRequestsPage = lazyPage(() => import('./pages/superAdmin/ReallocationRequestsPage'), 'ReallocationRequestsPage');
 const PaymentsReportsPage = lazyPage(() => import('./pages/superAdmin/PaymentsReportsPage'), 'PaymentsReportsPage');
@@ -35,6 +36,7 @@ const VendorStudentsPage = lazyPage(() => import('./pages/vendor/VendorStudentsP
 const VendorReportsPage = lazyPage(() => import('./pages/vendor/VendorReportsPage'), 'VendorReportsPage');
 
 const TrainersManagementPage = lazyPage(() => import('./pages/shared/TrainersManagementPage'), 'TrainersManagementPage');
+const TrainerFormPage = lazyPage(() => import('./pages/shared/TrainerFormPage'), 'TrainerFormPage');
 const TrainerDetailsPage = lazyPage(() => import('./pages/shared/TrainerDetailsPage'), 'TrainerDetailsPage');
 const StudentsManagementPage = lazyPage(() => import('./pages/shared/StudentsManagementPage'), 'StudentsManagementPage');
 const StudentDetailsPage = lazyPage(() => import('./pages/shared/StudentDetailsPage'), 'StudentDetailsPage');
@@ -140,10 +142,12 @@ export default function App() {
                   <Route path="dashboard" element={<SuperAdminDashboard />} />
                   <Route path="companies" element={<CompaniesPage />} />
                   <Route path="institutions" element={<InstitutionsPage />} />
+                  <Route path="institutions/new" element={<InstitutionFormPage />} />
+                  <Route path="institutions/:institutionId/edit" element={<InstitutionFormPage />} />
                   <Route path="trainers" element={<TrainersManagementPage />} />
-                  <Route path="trainers/new" element={<TrainersManagementPage initialMode="create" />} />
+                  <Route path="trainers/new" element={<TrainerFormPage />} />
                   <Route path="trainers/:userId" element={<TrainerDetailsPage />} />
-                  <Route path="trainers/:userId/edit" element={<TrainersManagementPage initialMode="edit" />} />
+                  <Route path="trainers/:userId/edit" element={<TrainerFormPage />} />
                   <Route path="students" element={<StudentsManagementPage />} />
                   <Route path="students/new" element={<StudentsManagementPage initialMode="create" />} />
                   <Route path="students/:userId" element={<StudentDetailsPage />} />

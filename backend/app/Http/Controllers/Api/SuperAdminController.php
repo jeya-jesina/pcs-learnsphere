@@ -50,6 +50,66 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class SuperAdminController extends Controller
 {
+    private const TRAINER_DOCUMENTS = [
+        'resume' => [
+            'path_col' => 'resume_path',
+            'name_col' => 'resume_name',
+            'dir' => 'trainer_resumes',
+            'label' => 'Trainer resume',
+        ],
+        'aadhaar_card' => [
+            'path_col' => 'aadhaar_card_path',
+            'name_col' => 'aadhaar_card_name',
+            'dir' => 'trainer_documents',
+            'label' => 'Aadhaar card',
+        ],
+        'pan_card' => [
+            'path_col' => 'pan_card_path',
+            'name_col' => 'pan_card_name',
+            'dir' => 'trainer_documents',
+            'label' => 'PAN card',
+        ],
+        'course_certificate' => [
+            'path_col' => 'course_certificate_path',
+            'name_col' => 'course_certificate_name',
+            'dir' => 'trainer_documents',
+            'label' => 'Course certificate',
+        ],
+    ];
+
+    /**
+     * @return array<string, array<int, string>>
+     */
+    private function trainerDocumentValidationRules(): array
+    {
+        $rules = [];
+        foreach (array_keys(self::TRAINER_DOCUMENTS) as $field) {
+            $rules[$field] = ['nullable', 'file', 'mimes:pdf,doc,docx,png,jpg,jpeg', 'max:10240'];
+        }
+        return $rules;
+    }
+
+    /**
+     * @return array<string, string|null>
+     */
+    private function extractUploadedTrainerDocuments(Request $request, ?User $existingUser = null): array
+    {
+        $values = [];
+        foreach (self::TRAINER_DOCUMENTS as $field => $meta) {
+            $pathCol = $meta['path_col'];
+            $nameCol = $meta['name_col'];
+            if ($request->hasFile($field)) {
+                $file = $request->file($field);
+                $values[$pathCol] = $file->store($meta['dir'], 'local');
+                $values[$nameCol] = $file->getClientOriginalName();
+            } else {
+                $values[$pathCol] = $existingUser?->{$pathCol};
+                $values[$nameCol] = $existingUser?->{$nameCol};
+            }
+        }
+        return $values;
+    }
+
     public function companies(Request $request): JsonResponse
     {
         $status = $request->string('status')->toString();
@@ -941,7 +1001,7 @@ class SuperAdminController extends Controller
             ...User::studentFieldValidationRules($isStudent, true),
             'job_title' => ['nullable', 'string', 'max:120'],
             'employment_type' => ['nullable', Rule::in(['full_time', 'part_time'])],
-            'resume' => ['nullable', 'file', 'mimes:pdf,doc,docx,png,jpg,jpeg', 'max:10240'],
+            ...$this->trainerDocumentValidationRules(),
             'expertise' => ['nullable', 'string', 'max:255'],
             'availability_notes' => ['nullable', 'string', 'max:500'],
             'status' => ['sometimes', Rule::in(['active', 'inactive'])],
@@ -951,13 +1011,7 @@ class SuperAdminController extends Controller
             'password' => ['nullable', Password::min(8)],
         ], User::studentFieldValidationMessages());
 
-        $resumePath = null;
-        $resumeName = null;
-        if ($request->hasFile('resume')) {
-            $resumeFile = $request->file('resume');
-            $resumePath = $resumeFile->store('trainer_resumes', 'local');
-            $resumeName = $resumeFile->getClientOriginalName();
-        }
+        $documentAttrs = $this->extractUploadedTrainerDocuments($request);
 
         $managementType = $data['management_type']
             ?? (! empty($data['institution_id']) ? 'institution' : (! empty($data['company_id']) ? 'vendor' : 'super_admin_managed'));
@@ -976,7 +1030,7 @@ class SuperAdminController extends Controller
 
         $requiresPasswordSetup = ! in_array($data['role'], [Role::TRAINER, Role::STUDENT], true);
 
-        $user = DB::transaction(function () use ($data, $company, $managementType, $role, $plainPassword, $prefix, $resumePath, $resumeName, $requiresPasswordSetup, $request) {
+        $user = DB::transaction(function () use ($data, $company, $managementType, $role, $plainPassword, $prefix, $documentAttrs, $requiresPasswordSetup, $request) {
             $user = User::create([
                 'user_code' => CodeGeneratorService::userCode($prefix, $data['role']),
                 'company_id' => $company->id,
@@ -992,8 +1046,7 @@ class SuperAdminController extends Controller
                 'course_id' => $data['course_id'] ?? null,
                 'job_title' => $data['job_title'] ?? null,
                 'employment_type' => $data['employment_type'] ?? null,
-                'resume_path' => $resumePath,
-                'resume_name' => $resumeName,
+                ...$documentAttrs,
                 'expertise' => $data['expertise'] ?? null,
                 'availability_notes' => $data['availability_notes'] ?? null,
                 'password' => Hash::make($plainPassword),
@@ -1351,7 +1404,7 @@ class SuperAdminController extends Controller
             ...User::studentFieldValidationRules($isStudent && ! $isVendorStudent, false),
             'job_title' => ['nullable', 'string', 'max:120'],
             'employment_type' => ['nullable', Rule::in(['full_time', 'part_time'])],
-            'resume' => ['nullable', 'file', 'mimes:pdf,doc,docx,png,jpg,jpeg', 'max:10240'],
+            ...$this->trainerDocumentValidationRules(),
             'expertise' => ['nullable', 'string', 'max:255'],
             'availability_notes' => ['nullable', 'string', 'max:500'],
             'status' => ['sometimes', Rule::in(['active', 'inactive'])],
@@ -1367,13 +1420,7 @@ class SuperAdminController extends Controller
 
         $data = $request->validate($rules, User::studentFieldValidationMessages());
 
-        $resumePath = $user->resume_path;
-        $resumeName = $user->resume_name;
-        if ($request->hasFile('resume')) {
-            $resumeFile = $request->file('resume');
-            $resumePath = $resumeFile->store('trainer_resumes', 'local');
-            $resumeName = $resumeFile->getClientOriginalName();
-        }
+        $documentAttrs = $this->extractUploadedTrainerDocuments($request, $user);
 
         $user->update([
             'name' => $data['name'],
@@ -1388,8 +1435,7 @@ class SuperAdminController extends Controller
             'course_id' => array_key_exists('course_id', $data) && $data['course_id'] ? (int) $data['course_id'] : $user->course_id,
             'job_title' => $data['job_title'] ?? $user->job_title,
             'employment_type' => array_key_exists('employment_type', $data) ? $data['employment_type'] : $user->employment_type,
-            'resume_path' => $resumePath,
-            'resume_name' => $resumeName,
+            ...$documentAttrs,
             'expertise' => $data['expertise'] ?? $user->expertise,
             'availability_notes' => $data['availability_notes'] ?? $user->availability_notes,
             'status' => $data['status'] ?? $user->status,
@@ -1417,12 +1463,24 @@ class SuperAdminController extends Controller
 
     public function viewUserResume(User $user): BinaryFileResponse|JsonResponse
     {
-        if (! $user->resume_path || ! Storage::disk('local')->exists($user->resume_path)) {
-            return response()->json(['message' => 'Trainer resume not found.'], 404);
+        return $this->viewUserDocument($user, 'resume');
+    }
+
+    public function viewUserDocument(User $user, string $documentType): BinaryFileResponse|JsonResponse
+    {
+        $meta = self::TRAINER_DOCUMENTS[$documentType] ?? null;
+        if (! $meta) {
+            return response()->json(['message' => 'Unknown document type.'], 404);
         }
 
-        return response()->file(Storage::disk('local')->path($user->resume_path), [
-            'Content-Disposition' => 'inline; filename="' . ($user->resume_name ?: basename($user->resume_path)) . '"',
+        $path = $user->{$meta['path_col']};
+        $name = $user->{$meta['name_col']};
+        if (! $path || ! Storage::disk('local')->exists($path)) {
+            return response()->json(['message' => "{$meta['label']} not found."], 404);
+        }
+
+        return response()->file(Storage::disk('local')->path($path), [
+            'Content-Disposition' => 'inline; filename="' . ($name ?: basename($path)) . '"',
             'Cache-Control' => 'private, no-store, max-age=0',
             'X-Content-Type-Options' => 'nosniff',
         ]);
@@ -1458,7 +1516,12 @@ class SuperAdminController extends Controller
                 });
 
             return response()->json([
-                'user' => $user,
+                'user' => array_merge($user->toArray(), [
+                    'has_resume' => (bool) $user->resume_path,
+                    'has_aadhaar_card' => (bool) $user->aadhaar_card_path,
+                    'has_pan_card' => (bool) $user->pan_card_path,
+                    'has_course_certificate' => (bool) $user->course_certificate_path,
+                ]),
                 'courses' => $courses,
                 'batches' => $batches,
                 'schedule' => $schedule,

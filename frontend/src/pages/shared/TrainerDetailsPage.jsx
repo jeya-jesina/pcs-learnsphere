@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, BookOpen, Calendar, Layers, UserCheck, Users } from 'lucide-react';
+import { ArrowLeft, BookOpen, Calendar, FileText, Layers, UserCheck, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { ErrorState } from '../../components/ui/ErrorState';
+import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { ProgressBar } from '../../components/ui/ProgressBar';
 import { PageLoader } from '../../components/ui/Skeleton';
@@ -13,6 +14,7 @@ import { Tabs } from '../../components/ui/Tabs';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
+import { TRAINER_DOCUMENT_FIELDS } from '../../utils/trainerDocuments';
 
 export function TrainerDetailsPage() {
   const { userId } = useParams();
@@ -25,6 +27,7 @@ export function TrainerDetailsPage() {
   const [tab, setTab] = useState('overview');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [docViewer, setDocViewer] = useState(null);
 
   const loadDetails = useCallback(async () => {
     setLoading(true);
@@ -44,6 +47,33 @@ export function TrainerDetailsPage() {
   useEffect(() => {
     loadDetails();
   }, [loadDetails]);
+
+  const openDocument = async (trainer, doc) => {
+    try {
+      const res = await api.get(`/super-admin/users/${trainer.id}/documents/${doc.key}`, { responseType: 'blob' });
+      const mime = res.headers?.['content-type'] || res.data?.type || 'application/pdf';
+      const fileName = trainer[doc.nameKey] || doc.label;
+      const url = URL.createObjectURL(res.data);
+      if (mime.startsWith('image/') || mime === 'application/pdf') {
+        setDocViewer({ url, mime, title: `${trainer.name} — ${doc.label} (${fileName})` });
+      } else {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName || `${trainer.user_code || 'trainer'}-${doc.key}`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, `Unable to open trainer ${doc.label.toLowerCase()}.`));
+    }
+  };
+
+  const closeDocViewer = () => {
+    if (docViewer?.url) URL.revokeObjectURL(docViewer.url);
+    setDocViewer(null);
+  };
 
   if (loading) return <PageLoader />;
   if (error || !data) return <ErrorState message={error || 'Trainer not found'} onRetry={loadDetails} />;
@@ -95,7 +125,27 @@ export function TrainerDetailsPage() {
                 </span>
               </div>
               <div><span className="text-slate-500">Expertise:</span> <span className="font-semibold">{trainer.expertise || '—'}</span></div>
-              <div><span className="text-slate-500">Resume:</span> <span className="font-semibold">{trainer.resume_name || (trainer.has_resume ? 'Uploaded' : '—')}</span></div>
+              {TRAINER_DOCUMENT_FIELDS.map((doc) => (
+                <div key={doc.key} className="flex items-center gap-2">
+                  <span className="text-slate-500">{doc.label}:</span>
+                  {trainer[doc.hasKey] ? (
+                    isSuperAdmin ? (
+                      <button
+                        type="button"
+                        onClick={() => openDocument(trainer, doc)}
+                        className="inline-flex items-center gap-1 font-semibold text-[#2638A8] hover:underline cursor-pointer"
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                        {trainer[doc.nameKey] || 'View'}
+                      </button>
+                    ) : (
+                      <span className="font-semibold">{trainer[doc.nameKey] || 'Uploaded'}</span>
+                    )
+                  ) : (
+                    <span className="font-semibold">—</span>
+                  )}
+                </div>
+              ))}
             </div>
           </Card>
           <Card className="p-5 space-y-2 text-xs">
@@ -214,6 +264,25 @@ export function TrainerDetailsPage() {
           </table>
         </Card>
       )}
+      <Modal
+        open={Boolean(docViewer)}
+        onClose={closeDocViewer}
+        title={docViewer?.title || 'Trainer Document'}
+        maxWidth="max-w-4xl"
+      >
+        {docViewer && (
+          <div className="space-y-3">
+            {docViewer.mime?.startsWith('image/') ? (
+              <img src={docViewer.url} alt={docViewer.title} className="max-h-[70vh] mx-auto rounded-xl border border-[#E2E7FB]" />
+            ) : (
+              <iframe title={docViewer.title} src={docViewer.url} className="h-[70vh] w-full rounded-xl border border-[#E2E7FB]" />
+            )}
+            <div className="flex justify-end">
+              <Button variant="outline" onClick={closeDocViewer}>Close Preview</Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

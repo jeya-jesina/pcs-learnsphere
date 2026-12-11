@@ -496,36 +496,38 @@ export function CourseManagementPage() {
         }
       />
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard
-          title="Total Courses"
-          value={courseStats.totalCourses}
-          subtitle={`${categories.length} ${categories.length === 1 ? 'category' : 'categories'}`}
-          icon={BookOpen}
-          delay={0}
-        />
-        <StatCard
-          title="Curriculum Modules"
-          value={courseStats.totalModules}
-          subtitle="Across all programs"
-          icon={Layers}
-          delay={0.05}
-        />
-        <StatCard
-          title="Daily Lessons"
-          value={courseStats.totalLessons}
-          subtitle="Structured day plans"
-          icon={CalendarDays}
-          delay={0.1}
-        />
-        <StatCard
-          title="Learning Days"
-          value={courseStats.totalDays}
-          subtitle={`${filteredCourses.length} showing in view`}
-          icon={Clock}
-          delay={0.15}
-        />
-      </div>
+      {user?.role !== 'super_admin' && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <StatCard
+            title="Total Courses"
+            value={courseStats.totalCourses}
+            subtitle={`${categories.length} ${categories.length === 1 ? 'category' : 'categories'}`}
+            icon={BookOpen}
+            delay={0}
+          />
+          <StatCard
+            title="Curriculum Modules"
+            value={courseStats.totalModules}
+            subtitle="Across all programs"
+            icon={Layers}
+            delay={0.05}
+          />
+          <StatCard
+            title="Daily Lessons"
+            value={courseStats.totalLessons}
+            subtitle="Structured day plans"
+            icon={CalendarDays}
+            delay={0.1}
+          />
+          <StatCard
+            title="Learning Days"
+            value={courseStats.totalDays}
+            subtitle={`${filteredCourses.length} showing in view`}
+            icon={Clock}
+            delay={0.15}
+          />
+        </div>
+      )}
 
       <Card className="p-4 border-[#E2E7FB] bg-gradient-to-b from-white to-[#F8FAFF]/60">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-center">
@@ -1086,21 +1088,6 @@ export function CourseManagementPage() {
                 </div>
               </>
             )}
-          </div>
-
-          <div className="flex flex-wrap gap-4 text-xs">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={form.feedback_enabled} onChange={(e) => setForm({ ...form, feedback_enabled: e.target.checked })} />
-              <span>Enable Post-Completion Feedback</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={form.certificate_enabled} onChange={(e) => setForm({ ...form, certificate_enabled: e.target.checked })} />
-              <span>Enable Automated Certificate</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={form.requires_approval} onChange={(e) => setForm({ ...form, requires_approval: e.target.checked })} />
-              <span>Require Batch Allocation Approval</span>
-            </label>
           </div>
 
           <div className="flex justify-end gap-2">

@@ -318,6 +318,9 @@ class TenantAccessService
 
         $data = $student->toArray();
         $data['has_resume'] = (bool) $student->resume_path;
+        $data['has_aadhaar_card'] = (bool) $student->aadhaar_card_path;
+        $data['has_pan_card'] = (bool) $student->pan_card_path;
+        $data['has_course_certificate'] = (bool) $student->course_certificate_path;
 
         if ($viewer->isSuperAdmin() && $student->role?->name === Role::STUDENT && self::isVendorCompany($student->company, $student->company_id)) {
             unset($data['email'], $data['phone']);
