@@ -127,7 +127,7 @@ export function CourseManagementPage() {
     <div className="space-y-6">
       <PageHeader
         breadcrumbs={[{ label: 'Dashboard', to: '/' }, { label: canCreateCourse ? 'Course Management' : 'Course Catalog' }]}
-        title={canCreateCourse ? 'Course & Curriculum Management' : user?.role === 'vendor' ? 'Platform Course Catalog' : 'Assigned Courses & Curriculum'}
+        title={canCreateCourse ? 'Course & Curriculum Management' : user?.role === 'vendor' ? 'Platform Course Catalog' : 'Assigned Courses'}
         subtitle={
           canCreateCourse
             ? 'Create courses with multiple modules, select a category, and auto-split Excel/CSV daily lesson plans.'

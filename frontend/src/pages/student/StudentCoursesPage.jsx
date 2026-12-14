@@ -82,7 +82,7 @@ export function StudentCoursesPage() {
     <div className="space-y-6">
       <PageHeader
         breadcrumbs={[{ label: 'Student Dashboard', to: '/student/dashboard' }, { label: 'My Batch Courses' }]}
-        title="My Batch Courses & Curriculum"
+        title="My Batch Courses"
         subtitle="Explore all courses and modules included in your assigned batches, track daily attendance progress, and study view-only materials."
         actions={
           <Link to="/student/batches">

@@ -314,7 +314,7 @@ export function BatchesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Dashboard', to: `${basePath}/dashboard` }, { label: 'Batches & Cohorts' }]}
+        breadcrumbs={[{ label: 'Dashboard', to: `${basePath}/dashboard` }, { label: 'Batches' }]}
         title="Batch Management"
         subtitle="Manage single-company and cross-company student batches with course-eligible trainers, schedules, chat, and attendance."
         actions={

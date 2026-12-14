@@ -711,7 +711,7 @@ export function SuperAdminDashboard() {
       )}
 
       {showChartRow && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
           {isActive('company_chart') && (
             <DashboardChartCard
               storageKey="learnsphere_chart_super_admin_org"
@@ -771,7 +771,7 @@ export function SuperAdminDashboard() {
           {isActive('action_queue') && (
             <Card
               to="/super-admin/class-updates"
-              className={`p-6 flex flex-col justify-between ${isActive('company_chart') ? '' : 'lg:col-span-3'}`}
+              className={`min-w-0 p-6 flex flex-col justify-between ${isActive('company_chart') ? '' : 'lg:col-span-3'}`}
             >
               <div>
                 <div className="flex items-center justify-between">
@@ -797,13 +797,15 @@ export function SuperAdminDashboard() {
                   ))}
                 </div>
               </div>
-              <div className="mt-5 grid grid-cols-2 gap-2">
-                <Link to="/super-admin/class-updates">
-                  <Button className="w-full" variant="secondary">Class Updates</Button>
+              <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-2">
+                <Link to="/super-admin/class-updates" className="block min-w-0">
+                  <Button className="w-full h-full px-2.5 text-xs whitespace-nowrap" variant="secondary">
+                    Class Updates
+                  </Button>
                 </Link>
-                <Link to="/super-admin/reallocation-requests">
-                  <Button className="w-full" variant="outline">
-                    <GraduationCap className="h-4 w-4" /> Reallocations
+                <Link to="/super-admin/reallocation-requests" className="block min-w-0">
+                  <Button className="w-full h-full px-2.5 text-xs gap-1.5 whitespace-nowrap" variant="outline">
+                    <GraduationCap className="h-4 w-4 shrink-0" /> Reallocations
                   </Button>
                 </Link>
               </div>

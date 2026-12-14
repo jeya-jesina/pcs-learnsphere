@@ -77,6 +77,34 @@ function writeSavedPref(storageKey, value) {
   }
 }
 
+function truncateAxisLabel(value, maxChars) {
+  const str = String(value ?? '');
+  if (!maxChars || str.length <= maxChars) return str;
+  const trimmed = str.slice(0, Math.max(1, maxChars - 1)).replace(/[.\s]+$/, '');
+  return `${trimmed || str.slice(0, 1)}…`;
+}
+
+function SingleLineYAxisTick({ x, y, payload, maxChars }) {
+  const fullText = String(payload?.value ?? '');
+  const label = truncateAxisLabel(fullText, maxChars);
+  return (
+    <g transform={`translate(${x},${y})`}>
+      <text
+        x={0}
+        y={0}
+        dx={-4}
+        textAnchor="end"
+        dominantBaseline="central"
+        fill="#64748B"
+        fontSize={11}
+      >
+        {label}
+        <title>{fullText}</title>
+      </text>
+    </g>
+  );
+}
+
 /**
  * Unified chart card with an interactive Settings popover for switching between
  * multiple chart designs (Bar, Horizontal Bar, Pie, Donut, Line, Area) and datasets.
@@ -98,7 +126,29 @@ export function DashboardChartCard({
   const [datasetKey, setDatasetKey] = useState(initialPref.datasetKey || datasets[0]?.key || 'default');
   const [pieSeriesKey, setPieSeriesKey] = useState(initialPref.pieSeriesKey || '');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [containerWidth, setContainerWidth] = useState(0);
   const popoverRef = useRef(null);
+  const chartContainerRef = useRef(null);
+
+  useEffect(() => {
+    const el = chartContainerRef.current;
+    if (!el) return undefined;
+
+    const updateWidth = () => {
+      const next = el.getBoundingClientRect().width;
+      if (next > 0) setContainerWidth(Math.round(next));
+    };
+
+    updateWidth();
+
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect?.width;
+      if (width > 0) setContainerWidth(Math.round(width));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (!settingsOpen) return undefined;
@@ -155,6 +205,76 @@ export function DashboardChartCard({
   const isEmpty = rawData.length === 0 || (isPieVariant && pieTotal === 0);
   const activeDesignMeta = CHART_DESIGNS.find((d) => d.id === design) || CHART_DESIGNS[0];
 
+  const isCompact = containerWidth > 0 && containerWidth < 460;
+  const isMedium = containerWidth >= 460 && containerWidth < 640;
+  const horizontalYAxisWidth = isCompact ? 96 : isMedium ? 120 : 136;
+  const horizontalMaxLabelChars = Math.max(10, Math.floor((horizontalYAxisWidth - 14) / 6.2));
+
+  const baseXPadding = isCompact ? 24 : 32;
+  const estimatedPlotWidth = Math.max(160, (containerWidth || 560) - 72 - baseXPadding * 2);
+  const slotWidth = rawData.length > 1 ? estimatedPlotWidth / (rawData.length - 1) : estimatedPlotWidth;
+  const angleCartesianXAxis = slotWidth < 110;
+  const xPadding = angleCartesianXAxis ? baseXPadding : (isCompact ? 32 : 44);
+  const cartesianMaxLabelChars = angleCartesianXAxis
+    ? (isCompact ? 10 : 12)
+    : Math.max(12, Math.floor((slotWidth - 12) / 6.8));
+  const cartesianChartMargin = {
+    top: 14,
+    right: 24,
+    left: angleCartesianXAxis ? (isCompact ? 24 : 32) : 8,
+    bottom: angleCartesianXAxis ? 8 : 4,
+  };
+
+  const renderCartesianAxes = () => (
+    <>
+      <CartesianGrid strokeDasharray="3 3" stroke="#E9EDFF" />
+      <XAxis
+        dataKey="name"
+        padding={{ left: xPadding, right: xPadding }}
+        interval={rawData.length <= 12 ? 0 : 'preserveStartEnd'}
+        tick={{ fontSize: isCompact ? 11 : 12, fill: '#64748B' }}
+        tickMargin={angleCartesianXAxis ? 4 : 8}
+        angle={angleCartesianXAxis ? -30 : 0}
+        textAnchor={angleCartesianXAxis ? 'end' : 'middle'}
+        height={angleCartesianXAxis ? 58 : 32}
+        tickFormatter={(value) => truncateAxisLabel(value, cartesianMaxLabelChars)}
+      />
+      <YAxis
+        width="auto"
+        allowDecimals={false}
+        tick={{ fontSize: 12, fill: '#64748B' }}
+        tickMargin={6}
+        domain={activeDataset.domain}
+      />
+      <Tooltip contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }} />
+      {series.length > 1 && <Legend wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />}
+    </>
+  );
+
+  const renderPieLegend = () => (
+    <div className="md:col-span-2 min-w-0 space-y-2 max-h-64 overflow-y-auto pr-1">
+      {pieItems.map((item) => {
+        const pct = pieTotal > 0 ? Math.round((item.value / pieTotal) * 100) : 0;
+        return (
+          <div
+            key={item.name}
+            className="flex items-center justify-between gap-2 rounded-lg border border-[#EDF1FE] bg-[#F8FAFF] px-3 py-2 text-xs"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
+              <span className="truncate font-medium text-[#171A35]" title={item.name}>
+                {item.name}
+              </span>
+            </span>
+            <span className="shrink-0 font-bold text-[#11156B]">
+              {item.value} <span className="font-normal text-slate-400">({pct}%)</span>
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+
   const renderChartBody = () => {
     if (isEmpty) {
       return (
@@ -166,7 +286,7 @@ export function DashboardChartCard({
       );
     }
 
-    if (isPieVariant) {
+    if (design === 'pie') {
       return (
         <div className="grid grid-cols-1 md:grid-cols-5 items-center gap-4">
           <div className={`md:col-span-3 ${heightClass}`}>
@@ -178,9 +298,9 @@ export function DashboardChartCard({
                   nameKey="name"
                   cx="50%"
                   cy="50%"
-                  innerRadius={design === 'donut' ? 54 : 0}
+                  innerRadius={0}
                   outerRadius={88}
-                  paddingAngle={design === 'donut' ? 3 : 1}
+                  paddingAngle={1}
                 >
                   {pieItems.map((entry) => (
                     <Cell key={entry.name} fill={entry.color} stroke="#ffffff" strokeWidth={1.5} />
@@ -196,43 +316,83 @@ export function DashboardChartCard({
               </PieChart>
             </ResponsiveContainer>
           </div>
-          <div className="md:col-span-2 space-y-2 max-h-64 overflow-y-auto pr-1">
-            {pieItems.map((item) => {
-              const pct = pieTotal > 0 ? Math.round((item.value / pieTotal) * 100) : 0;
-              return (
-                <div
-                  key={item.name}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-[#EDF1FE] bg-[#F8FAFF] px-3 py-2 text-xs"
+          {renderPieLegend()}
+        </div>
+      );
+    }
+
+    if (design === 'donut') {
+      return (
+        <div className="grid grid-cols-1 md:grid-cols-5 items-center gap-4">
+          <div className={`md:col-span-3 min-w-0 w-full ${heightClass}`}>
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <PieChart margin={{ top: 8, right: 8, bottom: 8, left: 8 }}>
+                <Pie
+                  data={pieItems}
+                  dataKey="value"
+                  nameKey="name"
+                  cx="50%"
+                  cy="50%"
+                  innerRadius="42%"
+                  outerRadius="68%"
+                  paddingAngle={pieItems.length > 1 ? 3 : 0}
                 >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
-                    <span className="truncate font-medium text-[#171A35]" title={item.name}>
-                      {item.name}
-                    </span>
-                  </span>
-                  <span className="shrink-0 font-bold text-[#11156B]">
-                    {item.value} <span className="font-normal text-slate-400">({pct}%)</span>
-                  </span>
-                </div>
-              );
-            })}
+                  {pieItems.map((entry) => (
+                    <Cell
+                      key={entry.name}
+                      fill={entry.color}
+                      stroke={pieItems.length > 1 ? '#ffffff' : 'none'}
+                      strokeWidth={pieItems.length > 1 ? 1.5 : 0}
+                    />
+                  ))}
+                </Pie>
+                <Tooltip
+                  formatter={(value, name) => [
+                    `${value} (${pieTotal > 0 ? Math.round((Number(value) / pieTotal) * 100) : 0}%)`,
+                    name,
+                  ]}
+                  contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB', fontSize: 12 }}
+                />
+              </PieChart>
+            </ResponsiveContainer>
           </div>
+          {renderPieLegend()}
         </div>
       );
     }
 
     if (design === 'horizontal_bar') {
       return (
-        <div className={heightClass}>
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={rawData} layout="vertical" margin={{ left: 16, right: 16 }}>
+        <div className={`min-w-0 w-full ${heightClass}`}>
+          <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+            <BarChart data={rawData} layout="vertical" margin={{ top: 8, right: 20, left: 4, bottom: 4 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#E9EDFF" />
-              <XAxis type="number" allowDecimals={false} tick={{ fontSize: 12, fill: '#64748B' }} domain={activeDataset.domain} />
-              <YAxis type="category" dataKey="name" width={110} tick={{ fontSize: 11, fill: '#64748B' }} />
+              <XAxis
+                type="number"
+                allowDecimals={false}
+                tick={{ fontSize: 12, fill: '#64748B' }}
+                tickMargin={6}
+                domain={activeDataset.domain}
+              />
+              <YAxis
+                type="category"
+                dataKey="name"
+                width={horizontalYAxisWidth}
+                interval={0}
+                tickMargin={6}
+                tick={(props) => <SingleLineYAxisTick {...props} maxChars={horizontalMaxLabelChars} />}
+              />
               <Tooltip contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }} />
-              {series.length > 1 && <Legend wrapperStyle={{ fontSize: 12 }} />}
+              {series.length > 1 && <Legend wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />}
               {series.map((s) => (
-                <Bar key={s.dataKey} dataKey={s.dataKey} name={s.name} fill={s.color} radius={[0, 8, 8, 0]} />
+                <Bar
+                  key={s.dataKey}
+                  dataKey={s.dataKey}
+                  name={s.name}
+                  fill={s.color}
+                  radius={[0, 8, 8, 0]}
+                  maxBarSize={28}
+                />
               ))}
             </BarChart>
           </ResponsiveContainer>
@@ -242,14 +402,10 @@ export function DashboardChartCard({
 
     if (design === 'line') {
       return (
-        <div className={heightClass}>
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={rawData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#E9EDFF" />
-              <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748B' }} />
-              <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#64748B' }} domain={activeDataset.domain} />
-              <Tooltip contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }} />
-              {series.length > 1 && <Legend wrapperStyle={{ fontSize: 12 }} />}
+        <div className={`min-w-0 w-full ${heightClass}`}>
+          <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+            <LineChart data={rawData} margin={cartesianChartMargin}>
+              {renderCartesianAxes()}
               {series.map((s) => (
                 <Line
                   key={s.dataKey}
@@ -270,14 +426,10 @@ export function DashboardChartCard({
 
     if (design === 'area') {
       return (
-        <div className={heightClass}>
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={rawData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#E9EDFF" />
-              <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748B' }} />
-              <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#64748B' }} domain={activeDataset.domain} />
-              <Tooltip contentStyle={{ borderRadius: 12, borderColor: '#E2E7FB' }} />
-              {series.length > 1 && <Legend wrapperStyle={{ fontSize: 12 }} />}
+        <div className={`min-w-0 w-full ${heightClass}`}>
+          <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+            <AreaChart data={rawData} margin={cartesianChartMargin}>
+              {renderCartesianAxes()}
               {series.map((s) => (
                 <Area
                   key={s.dataKey}
@@ -288,6 +440,7 @@ export function DashboardChartCard({
                   fill={s.color}
                   fillOpacity={0.18}
                   strokeWidth={2.5}
+                  activeDot={{ r: 5 }}
                 />
               ))}
             </AreaChart>
@@ -315,32 +468,35 @@ export function DashboardChartCard({
   };
 
   return (
-    <Card to={cardTo} className={`p-6 ${className}`}>
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <div>
+    <Card to={cardTo} className={`min-w-0 flex flex-col p-6 ${className}`}>
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 flex-1">
           <h2 className="font-display text-base font-bold text-[#11156B]">{title}</h2>
-          {subtitle && <p className="text-xs text-slate-500">{subtitle}</p>}
+          {subtitle && <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>}
         </div>
 
-        <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="flex shrink-0 items-center justify-between sm:justify-end gap-2"
+          onClick={(e) => e.stopPropagation()}
+        >
           <div className="relative" ref={popoverRef}>
             <button
               type="button"
               onClick={() => setSettingsOpen((prev) => !prev)}
               aria-label="Chart settings and designs"
               aria-expanded={settingsOpen}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                 settingsOpen
                   ? 'border-[#2638A8] bg-[#EEF2FF] text-[#11156B]'
                   : 'border-[#E2E7FB] bg-[#F8FAFF] text-[#2638A8] hover:border-[#4F6BED] hover:bg-[#EEF2FF]'
               }`}
             >
-              <Settings className="h-3.5 w-3.5" />
+              <Settings className="h-3.5 w-3.5 shrink-0" />
               <span>{activeDesignMeta.label}</span>
             </button>
 
             {settingsOpen && (
-              <div className="absolute right-0 z-30 mt-2 w-72 rounded-2xl border border-[#E2E7FB] bg-white p-3.5 shadow-[0_14px_34px_-10px_rgba(17,21,107,0.22)] space-y-3">
+              <div className="absolute left-0 sm:left-auto sm:right-0 z-30 mt-2 w-[min(18rem,calc(100vw-4.5rem))] sm:w-72 rounded-2xl border border-[#E2E7FB] bg-white p-3.5 shadow-[0_14px_34px_-10px_rgba(17,21,107,0.22)] space-y-3">
                 <div>
                   <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
                     Chart Design
@@ -433,7 +589,9 @@ export function DashboardChartCard({
         </div>
       </div>
 
-      <div onClick={(e) => e.stopPropagation()}>{renderChartBody()}</div>
+      <div ref={chartContainerRef} className="min-w-0 w-full" onClick={(e) => e.stopPropagation()}>
+        {renderChartBody()}
+      </div>
     </Card>
   );
 }
