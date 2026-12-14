@@ -6,6 +6,7 @@ import {
   BookOpen,
   CalendarDays,
   Clock,
+  Edit3,
   Layers,
   Plus,
   Search,
@@ -20,7 +21,8 @@ import { Card } from '../../components/ui/Card';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
-import { Input, Select } from '../../components/ui/Input';
+import { Input, Select, Textarea } from '../../components/ui/Input';
+import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { StatCard } from '../../components/ui/StatCard';
@@ -40,6 +42,15 @@ export function CourseManagementPage() {
   const [categoryFilter, setCategoryFilter] = useState('');
 
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [editTarget, setEditTarget] = useState(null);
+  const [editForm, setEditForm] = useState({
+    title: '',
+    category_id: '',
+    description: '',
+    total_days: '',
+    status: 'published',
+    thumbnail: null,
+  });
   const [saving, setSaving] = useState(false);
 
   const canCreateCourse = user?.role === 'super_admin';
@@ -75,6 +86,42 @@ export function CourseManagementPage() {
       return true;
     });
   }, [courses, search, categoryFilter]);
+
+  const openEditCourse = (course) => {
+    setEditTarget(course);
+    setEditForm({
+      title: course.title || course.module_names || '',
+      category_id: course.category_id ? String(course.category_id) : (categories[0]?.id ? String(categories[0].id) : ''),
+      description: course.description || '',
+      total_days: course.total_days ? String(course.total_days) : (course.duration_days ? String(course.duration_days) : ''),
+      status: course.status || 'published',
+      thumbnail: null,
+    });
+  };
+
+  const handleUpdateCourse = async (e) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    setSaving(true);
+    try {
+      const fd = new FormData();
+      fd.append('title', editForm.title.trim());
+      fd.append('description', editForm.description.trim() || editForm.title.trim());
+      if (editForm.category_id) fd.append('category_id', editForm.category_id);
+      if (editForm.total_days) fd.append('total_days', editForm.total_days);
+      if (editForm.status) fd.append('status', editForm.status);
+      if (editForm.thumbnail) fd.append('thumbnail', editForm.thumbnail);
+
+      await api.post(`/courses/${editTarget.id}`, fd);
+      toast.success('Course updated.');
+      setEditTarget(null);
+      loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const confirmDeleteCourse = async () => {
     if (!deleteTarget) return;
@@ -246,7 +293,7 @@ export function CourseManagementPage() {
         <motion.div layout={!reduced} className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           <AnimatePresence mode="popLayout">
             {filteredCourses.map((course, idx) => {
-              const displayTitle = course.module_names || course.title;
+              const displayTitle = course.title || course.module_names;
               const modulesCount = Number(course.modules_count || (course.modules?.length ?? 0) || 1);
               const lessonsCount = Number(course.lessons_count || 0);
               const durationDays = Number(course.duration_days ?? course.total_days ?? lessonsCount ?? 0);
@@ -341,8 +388,8 @@ export function CourseManagementPage() {
                     </div>
                   </div>
 
-                  <div className="border-t border-[#EDF1FE] p-3.5 flex items-center gap-2 bg-[#F8FAFF]/80">
-                    <Link to={`${courseBasePath}/${course.id}`} className="flex-1">
+                  <div className="border-t border-[#EDF1FE] p-3.5 space-y-2 bg-[#F8FAFF]/80">
+                    <Link to={`${courseBasePath}/${course.id}`} className="block">
                       <Button size="sm" variant="primary" className="w-full justify-between px-3.5">
                         <span className="inline-flex items-center gap-1.5">
                           <Layers className="h-3.5 w-3.5" />
@@ -352,15 +399,30 @@ export function CourseManagementPage() {
                       </Button>
                     </Link>
                     {canCreateCourse && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setDeleteTarget(course)}
-                        title={`Delete ${displayTitle}`}
-                        className="hover:bg-rose-50"
-                      >
-                        <Trash2 className="h-3.5 w-3.5 text-rose-600" />
-                      </Button>
+                      <div className="grid grid-cols-2 gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => openEditCourse(course)}
+                          title={`Edit ${displayTitle}`}
+                          className="w-full"
+                        >
+                          <Edit3 className="h-3.5 w-3.5 text-[#2638A8]" />
+                          Edit
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setDeleteTarget(course)}
+                          title={`Delete ${displayTitle}`}
+                          className="w-full border-rose-200 text-rose-600 hover:bg-rose-50 hover:border-rose-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Delete
+                        </Button>
+                      </div>
                     )}
                   </div>
                 </motion.div>
@@ -370,13 +432,88 @@ export function CourseManagementPage() {
         </motion.div>
       )}
 
+      <Modal
+        open={Boolean(editTarget)}
+        onClose={() => setEditTarget(null)}
+        title="Edit Course"
+        subtitle={editTarget?.course_code ? `Course Code: ${editTarget.course_code}` : 'Update course details'}
+        maxWidth="max-w-lg"
+      >
+        <form onSubmit={handleUpdateCourse} className="space-y-4">
+          <Input
+            label="Course Title"
+            value={editForm.title}
+            onChange={(e) => setEditForm((prev) => ({ ...prev, title: e.target.value }))}
+            required
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Select
+              label="Category"
+              value={editForm.category_id}
+              onChange={(e) => setEditForm((prev) => ({ ...prev, category_id: e.target.value }))}
+              required
+            >
+              <option value="">Select Category</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </Select>
+            <Select
+              label="Status"
+              value={editForm.status}
+              onChange={(e) => setEditForm((prev) => ({ ...prev, status: e.target.value }))}
+              required
+            >
+              <option value="published">Published</option>
+              <option value="draft">Draft</option>
+              <option value="archived">Archived</option>
+            </Select>
+          </div>
+          <Textarea
+            label="Course Description"
+            rows={3}
+            value={editForm.description}
+            onChange={(e) => setEditForm((prev) => ({ ...prev, description: e.target.value }))}
+            required
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <Input
+              label="Total Course Days"
+              type="number"
+              min="1"
+              value={editForm.total_days}
+              onChange={(e) => setEditForm((prev) => ({ ...prev, total_days: e.target.value }))}
+            />
+            <div>
+              <label className="block text-xs font-medium text-[#171A35] mb-1">
+                Course Thumbnail (Optional)
+              </label>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(e) => setEditForm((prev) => ({ ...prev, thumbnail: e.target.files?.[0] || null }))}
+                className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#EEF2FF] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#2638A8]"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setEditTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={saving}>
+              Save Changes
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         onConfirm={confirmDeleteCourse}
         loading={saving}
         title="Delete Course"
-        message={`Are you sure you want to delete "${deleteTarget?.module_names || deleteTarget?.title}"?`}
+        message={`Are you sure you want to delete "${deleteTarget?.title || deleteTarget?.module_names}"?`}
       />
     </div>
   );
