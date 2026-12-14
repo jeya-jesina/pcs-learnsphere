@@ -22,9 +22,9 @@ class DatabaseSeeder extends Seeder
             'description' => 'PCS Platform Owner with full administrative access across companies, plans, and trainer sharing.',
         ]);
 
-        Role::updateOrCreate(['name' => Role::VENDOR], [
-            'display_name' => 'Vendor Admin',
-            'description' => 'Company administrator managing trainers, students, courses, and subscriptions for their tenant.',
+        Role::updateOrCreate(['name' => Role::ORGANIZATION], [
+            'display_name' => 'Organization Admin',
+            'description' => 'Organization administrator managing trainers, students, courses, and subscriptions for their tenant.',
         ]);
 
         Role::updateOrCreate(['name' => Role::TRAINER], [
@@ -69,7 +69,7 @@ class DatabaseSeeder extends Seeder
             ['key' => 'payment_gateway', 'value' => 'razorpay_test', 'group' => 'payments'],
             ['key' => 'currency', 'value' => 'INR', 'group' => 'payments'],
             ['key' => 'allow_public_student_registration', 'value' => '1', 'group' => 'registration'],
-            ['key' => 'allow_vendor_registration', 'value' => '1', 'group' => 'registration'],
+            ['key' => 'allow_organization_registration', 'value' => '1', 'group' => 'registration'],
         ];
 
         foreach ($settings as $setting) {

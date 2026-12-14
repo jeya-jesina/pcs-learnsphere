@@ -17,7 +17,7 @@ class CompanyFactory extends Factory
         return [
             'company_name' => fake()->company(),
             'company_email' => fake()->unique()->companyEmail(),
-            'company_type' => 'vendor',
+            'company_type' => 'organization',
             'subscription_status' => 'active',
             'subscription_expiry' => now()->addYear(),
             'status' => 'active',

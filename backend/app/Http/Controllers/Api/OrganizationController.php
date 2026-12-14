@@ -11,19 +11,11 @@ use App\Models\Batch;
 use App\Models\Certificate;
 use App\Models\CompanyCourseOffering;
 use App\Models\Course;
-use App\Models\CourseTrainer;
-use App\Models\DailyTaskSubmission;
-use App\Models\EmailLog;
 use App\Models\Enrollment;
-use App\Models\LiveClass;
-use App\Models\Payment;
+use App\Models\EmailLog;
 use App\Models\QuizAttempt;
 use App\Models\Role;
-use App\Models\StudentLeave;
-use App\Models\SubscriptionPlan;
-use App\Models\TrainerLeave;
 use App\Models\User;
-use App\Models\VendorSubscription;
 use App\Services\AuditLogService;
 use App\Services\CertificateService;
 use App\Services\CodeGeneratorService;
@@ -35,12 +27,11 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
-class VendorController extends Controller
+class OrganizationController extends Controller
 {
     public function company(Request $request): JsonResponse
     {
@@ -55,6 +46,10 @@ class VendorController extends Controller
         ];
 
         return response()->json([
+            'organization' => [
+                ...$company->toArray(),
+                'company_logo_url' => $company->company_logo ? url('/api/storage/' . ltrim($company->company_logo, '/')) : null,
+            ],
             'company' => [
                 ...$company->toArray(),
                 'company_logo_url' => $company->company_logo ? url('/api/storage/' . ltrim($company->company_logo, '/')) : null,
@@ -101,14 +96,18 @@ class VendorController extends Controller
             'company_logo' => $data['company_logo'] ?? $company->company_logo,
         ]);
 
-        AuditLogService::record('vendor.company_updated', 'Company profile updated.', $request->user()->id, $company->id, null, null, [], $request);
+        AuditLogService::record('organization.updated', 'Organization profile updated.', $request->user()->id, $company->id, null, null, [], $request);
+
+        $fresh = $company->fresh();
+        $payload = [
+            ...$fresh->toArray(),
+            'company_logo_url' => $fresh->company_logo ? url('/api/storage/' . ltrim($fresh->company_logo, '/')) : null,
+        ];
 
         return response()->json([
-            'message' => 'Company profile updated.',
-            'company' => [
-                ...$company->fresh()->toArray(),
-                'company_logo_url' => $company->company_logo ? url('/api/storage/' . ltrim($company->company_logo, '/')) : null,
-            ],
+            'message' => 'Organization profile updated.',
+            'organization' => $payload,
+            'company' => $payload,
         ]);
     }
 
@@ -135,12 +134,12 @@ class VendorController extends Controller
 
     public function storeUser(Request $request): JsonResponse
     {
-        $vendor = $request->user()->load('company');
-        $company = $vendor->company;
+        $orgAdmin = $request->user()->load('company');
+        $company = $orgAdmin->company;
 
         if ($request->input('role') === Role::TRAINER) {
             return response()->json([
-                'message' => 'Vendors cannot create Trainers. Only PCS Super Admin creates and allocates Trainers.',
+                'message' => 'Organizations cannot create Trainers. Only PCS Super Admin creates and allocates Trainers.',
             ], 403);
         }
 
@@ -161,14 +160,14 @@ class VendorController extends Controller
 
         $role = Role::where('name', Role::STUDENT)->firstOrFail();
         $plainPassword = ! empty($data['password']) ? $data['password'] : CodeGeneratorService::properPassword($data['name']);
-        $prefix = $company->vendor_code ?? 'VND';
+        $prefix = $company->organization_code ?? $company->vendor_code ?? 'ORG';
 
-        $user = DB::transaction(function () use ($data, $vendor, $company, $role, $plainPassword, $prefix, $course) {
+        $user = DB::transaction(function () use ($data, $orgAdmin, $company, $role, $plainPassword, $prefix, $course) {
             $user = User::create([
                 'user_code' => CodeGeneratorService::userCode($prefix, Role::STUDENT),
-                'company_id' => $vendor->company_id,
-                'management_type' => $vendor->institution_id ? 'institution' : 'vendor',
-                'institution_id' => $vendor->institution_id,
+                'company_id' => $orgAdmin->company_id,
+                'management_type' => $orgAdmin->institution_id ? 'institution' : 'organization',
+                'institution_id' => $orgAdmin->institution_id,
                 'role_id' => $role->id,
                 'name' => $data['name'],
                 'email' => strtolower(trim($data['email'])),
@@ -223,16 +222,16 @@ class VendorController extends Controller
         );
 
         TenantAccessService::notifySuperAdmins(
-            'New Vendor Student Ready for Batch Allocation',
+            'New Organization Student Ready for Batch Allocation',
             "{$company->company_name} registered student {$user->name} ({$user->user_code}) for {$course->title}.",
             'info',
             '/super-admin/batches'
         );
 
         AuditLogService::record(
-            'vendor.student_created',
-            "Vendor created student {$user->user_code} for course {$course->title}.",
-            $vendor->id,
+            'organization.student_created',
+            "Organization created student {$user->user_code} for course {$course->title}.",
+            $orgAdmin->id,
             $company->id,
             User::class,
             $user->id,
@@ -253,14 +252,14 @@ class VendorController extends Controller
 
     public function updateUser(Request $request, User $user): JsonResponse
     {
-        $vendor = $request->user();
-        if ((int) $user->company_id !== (int) $vendor->company_id) {
-            return response()->json(['message' => 'Forbidden: user belongs to another company.'], 403);
+        $orgAdmin = $request->user();
+        if ((int) $user->company_id !== (int) $orgAdmin->company_id) {
+            return response()->json(['message' => 'Forbidden: user belongs to another organization.'], 403);
         }
 
         $user->load('role');
         if ($user->role?->name !== Role::STUDENT) {
-            return response()->json(['message' => 'Vendors can only manage their own Students.'], 403);
+            return response()->json(['message' => 'Organizations can only manage their own Students.'], 403);
         }
 
         $data = $request->validate([
@@ -287,7 +286,7 @@ class VendorController extends Controller
             $user->tokens()->delete();
         }
 
-        AuditLogService::record('vendor.user_updated', "Vendor updated student {$user->user_code}.", $vendor->id, $vendor->company_id, User::class, $user->id, [], $request);
+        AuditLogService::record('organization.user_updated', "Organization updated student {$user->user_code}.", $orgAdmin->id, $orgAdmin->company_id, User::class, $user->id, [], $request);
 
         return response()->json([
             'message' => 'Student details updated.',
@@ -297,8 +296,8 @@ class VendorController extends Controller
 
     public function resendCredentials(Request $request, User $user): JsonResponse
     {
-        $vendor = $request->user()->load('company');
-        if ((int) $user->company_id !== (int) $vendor->company_id || $user->role?->name !== Role::STUDENT) {
+        $orgAdmin = $request->user()->load('company');
+        if ((int) $user->company_id !== (int) $orgAdmin->company_id || $user->role?->name !== Role::STUDENT) {
             return response()->json(['message' => 'Forbidden: you can only reset/resend credentials for your own Students.'], 403);
         }
 
@@ -318,7 +317,7 @@ class VendorController extends Controller
                 recipientName: $user->name,
                 heading: 'Student Access Reset / Credential Delivery',
                 lines: [
-                    "{$vendor->company->company_name} has issued fresh login credentials for your PCS LearnSphere Student account.",
+                    "{$orgAdmin->company->company_name} has issued fresh login credentials for your PCS LearnSphere Student account.",
                     "Sign in using your Student ID ({$user->user_code}) and the password below.",
                 ],
                 actionLabel: 'Sign In to PCS LearnSphere',
@@ -326,10 +325,10 @@ class VendorController extends Controller
                 highlightBox: "Student ID: {$user->user_code}\nPassword: {$tempPassword}\nLogin URL: {$loginUrl}"
             ),
             'student_credentials_resent',
-            ['company_id' => $vendor->company_id, 'recipient_user_id' => $user->id, 'related_type' => User::class, 'related_id' => $user->id]
+            ['company_id' => $orgAdmin->company_id, 'recipient_user_id' => $user->id, 'related_type' => User::class, 'related_id' => $user->id]
         );
 
-        AuditLogService::record('vendor.student_credentials_resent', "Vendor triggered credential reset email for {$user->user_code}.", $vendor->id, $vendor->company_id, User::class, $user->id, ['email_status' => $emailResult['status']], $request);
+        AuditLogService::record('organization.student_credentials_resent', "Organization triggered credential reset email for {$user->user_code}.", $orgAdmin->id, $orgAdmin->company_id, User::class, $user->id, ['email_status' => $emailResult['status']], $request);
 
         return response()->json([
             'message' => $emailResult['sent']
@@ -370,8 +369,8 @@ class VendorController extends Controller
 
     public function updateCertificateTemplate(Request $request): JsonResponse
     {
-        $vendor = $request->user();
-        $company = $vendor->company()->firstOrFail();
+        $orgAdmin = $request->user();
+        $company = $orgAdmin->company()->firstOrFail();
 
         $data = $request->validate([
             'enabled' => ['sometimes', 'boolean'],
@@ -444,9 +443,9 @@ class VendorController extends Controller
             ->each(fn (Certificate $cert) => CertificateService::generateAndStorePdf($cert));
 
         AuditLogService::record(
-            'vendor.certificate_template_updated',
+            'organization.certificate_template_updated',
             'Organization certificate customization updated.',
-            $vendor->id,
+            $orgAdmin->id,
             $company->id,
             null,
             null,
@@ -462,8 +461,8 @@ class VendorController extends Controller
 
     public function resetCertificateTemplate(Request $request): JsonResponse
     {
-        $vendor = $request->user();
-        $company = $vendor->company()->firstOrFail();
+        $orgAdmin = $request->user();
+        $company = $orgAdmin->company()->firstOrFail();
 
         $existing = is_array($company->certificate_template) ? $company->certificate_template : [];
         if (! empty($existing['custom_background_path'])) {
@@ -480,9 +479,9 @@ class VendorController extends Controller
             ->each(fn (Certificate $cert) => CertificateService::generateAndStorePdf($cert));
 
         AuditLogService::record(
-            'vendor.certificate_template_reset',
+            'organization.certificate_template_reset',
             'Organization certificate reset to default PCS template.',
-            $vendor->id,
+            $orgAdmin->id,
             $company->id,
             null,
             null,
@@ -498,8 +497,8 @@ class VendorController extends Controller
 
     public function shareCertificate(Request $request, Certificate $certificate): JsonResponse
     {
-        $vendor = $request->user()->load('company');
-        if ((int) $certificate->company_id !== (int) $vendor->company_id) {
+        $orgAdmin = $request->user()->load('company');
+        if ((int) $certificate->company_id !== (int) $orgAdmin->company_id) {
             return response()->json(['message' => 'Forbidden: certificate belongs to another organization.'], 403);
         }
 
@@ -511,7 +510,7 @@ class VendorController extends Controller
         $certificate->update([
             'released_to_student' => true,
             'released_at' => $certificate->released_at ?? now(),
-            'shared_by_vendor_id' => $vendor->id,
+            'shared_by_vendor_id' => $orgAdmin->id,
             'shared_by_vendor_at' => now(),
         ]);
 
@@ -519,10 +518,10 @@ class VendorController extends Controller
             TenantAccessService::notify(
                 $certificate->user_id,
                 'Certificate Shared by Your Organization',
-                "Your certificate ({$certificate->certificate_number}) for {$certificate->course?->title} has been shared by {$vendor->company->company_name}.",
+                "Your certificate ({$certificate->certificate_number}) for {$certificate->course?->title} has been shared by {$orgAdmin->company->company_name}.",
                 'certificate_issued',
                 '/student/certificates',
-                $vendor->company_id,
+                $orgAdmin->company_id,
                 false
             );
             $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
@@ -533,7 +532,7 @@ class VendorController extends Controller
                     recipientName: $certificate->user->name,
                     heading: 'Your Course Certificate is Available',
                     lines: [
-                        "{$vendor->company->company_name} has shared your verified PCS LearnSphere completion certificate.",
+                        "{$orgAdmin->company->company_name} has shared your verified PCS LearnSphere completion certificate.",
                         "Certificate ID: {$certificate->certificate_number}",
                     ],
                     actionLabel: 'View Certificate',
@@ -541,11 +540,11 @@ class VendorController extends Controller
                     highlightBox: "Certificate ID: {$certificate->certificate_number}\nCourse: {$certificate->course?->title}\nStart Date: " . ($certificate->start_date?->format('d M Y') ?? '—') . "\nEnd Date: " . ($certificate->end_date?->format('d M Y') ?? '—')
                 ),
                 'certificate_shared_to_student',
-                ['company_id' => $vendor->company_id, 'recipient_user_id' => $certificate->user_id, 'related_type' => Certificate::class, 'related_id' => $certificate->id]
+                ['company_id' => $orgAdmin->company_id, 'recipient_user_id' => $certificate->user_id, 'related_type' => Certificate::class, 'related_id' => $certificate->id]
             );
         }
 
-        AuditLogService::record('certificate.vendor_shared', "Vendor shared certificate {$certificate->certificate_number} with student.", $vendor->id, $vendor->company_id, Certificate::class, $certificate->id, [], $request);
+        AuditLogService::record('certificate.organization_shared', "Organization shared certificate {$certificate->certificate_number} with student.", $orgAdmin->id, $orgAdmin->company_id, Certificate::class, $certificate->id, [], $request);
 
         return response()->json([
             'message' => 'Certificate shared with student and email notification sent.',
@@ -555,9 +554,10 @@ class VendorController extends Controller
 
     public function userDetails(Request $request, User $user): JsonResponse
     {
-        $vendor = $request->user();
-        if ((int) $user->company_id !== (int) $vendor->company_id) {
-            return response()->json(['message' => 'Forbidden: user belongs to another company.'], 403);
+        $orgAdmin = $request->user();
+        $user->load('role');
+        if ((int) $user->company_id !== (int) $orgAdmin->company_id || $user->role?->name === Role::SUPER_ADMIN) {
+            return response()->json(['message' => 'Forbidden: user belongs to another organization.'], 403);
         }
 
         return app(SuperAdminController::class)->userDetails($request, $user);
@@ -597,8 +597,8 @@ class VendorController extends Controller
 
     public function bulkImportUsers(Request $request): JsonResponse
     {
-        $vendor = $request->user()->load('company');
-        $company = $vendor->company;
+        $orgAdmin = $request->user()->load('company');
+        $company = $orgAdmin->company;
 
         $data = $request->validate([
             'members' => ['required', 'array', 'min:1', 'max:100'],
@@ -627,7 +627,8 @@ class VendorController extends Controller
             $user = User::create([
                 'user_code' => CodeGeneratorService::studentCode(),
                 'company_id' => $company->id,
-                'management_type' => 'vendor',
+                'management_type' => $orgAdmin->institution_id ? 'institution' : 'organization',
+                'institution_id' => $orgAdmin->institution_id,
                 'role_id' => $studentRole->id,
                 'name' => $row['name'],
                 'email' => strtolower(trim($row['email'])),
@@ -664,7 +665,7 @@ class VendorController extends Controller
             $created[] = $user;
         }
 
-        AuditLogService::record('vendor.bulk_import', 'Bulk imported ' . count($created) . ' students.', $vendor->id, $company->id, null, null, ['skipped' => count($skipped)], $request);
+        AuditLogService::record('organization.bulk_import', 'Bulk imported ' . count($created) . ' students.', $orgAdmin->id, $company->id, null, null, ['skipped' => count($skipped)], $request);
 
         return response()->json([
             'message' => count($created) . ' student(s) imported, ' . count($skipped) . ' skipped.',
@@ -676,11 +677,16 @@ class VendorController extends Controller
     public function updateUserStatus(Request $request, User $user): JsonResponse
     {
         if ((int) $user->company_id !== (int) $request->user()->company_id) {
-            return response()->json(['message' => 'Forbidden: user belongs to another company.'], 403);
+            return response()->json(['message' => 'Forbidden: user belongs to another organization.'], 403);
         }
 
         if ($user->id === $request->user()->id) {
             return response()->json(['message' => 'Cannot change your own status.'], 422);
+        }
+
+        $user->load('role');
+        if ($user->role?->name !== Role::STUDENT) {
+            return response()->json(['message' => 'Organizations can only manage status for their own Students.'], 403);
         }
 
         $data = $request->validate([
@@ -692,7 +698,7 @@ class VendorController extends Controller
             $user->tokens()->delete();
         }
 
-        AuditLogService::record('vendor.user_status_updated', "Member {$user->email} marked {$data['status']}.", $request->user()->id, $request->user()->company_id, User::class, $user->id, [], $request);
+        AuditLogService::record('organization.user_status_updated', "Member {$user->email} marked {$data['status']}.", $request->user()->id, $request->user()->company_id, User::class, $user->id, [], $request);
 
         return response()->json(['message' => 'Member status updated.', 'user' => $user->load('role')]);
     }
@@ -763,10 +769,6 @@ class VendorController extends Controller
         ]);
 
         $course = Course::findOrFail($data['course_id']);
-        if (! $user->isSuperAdmin() && ! $course->is_public && (int) $course->company_id !== $targetCompanyId) {
-            return response()->json(['message' => 'Forbidden: cannot enable another company private course.'], 403);
-        }
-
         $offering = CompanyCourseOffering::updateOrCreate(
             ['company_id' => $targetCompanyId, 'course_id' => $course->id],
             [
@@ -782,7 +784,7 @@ class VendorController extends Controller
         AuditLogService::record('offering.saved', "Course availability saved for {$course->title}.", $user->id, $targetCompanyId, CompanyCourseOffering::class, $offering->id, [], $request);
 
         return response()->json([
-            'message' => 'Company course availability saved.',
+            'message' => 'Organization course availability saved.',
             'offering' => $offering->load(['course:id,title', 'company:id,company_name']),
         ], 201);
     }
@@ -814,12 +816,12 @@ class VendorController extends Controller
             ->whereHas('role', fn ($q) => $q->where('name', Role::STUDENT))
             ->pluck('id');
 
-        $attendanceSummary = Attendance::whereIn('student_id', $companyStudentIds)
+        $attendanceSummary = Attendance::whereIn('student_id', $companyStudentIds->isEmpty() ? [0] : $companyStudentIds)
             ->selectRaw('status, count(*) as total')
             ->groupBy('status')
             ->pluck('total', 'status');
 
-        $quizAvg = (float) round(QuizAttempt::whereIn('student_id', $companyStudentIds)->avg('percentage') ?? 0, 2);
+        $quizAvg = (float) round(QuizAttempt::whereIn('student_id', $companyStudentIds->isEmpty() ? [0] : $companyStudentIds)->avg('percentage') ?? 0, 2);
 
         return response()->json([
             'courses_performance' => $courses,
@@ -830,7 +832,7 @@ class VendorController extends Controller
             'active_batches' => Batch::whereIn('id', $companyBatchIds)->count(),
             'attendance_summary' => $attendanceSummary,
             'average_quiz_score' => $quizAvg,
-            'pending_assignments_count' => AssignmentSubmission::whereIn('student_id', $companyStudentIds)->where('status', 'submitted')->count(),
+            'pending_assignments_count' => AssignmentSubmission::whereIn('student_id', $companyStudentIds->isEmpty() ? [0] : $companyStudentIds)->where('status', 'submitted')->count(),
         ]);
     }
 
@@ -858,7 +860,7 @@ class VendorController extends Controller
                 ]);
             }
             fclose($out);
-        }, 'company-enrollments-report.csv', ['Content-Type' => 'text/csv']);
+        }, 'organization-enrollments-report.csv', ['Content-Type' => 'text/csv']);
     }
 
     public function auditLogs(Request $request): JsonResponse

@@ -28,8 +28,8 @@ export function TrainersManagementPage() {
   const { user } = useAuth();
   const location = useLocation();
   const isSuperAdmin = user?.role === 'super_admin';
-  const baseApi = isSuperAdmin ? '/super-admin' : '/vendor';
-  const basePath = isSuperAdmin ? '/super-admin' : '/vendor';
+  const baseApi = isSuperAdmin ? '/super-admin' : '/organization';
+  const basePath = isSuperAdmin ? '/super-admin' : '/organization';
 
   const [trainers, setTrainers] = useState([]);
   const [employmentFilter, setEmploymentFilter] = useState('');

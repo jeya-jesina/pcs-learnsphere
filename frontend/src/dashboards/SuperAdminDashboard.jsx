@@ -155,7 +155,7 @@ export function SuperAdminDashboard() {
         key="organizations"
         title="Organizations"
         value={stats.total_companies ?? 0}
-        subtitle={`${stats.active_vendors ?? 0} active · ${stats.suspended_vendors ?? 0} suspended`}
+        subtitle={`${stats.active_organizations ?? 0} active · ${stats.suspended_organizations ?? 0} suspended`}
         icon={Building2}
         delay={idx * 0.04}
         to="/super-admin/companies"
@@ -176,8 +176,8 @@ export function SuperAdminDashboard() {
       <StatCard
         key="pending_authorizations"
         title="Pending Authorizations"
-        value={(stats.pending_vendor_applications ?? 0) + (stats.pending_class_updates ?? 0) + (stats.pending_reallocation_requests ?? 0)}
-        subtitle={`${stats.pending_vendor_applications ?? 0} organizations · ${stats.pending_class_updates ?? 0} class updates`}
+        value={(stats.pending_organization_applications ?? 0) + (stats.pending_class_updates ?? 0) + (stats.pending_reallocation_requests ?? 0)}
+        subtitle={`${stats.pending_organization_applications ?? 0} organizations · ${stats.pending_class_updates ?? 0} class updates`}
         icon={Share2}
         delay={idx * 0.04}
         to="/super-admin/class-updates"
@@ -301,7 +301,7 @@ export function SuperAdminDashboard() {
           <p className="mt-1 text-xs text-slate-500">Approvals required across Organizations, Daily Classes, Leaves & Reallocations</p>
           <div className="mt-5 space-y-3">
             {[
-              { label: 'Organization Applications', val: stats.pending_vendor_applications || 0, tone: 'warning', to: '/super-admin/companies' },
+              { label: 'Organization Applications', val: stats.pending_organization_applications || 0, tone: 'warning', to: '/super-admin/companies' },
               { label: 'Class Completion Updates', val: stats.pending_class_updates || 0, tone: 'blue', to: '/super-admin/class-updates' },
               { label: 'Student Reallocations', val: stats.pending_reallocation_requests || 0, tone: 'danger', to: '/super-admin/reallocation-requests' },
               { label: 'Trainer Leave Requests', val: stats.pending_trainer_leaves || 0, tone: 'slate', to: '/super-admin/batches' },
@@ -354,9 +354,12 @@ export function SuperAdminDashboard() {
                 className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#EDF1FE] p-3.5 transition hover:border-[#4F6BED] hover:bg-[#F8FAFF]"
               >
                 <div>
-                  <p className="text-sm font-bold text-[#11156B]">{comp.company_name}</p>
+                  <p className="text-sm font-bold text-[#11156B]">
+                    {comp.company_name}
+                    {comp.organization_label ? ` (${comp.organization_label})` : ''}
+                  </p>
                   <p className="text-xs text-slate-500">
-                    {comp.vendor_code} · {comp.contact_person} · {comp.company_email}
+                    {comp.organization_code || comp.vendor_code} · {comp.contact_person} · {comp.company_email}
                   </p>
                 </div>
                 <Badge status={comp.status}>{comp.status}</Badge>

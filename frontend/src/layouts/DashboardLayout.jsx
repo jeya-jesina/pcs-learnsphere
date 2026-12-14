@@ -54,15 +54,15 @@ const NAV_BY_ROLE = {
     { label: 'Email Delivery Logs', to: '/super-admin/emails', icon: Mail },
     { label: 'Audit Logs', to: '/super-admin/audit-logs', icon: ShieldCheck },
   ],
-  vendor: [
-    { label: 'Dashboard', to: '/vendor/dashboard', icon: LayoutDashboard },
-    { label: 'Students', to: '/vendor/students', icon: GraduationCap },
-    { label: 'Platform Course Catalog', to: '/vendor/courses', icon: BookOpen },
-    { label: 'Assigned Batches', to: '/vendor/batches', icon: Layers },
-    { label: 'Batch Group Chat', to: '/vendor/discussions', icon: MessageSquare },
-    { label: 'Reports & Certificates', to: '/vendor/reports', icon: BarChart3 },
-    { label: 'Email Delivery Logs', to: '/vendor/emails', icon: Mail },
-    { label: 'Audit Logs', to: '/vendor/audit-logs', icon: ShieldCheck },
+  organization: [
+    { label: 'Dashboard', to: '/organization/dashboard', icon: LayoutDashboard },
+    { label: 'Students', to: '/organization/students', icon: GraduationCap },
+    { label: 'Platform Course Catalog', to: '/organization/courses', icon: BookOpen },
+    { label: 'Assigned Batches', to: '/organization/batches', icon: Layers },
+    { label: 'Batch Group Chat', to: '/organization/discussions', icon: MessageSquare },
+    { label: 'Reports & Certificates', to: '/organization/reports', icon: BarChart3 },
+    { label: 'Email Delivery Logs', to: '/organization/emails', icon: Mail },
+    { label: 'Audit Logs', to: '/organization/audit-logs', icon: ShieldCheck },
   ],
   trainer: [
     { label: 'Dashboard', to: '/trainer/dashboard', icon: LayoutDashboard },
@@ -86,13 +86,13 @@ const NAV_BY_ROLE = {
 
 function getRoleDisplayLabel(user) {
   if (user?.role === 'super_admin') return 'Administration';
-  if (user?.role === 'vendor') return 'Organization';
+  if (user?.role === 'organization') return 'Organization';
   return user?.role_display_name || '';
 }
 
 function getPortalDisplayName(user) {
   if (user?.role === 'super_admin') return 'Administration';
-  if (user?.role === 'vendor') return 'Organization';
+  if (user?.role === 'organization') return 'Organization';
   return user?.role_display_name ? `${user.role_display_name} Portal` : 'Portal';
 }
 
@@ -105,7 +105,7 @@ function getProfileDisplay(user) {
       dropdownSubtitle: 'Administrator',
     };
   }
-  if (user?.role === 'vendor') {
+  if (user?.role === 'organization') {
     const companyName = user?.company?.company_name || user?.name || 'Organization';
     return {
       initials: companyName.slice(0, 2).toUpperCase(),
@@ -173,7 +173,7 @@ function SidebarContent({ user, navItems, collapsed, isMobile, onToggleCollapse,
           )}
         </div>
 
-        {(!collapsed || isMobile) && user?.company && user?.role !== 'super_admin' && user?.role !== 'vendor' && (
+        {(!collapsed || isMobile) && user?.company && user?.role !== 'super_admin' && user?.role !== 'organization' && (
           <div className="mx-3 mt-4 rounded-xl border border-[#E2E7FB] bg-[#F6F8FC] p-3">
             <div className="flex items-center gap-2.5">
               {user.company.company_logo_url ? (
@@ -367,7 +367,7 @@ export function DashboardLayout() {
             >
               <Menu className="h-5 w-5" />
             </button>
-            {user?.role !== 'super_admin' && user?.role !== 'vendor' && (
+            {user?.role !== 'super_admin' && user?.role !== 'organization' && (
               <div className="hidden md:block shrink-0 min-w-0">
                 <p className="truncate text-[11px] font-bold uppercase tracking-wider text-[#4F6BED]">
                   {user?.company?.company_name || 'PCS LearnSphere'}

@@ -58,8 +58,8 @@ export function BatchesPage() {
   const basePath =
     user?.role === 'super_admin'
       ? '/super-admin'
-      : user?.role === 'vendor'
-      ? '/vendor'
+      : user?.role === 'organization'
+      ? '/organization'
       : user?.role === 'trainer'
       ? '/trainer'
       : '/student';
@@ -90,7 +90,7 @@ export function BatchesPage() {
     try {
       const [batchRes, courseRes] = await Promise.all([
         api.get('/batches'),
-        api.get('/courses', { params: user?.role === 'vendor' ? { catalog: 1 } : {} }),
+        api.get('/courses', { params: user?.role === 'organization' ? { catalog: 1 } : {} }),
       ]);
       setBatches(batchRes.data.batches || []);
       const groups = courseRes.data.category_groups || [];
@@ -267,7 +267,7 @@ export function BatchesPage() {
   };
 
   const visibleStudentsForForm = eligibleStudents.filter((s) => {
-    if (user?.role === 'vendor' && Number(s.company_id) !== Number(user.company_id)) {
+    if (user?.role === 'organization' && Number(s.company_id) !== Number(user.company_id)) {
       return false;
     }
     const q = studentSearch.trim().toLowerCase();

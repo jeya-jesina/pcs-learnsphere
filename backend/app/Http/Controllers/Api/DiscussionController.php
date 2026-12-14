@@ -27,7 +27,7 @@ class DiscussionController extends Controller
 
         if ($user->isSuperAdmin()) {
             $rooms = CourseDiscussion::with(['course:id,title,category_id', 'course.category:id,name', 'batch:id,name,batch_code,course_id'])->withCount('messages')->latest()->get();
-        } elseif ($user->isVendor()) {
+        } elseif ($user->isOrganization()) {
             $batchIds = Batch::where('owner_company_id', $user->company_id)
                 ->orWhereHas('participatingCompanies', fn ($q) => $q->where('companies.id', $user->company_id))
                 ->pluck('id');
@@ -362,7 +362,7 @@ class DiscussionController extends Controller
     {
         $user = $request->user()->load('role');
         $isOwner = (int) $message->user_id === (int) $user->id;
-        $isModerator = $user->isSuperAdmin() || $user->isTrainer() || $user->isVendor();
+        $isModerator = $user->isSuperAdmin() || $user->isTrainer() || $user->isOrganization();
 
         if (! $isOwner && ! ($isModerator && $this->canAccessDiscussion($user, $message->discussion))) {
             return response()->json(['message' => 'Forbidden.'], 403);
@@ -492,7 +492,7 @@ class DiscussionController extends Controller
             ->get()
             ->unique('user_id');
 
-        if ($viewer->isVendor()) {
+        if ($viewer->isOrganization()) {
             $enrollments = $enrollments->where('company_id', $viewer->company_id);
         }
 

@@ -44,7 +44,7 @@ class Certificate extends Model
         ];
     }
 
-    public function sharedByVendor(): BelongsTo
+    public function sharedByOrganization(): BelongsTo
     {
         return $this->belongsTo(User::class, 'shared_by_vendor_id');
     }

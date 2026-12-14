@@ -12,6 +12,8 @@ class Company extends Model
 
     protected $fillable = [
         'vendor_code',
+        'organization_number',
+        'organization_code',
         'company_name',
         'company_email',
         'company_logo',
@@ -40,13 +42,23 @@ class Company extends Model
         'certificate_template',
     ];
 
+    protected $appends = [
+        'organization_label',
+    ];
+
     protected function casts(): array
     {
         return [
+            'organization_number' => 'integer',
             'subscription_expiry' => 'datetime',
             'reviewed_at' => 'datetime',
             'certificate_template' => 'array',
         ];
+    }
+
+    public function getOrganizationLabelAttribute(): ?string
+    {
+        return $this->organization_number ? "Organization {$this->organization_number}" : null;
     }
 
     public function reviewer(): \Illuminate\Database\Eloquent\Relations\BelongsTo
@@ -71,7 +83,12 @@ class Company extends Model
 
     public function subscriptions(): HasMany
     {
-        return $this->hasMany(VendorSubscription::class);
+        return $this->hasMany(OrganizationSubscription::class);
+    }
+
+    public function institutions(): HasMany
+    {
+        return $this->hasMany(Institution::class);
     }
 
     public function payments(): HasMany
@@ -102,5 +119,10 @@ class Company extends Model
     public function isOwner(): bool
     {
         return $this->company_type === 'owner';
+    }
+
+    public function isOrganization(): bool
+    {
+        return $this->company_type === 'organization';
     }
 }

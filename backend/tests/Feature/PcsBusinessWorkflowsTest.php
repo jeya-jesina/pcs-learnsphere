@@ -85,8 +85,8 @@ class PcsBusinessWorkflowsTest extends TestCase
             'password' => 'NewStudent@2026',
         ])->assertOk();
 
-        // Student/Trainer/Vendor cannot update password on Profile
-        foreach (['pcsstudent@gmail.com', 'arunpcs@gmail.com', 'vendor@abc.gmail.com'] as $email) {
+        // Student/Trainer/Organization cannot update password on Profile
+        foreach (['pcsstudent@gmail.com', 'arunpcs@gmail.com', 'org@abc.gmail.com'] as $email) {
             $u = User::where('email', $email)->firstOrFail();
             Sanctum::actingAs($u);
             $this->putJson('/api/auth/password', [
@@ -97,14 +97,14 @@ class PcsBusinessWorkflowsTest extends TestCase
         }
     }
 
-    public function test_vendor_application_rejection_and_student_credential_resend(): void
+    public function test_organization_application_rejection_and_student_credential_resend(): void
     {
         Mail::fake();
         Storage::fake('local');
 
         $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
 
-        $appRes = $this->post('/api/auth/register-vendor', [
+        $appRes = $this->post('/api/auth/register-organization', [
             'company_name' => 'Incomplete Docs Institute',
             'organization_type' => 'College',
             'company_email' => 'hod@incompletedocs.edu',
@@ -121,7 +121,7 @@ class PcsBusinessWorkflowsTest extends TestCase
         $companyId = $appRes->json('application.id');
 
         Sanctum::actingAs($superAdmin);
-        $this->postJson("/api/super-admin/vendor-applications/{$companyId}/reject", [
+        $this->postJson("/api/super-admin/organization-applications/{$companyId}/reject", [
             'rejection_reason' => 'Uploaded document signature unclear.',
         ])->assertOk()
             ->assertJsonPath('company.status', 'rejected')
@@ -129,12 +129,12 @@ class PcsBusinessWorkflowsTest extends TestCase
 
         Mail::assertSent(PlatformNotificationMail::class, fn (PlatformNotificationMail $m) => $m->hasTo('hod@incompletedocs.edu'));
 
-        // Vendor Student Credential Resend never exposes password hash & sends setup email
-        $abcVendor = User::where('email', 'vendor@abc.gmail.com')->firstOrFail();
+        // Organization Student Credential Resend never exposes password hash & sends setup email
+        $abcOrg = User::where('email', 'org@abc.gmail.com')->firstOrFail();
         $abcStudent = User::where('email', 'abcstudent@gmail.com')->firstOrFail();
-        Sanctum::actingAs($abcVendor);
+        Sanctum::actingAs($abcOrg);
 
-        $resendRes = $this->postJson("/api/vendor/users/{$abcStudent->id}/resend-credentials")
+        $resendRes = $this->postJson("/api/organization/users/{$abcStudent->id}/resend-credentials")
             ->assertOk()
             ->assertJsonPath('email_delivery.sent', true);
 

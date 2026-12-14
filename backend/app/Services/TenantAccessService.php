@@ -14,7 +14,6 @@ use App\Models\Notification;
 use App\Models\Role;
 use App\Models\TrainerAssignment;
 use App\Models\User;
-use App\Models\VendorSubscription;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -188,7 +187,7 @@ class TenantAccessService
             return true;
         }
 
-        if ($user->isVendor()) {
+        if ($user->isOrganization()) {
             if ((int) $course->company_id === (int) $user->company_id) {
                 return true;
             }
@@ -255,7 +254,7 @@ class TenantAccessService
             return true;
         }
 
-        if ($user->isVendor()) {
+        if ($user->isOrganization()) {
             return (int) $batch->owner_company_id === (int) $user->company_id
                 || $batch->participatingCompanies()->where('companies.id', $user->company_id)->exists()
                 || Enrollment::where('batch_id', $batch->id)->where('company_id', $user->company_id)->exists();
@@ -289,13 +288,13 @@ class TenantAccessService
         return false;
     }
 
-    public static function isVendorCompany(?Company $company, ?int $companyId = null): bool
+    public static function isOrganizationCompany(?Company $company, ?int $companyId = null): bool
     {
         if ($company) {
-            return $company->company_type === 'vendor';
+            return $company->company_type === 'organization';
         }
         if ($companyId) {
-            return Company::where('id', $companyId)->where('company_type', 'vendor')->exists();
+            return Company::where('id', $companyId)->where('company_type', 'organization')->exists();
         }
         return false;
     }
@@ -303,12 +302,12 @@ class TenantAccessService
     /**
      * Enforce backend student privacy rules:
      * - Trainers see ONLY Student ID (user_code) and Name (no email, phone, or private info).
-     * - Super Admin sees Vendor Students' ID, Name, College, Course, Degree, Purpose,
-     *   but MUST NOT see Vendor Students' Email or Mobile Number.
+     * - Super Admin sees Organization Students' ID, Name, College, Course, Degree, Purpose,
+     *   but MUST NOT see Organization Students' Email or Mobile Number.
      */
     public static function sanitizeStudentForViewer(User $student, User $viewer): array
     {
-        $student->loadMissing(['company:id,vendor_code,company_name,company_type', 'course:id,title,course_code', 'role:id,name,display_name', 'institution:id,institution_code,name,institution_type']);
+        $student->loadMissing(['company:id,vendor_code,organization_number,organization_code,company_name,company_type', 'course:id,title,course_code', 'role:id,name,display_name', 'institution:id,institution_code,name,institution_type']);
 
         if ($viewer->isTrainer()) {
             return [
@@ -325,7 +324,7 @@ class TenantAccessService
         $data['has_course_certificate'] = (bool) $student->course_certificate_path;
         $data['is_trainer_allocated'] = $student->isTrainerAllocated();
 
-        if ($viewer->isSuperAdmin() && $student->role?->name === Role::STUDENT && self::isVendorCompany($student->company, $student->company_id)) {
+        if ($viewer->isSuperAdmin() && $student->role?->name === Role::STUDENT && self::isOrganizationCompany($student->company, $student->company_id)) {
             unset($data['email'], $data['phone']);
         }
 
@@ -427,7 +426,7 @@ class TenantAccessService
     /**
      * Subscriptions and plan quota limits are removed.
      */
-    public static function checkVendorQuota(Company $company, string $resource): ?string
+    public static function checkOrganizationQuota(Company $company, string $resource): ?string
     {
         return null;
     }

@@ -58,7 +58,7 @@ class LearningActivityController extends Controller
             'company:id,company_name',
         ]);
 
-        if ($user->isVendor()) {
+        if ($user->isOrganization()) {
             $batchIds = Batch::where('owner_company_id', $user->company_id)
                 ->orWhereHas('participatingCompanies', fn ($q) => $q->where('companies.id', $user->company_id))
                 ->pluck('id');
@@ -748,7 +748,7 @@ class LearningActivityController extends Controller
 
         if ($user->isTrainer()) {
             $query->where(fn ($q) => $q->where('trainer_id', $user->id)->orWhereIn('batch_id', TenantAccessService::trainerBatchIds($user)));
-        } elseif ($user->isVendor()) {
+        } elseif ($user->isOrganization()) {
             $batchIds = Batch::where('owner_company_id', $user->company_id)
                 ->orWhereHas('participatingCompanies', fn ($q) => $q->where('companies.id', $user->company_id))
                 ->pluck('id');
@@ -1129,7 +1129,7 @@ class LearningActivityController extends Controller
             'liveClass:id,title,scheduled_at,status',
         ]);
 
-        if ($user->isVendor()) {
+        if ($user->isOrganization()) {
             $query->where('company_id', $user->company_id);
         } elseif ($user->isTrainer()) {
             $query->whereIn('batch_id', TenantAccessService::trainerBatchIds($user));
@@ -1157,8 +1157,11 @@ class LearningActivityController extends Controller
         $user = $request->user()->load('role');
         $query = Assignment::with(['course:id,title', 'trainer:id,name', 'submissions.student:id,user_code,name,company_id', 'submissions.student.role:id,name', 'submissions.student.company:id,company_type']);
 
-        if ($user->isVendor()) {
-            $query->where('company_id', $user->company_id);
+        if ($user->isOrganization()) {
+            $batchIds = Batch::where('owner_company_id', $user->company_id)
+                ->orWhereHas('participatingCompanies', fn ($q) => $q->where('companies.id', $user->company_id))
+                ->pluck('id');
+            $query->where(fn ($q) => $q->where('company_id', $user->company_id)->orWhereIn('batch_id', $batchIds));
         } elseif ($user->isTrainer()) {
             $courseIds = TenantAccessService::trainerCourseIds($user);
             $query->whereIn('course_id', $courseIds);
@@ -1174,6 +1177,9 @@ class LearningActivityController extends Controller
             if ($user->isStudent()) {
                 $mySubmission = $assignment->submissions->firstWhere('student_id', $user->id);
                 $assignment->unsetRelation('submissions');
+            } elseif ($user->isOrganization()) {
+                $filteredSubs = $assignment->submissions->filter(fn ($s) => (int) ($s->company_id ?? $s->student?->company_id) === (int) $user->company_id)->values();
+                $assignment->setRelation('submissions', $filteredSubs);
             }
             return [
                 ...$assignment->toArray(),
@@ -1318,8 +1324,11 @@ class LearningActivityController extends Controller
         $user = $request->user()->load('role');
         $query = Quiz::with(['course:id,title', 'batch:id,name,batch_code', 'questions']);
 
-        if ($user->isVendor()) {
-            $query->where('company_id', $user->company_id);
+        if ($user->isOrganization()) {
+            $batchIds = Batch::where('owner_company_id', $user->company_id)
+                ->orWhereHas('participatingCompanies', fn ($q) => $q->where('companies.id', $user->company_id))
+                ->pluck('id');
+            $query->where(fn ($q) => $q->where('company_id', $user->company_id)->orWhereIn('batch_id', $batchIds));
         } elseif ($user->isTrainer()) {
             $query->whereIn('course_id', TenantAccessService::trainerCourseIds($user));
         } elseif ($user->isStudent()) {
@@ -1609,8 +1618,11 @@ class LearningActivityController extends Controller
             'user.company:id,company_name,company_type',
         ]);
 
-        if ($user->isVendor()) {
-            $query->where('company_id', $user->company_id);
+        if ($user->isOrganization()) {
+            $batchIds = Batch::where('owner_company_id', $user->company_id)
+                ->orWhereHas('participatingCompanies', fn ($q) => $q->where('companies.id', $user->company_id))
+                ->pluck('id');
+            $query->where(fn ($q) => $q->where('company_id', $user->company_id)->orWhereIn('batch_id', $batchIds));
         } elseif ($user->isTrainer()) {
             $query->whereIn('course_id', TenantAccessService::trainerCourseIds($user));
         } elseif ($user->isStudent()) {
@@ -1632,7 +1644,7 @@ class LearningActivityController extends Controller
     {
         $user = $request->user()->load('role');
         $allowed = $user->isSuperAdmin()
-            || ($user->isVendor() && (int) $certificate->company_id === (int) $user->company_id)
+            || ($user->isOrganization() && (int) $certificate->company_id === (int) $user->company_id)
             || ($user->isTrainer() && TenantAccessService::trainerCourseIds($user)->contains($certificate->course_id))
             || ((int) $certificate->user_id === (int) $user->id && (bool) $certificate->released_to_student);
 
@@ -1692,7 +1704,7 @@ class LearningActivityController extends Controller
     public function revokeCertificate(Request $request, Certificate $certificate): JsonResponse
     {
         $user = $request->user()->load('role');
-        if (! $user->isSuperAdmin() && ! ($user->isVendor() && (int) $certificate->company_id === (int) $user->company_id)) {
+        if (! $user->isSuperAdmin() && ! ($user->isOrganization() && (int) $certificate->company_id === (int) $user->company_id)) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 

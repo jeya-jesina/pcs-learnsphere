@@ -22,16 +22,16 @@ class StudentAcademicFieldsTest extends TestCase
         $this->seed(DemoDataSeeder::class);
     }
 
-    public function test_vendor_creates_views_and_edits_student_with_required_fields(): void
+    public function test_organization_creates_views_and_edits_student_with_required_fields(): void
     {
         Mail::fake();
 
-        $abcVendor = User::where('email', 'vendor@abc.gmail.com')->firstOrFail();
+        $abcOrg = User::where('email', 'org@abc.gmail.com')->firstOrFail();
         $course = Course::firstOrFail();
-        Sanctum::actingAs($abcVendor);
+        Sanctum::actingAs($abcOrg);
 
         // Missing required fields must fail validation
-        $this->postJson('/api/vendor/users', [
+        $this->postJson('/api/organization/users', [
             'role' => 'student',
             'name' => 'Incomplete Student',
             'email' => 'incomplete@abc.gmail.com',
@@ -39,7 +39,7 @@ class StudentAcademicFieldsTest extends TestCase
             ->assertJsonValidationErrors(['phone', 'college_name', 'degree', 'course_id', 'purpose_of_joining']);
 
         // Invalid phone and purpose_of_joining must fail validation
-        $this->postJson('/api/vendor/users', [
+        $this->postJson('/api/organization/users', [
             'role' => 'student',
             'name' => 'Invalid Fields Student',
             'college_name' => 'Anna University',
@@ -52,7 +52,7 @@ class StudentAcademicFieldsTest extends TestCase
             ->assertJsonValidationErrors(['phone', 'purpose_of_joining']);
 
         // Valid creation succeeds, generates STD- code, persists all fields, and sends email
-        $createRes = $this->postJson('/api/vendor/users', [
+        $createRes = $this->postJson('/api/organization/users', [
             'role' => 'student',
             'name' => 'Kavya Subramanian',
             'college_name' => 'SSN College of Engineering',
@@ -89,20 +89,20 @@ class StudentAcademicFieldsTest extends TestCase
         ]);
 
         // Student list and details endpoints return the new fields
-        $listRes = $this->getJson('/api/vendor/users?role=student')->assertOk();
+        $listRes = $this->getJson('/api/organization/users?role=student')->assertOk();
         $listed = collect($listRes->json('users'))->firstWhere('id', $studentId);
         $this->assertSame('SSN College of Engineering', $listed['college_name']);
         $this->assertSame('B.Tech Information Technology', $listed['degree']);
         $this->assertSame('Internship', $listed['purpose_of_joining']);
 
-        $this->getJson("/api/vendor/users/{$studentId}")
+        $this->getJson("/api/organization/users/{$studentId}")
             ->assertOk()
             ->assertJsonPath('user.college_name', 'SSN College of Engineering')
             ->assertJsonPath('user.degree', 'B.Tech Information Technology')
             ->assertJsonPath('user.purpose_of_joining', 'Internship');
 
-        // Authorized vendor can edit student fields
-        $this->putJson("/api/vendor/users/{$studentId}", [
+        // Authorized organization can edit student fields
+        $this->putJson("/api/organization/users/{$studentId}", [
             'name' => 'Kavya S.',
             'college_name' => 'MIT Campus, Anna University',
             'email' => 'kavya.s@abc.gmail.com',
@@ -117,7 +117,7 @@ class StudentAcademicFieldsTest extends TestCase
             ->assertJsonPath('user.degree', 'M.E. Software Engineering')
             ->assertJsonPath('user.purpose_of_joining', 'Project');
 
-        // Super Admin privacy enforcement: sees Vendor Student ID/Name/College/Course/Degree/Purpose, NOT email or phone
+        // Super Admin privacy enforcement: sees Organization Student ID/Name/College/Course/Degree/Purpose, NOT email or phone
         $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
         Sanctum::actingAs($superAdmin);
         $this->getJson("/api/super-admin/users/{$studentId}")
@@ -127,10 +127,10 @@ class StudentAcademicFieldsTest extends TestCase
             ->assertJsonPath('user.email', null)
             ->assertJsonPath('user.phone', null);
 
-        // Another vendor cannot edit this student
-        $xyzVendor = User::where('email', 'vendor@xyz.gmail.com')->firstOrFail();
-        Sanctum::actingAs($xyzVendor);
-        $this->putJson("/api/vendor/users/{$studentId}", [
+        // Another organization cannot edit this student
+        $xyzOrg = User::where('email', 'org@xyz.gmail.com')->firstOrFail();
+        Sanctum::actingAs($xyzOrg);
+        $this->putJson("/api/organization/users/{$studentId}", [
             'name' => 'Unauthorized Edit',
             'college_name' => 'Other College',
             'email' => 'kavya.s@abc.gmail.com',

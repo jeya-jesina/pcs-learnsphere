@@ -5,8 +5,10 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-class VendorSubscription extends Model
+class OrganizationSubscription extends Model
 {
+    protected $table = 'vendor_subscriptions';
+
     protected $fillable = [
         'company_id',
         'subscription_plan_id',

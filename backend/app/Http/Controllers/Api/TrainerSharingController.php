@@ -56,7 +56,7 @@ class TrainerSharingController extends Controller
         }
 
         $query = User::with([
-            'company:id,company_name,company_type,vendor_code',
+            'company:id,company_name,company_type,organization_number,organization_code,vendor_code',
             'taughtCourses:id,title,course_code',
             'trainerAvailabilities' => fn ($q) => $q->where('status', 'available')->orderBy('available_from'),
         ])
@@ -74,7 +74,7 @@ class TrainerSharingController extends Controller
                     ->orWhere('job_title', 'like', "%{$skill}%");
             }));
 
-        if (! $request->boolean('include_own') && $user->isVendor()) {
+        if (! $request->boolean('include_own') && $user->isOrganization()) {
             $query->where('company_id', '!=', $user->company_id);
         }
 
@@ -88,8 +88,8 @@ class TrainerSharingController extends Controller
         $user = $request->user()->load('role');
 
         $query = TrainerRequest::with([
-            'company:id,company_name,company_email,vendor_code',
-            'providerCompany:id,company_name,company_email,vendor_code',
+            'company:id,company_name,company_email,organization_number,organization_code,vendor_code',
+            'providerCompany:id,company_name,company_email,organization_number,organization_code,vendor_code',
             'requester:id,name,email',
             'requestedTrainer:id,user_code,name,email,expertise',
             'course:id,title,course_code,duration',
@@ -98,7 +98,7 @@ class TrainerSharingController extends Controller
             'assignment.batch:id,name,batch_code,schedule_summary',
         ]);
 
-        if ($user->isVendor()) {
+        if ($user->isOrganization()) {
             $query->where(function ($q) use ($user) {
                 $q->where('company_id', $user->company_id)
                     ->orWhere('provider_company_id', $user->company_id);
@@ -113,7 +113,7 @@ class TrainerSharingController extends Controller
     public function storeRequest(Request $request): JsonResponse
     {
         $user = $request->user()->load(['role', 'company']);
-        if (! $user->hasRole(Role::VENDOR, Role::SUPER_ADMIN)) {
+        if (! $user->hasRole(Role::ORGANIZATION, Role::SUPER_ADMIN)) {
             return response()->json(['message' => 'Only admins can submit trainer allocation requests.'], 403);
         }
 
@@ -181,7 +181,7 @@ class TrainerSharingController extends Controller
             'status' => 'pending',
         ]);
 
-        // Notify Provider Admin (either PCS Super Admin or Target Vendor Admin)
+        // Notify Provider Admin (either PCS Super Admin or Target Organization Admin)
         $provider = Company::find($providerCompanyId);
         if ($provider && $provider->isOwner()) {
             TenantAccessService::notifySuperAdmins(
@@ -192,7 +192,7 @@ class TrainerSharingController extends Controller
             );
         } elseif ($provider) {
             User::where('company_id', $provider->id)
-                ->whereHas('role', fn ($q) => $q->where('name', Role::VENDOR))
+                ->whereHas('role', fn ($q) => $q->where('name', Role::ORGANIZATION))
                 ->get()
                 ->each(function (User $providerAdmin) use ($user, $skillArea, $provider) {
                     TenantAccessService::notify(
@@ -200,7 +200,7 @@ class TrainerSharingController extends Controller
                         'Incoming Trainer Allocation Request',
                         "{$user->company->company_name} requested a trainer from your organization for {$skillArea}.",
                         'trainer_request',
-                        '/vendor/trainer-requests',
+                        '/organization/trainer-requests',
                         $provider->id,
                         true
                     );
@@ -219,7 +219,7 @@ class TrainerSharingController extends Controller
     {
         $reviewer = $request->user()->load('role');
         $isProviderAdmin = $reviewer->isSuperAdmin()
-            || ($reviewer->isVendor() && (int) $trainerRequest->provider_company_id === (int) $reviewer->company_id);
+            || ($reviewer->isOrganization() && (int) $trainerRequest->provider_company_id === (int) $reviewer->company_id);
 
         if (! $isProviderAdmin) {
             return response()->json(['message' => 'Forbidden: only the trainer provider organization admin can review this request.'], 403);
@@ -391,7 +391,7 @@ class TrainerSharingController extends Controller
             'Trainer Request ' . ($assignment ? 'Confirmed & Assigned' : ucfirst($data['status'])),
             "Your request for {$trainerRequest->skill_area} was " . ($assignment ? "assigned to {$assignment->trainer->name}" : $data['status']) . '.',
             $data['status'] === 'rejected' ? 'warning' : 'success',
-            '/vendor/trainer-requests',
+            '/organization/trainer-requests',
             $trainerRequest->company_id,
             true
         );
@@ -438,7 +438,7 @@ class TrainerSharingController extends Controller
             'trainerRequest:id,skill_area,student_count',
         ]);
 
-        if ($user->isVendor()) {
+        if ($user->isOrganization()) {
             $query->where(function ($q) use ($user) {
                 $q->where('company_id', $user->company_id)
                     ->orWhere('trainer_company_id', $user->company_id);
@@ -484,7 +484,7 @@ class TrainerSharingController extends Controller
         }
 
         if (! $admin->isSuperAdmin() && (int) $trainer->company_id !== (int) $admin->company_id) {
-            return response()->json(['message' => 'Forbidden: vendor admins can only allocate their own trainers.'], 403);
+            return response()->json(['message' => 'Forbidden: organization admins can only allocate their own trainers.'], 403);
         }
 
         $targetCompany = Company::findOrFail($data['company_id']);
@@ -562,7 +562,7 @@ class TrainerSharingController extends Controller
                     'Trainer Request Confirmed & Assigned',
                     "Trainer {$trainer->name} ({$trainer->user_code}) has been assigned for {$req->skill_area}.",
                     'success',
-                    '/vendor/trainer-requests',
+                    '/organization/trainer-requests',
                     $targetCompany->id,
                     true
                 );
@@ -599,7 +599,7 @@ class TrainerSharingController extends Controller
         $user = $request->user()->load('role');
         $allowed = $user->isSuperAdmin()
             || ($user->isTrainer() && (int) $assignment->trainer_id === (int) $user->id)
-            || ($user->isVendor() && in_array((int) $user->company_id, [(int) $assignment->company_id, (int) $assignment->trainer_company_id], true));
+            || ($user->isOrganization() && in_array((int) $user->company_id, [(int) $assignment->company_id, (int) $assignment->trainer_company_id], true));
 
         if (! $allowed) {
             return response()->json(['message' => 'Forbidden.'], 403);
@@ -622,7 +622,7 @@ class TrainerSharingController extends Controller
 
         if ($user->isTrainer()) {
             $query->where('trainer_id', $user->id);
-        } elseif ($user->isVendor()) {
+        } elseif ($user->isOrganization()) {
             $query->where('company_id', $user->company_id);
         } elseif (! $user->isSuperAdmin()) {
             return response()->json(['message' => 'Forbidden.'], 403);

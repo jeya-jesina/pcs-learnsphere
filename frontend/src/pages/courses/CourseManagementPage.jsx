@@ -94,8 +94,8 @@ export function CourseManagementPage() {
   const courseBasePath =
     user?.role === 'super_admin'
       ? '/super-admin/courses'
-      : user?.role === 'vendor'
-      ? '/vendor/courses'
+      : user?.role === 'organization'
+      ? '/organization/courses'
       : user?.role === 'trainer'
       ? '/trainer/courses'
       : '/student/courses';
@@ -127,7 +127,7 @@ export function CourseManagementPage() {
     <div className="space-y-6">
       <PageHeader
         breadcrumbs={[{ label: 'Dashboard', to: '/' }, { label: canCreateCourse ? 'Course Management' : 'Course Catalog' }]}
-        title={canCreateCourse ? 'Course & Curriculum Management' : user?.role === 'vendor' ? 'Platform Course Catalog' : 'Assigned Courses'}
+        title={canCreateCourse ? 'Course & Curriculum Management' : user?.role === 'organization' ? 'Platform Course Catalog' : 'Assigned Courses'}
         subtitle={
           canCreateCourse
             ? 'Create courses with multiple modules, select a category, and auto-split Excel/CSV daily lesson plans.'

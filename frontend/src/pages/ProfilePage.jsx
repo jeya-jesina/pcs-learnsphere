@@ -14,7 +14,7 @@ import { getApiErrorMessage } from '../utils/formatters';
 export function ProfilePage() {
   const { user, refreshMe } = useAuth();
   const isSuperAdmin = user?.role === 'super_admin';
-  const isVendor = user?.role === 'vendor';
+  const isOrganization = user?.role === 'organization';
 
   const [profile, setProfile] = useState({
     name: user?.name || '',
@@ -100,7 +100,7 @@ export function ProfilePage() {
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card className={`p-6 ${isVendor ? 'lg:col-span-3' : 'lg:col-span-2'}`}>
+        <Card className={`p-6 ${isOrganization ? 'lg:col-span-3' : 'lg:col-span-2'}`}>
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               {avatarPreview ? (
@@ -162,7 +162,7 @@ export function ProfilePage() {
           </form>
         </Card>
 
-        {!isVendor && (
+        {!isOrganization && (
           <Card className="p-6 space-y-3 h-fit">
             <div className="flex items-center gap-2 text-[#11156B]">
               <KeyRound className="h-5 w-5 text-[#2638A8]" />

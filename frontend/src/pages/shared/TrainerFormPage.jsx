@@ -31,8 +31,8 @@ export function TrainerFormPage() {
   const { userId } = useParams();
   const isEdit = Boolean(userId);
   const isSuperAdmin = user?.role === 'super_admin';
-  const baseApi = isSuperAdmin ? '/super-admin' : '/vendor';
-  const basePath = isSuperAdmin ? '/super-admin' : '/vendor';
+  const baseApi = isSuperAdmin ? '/super-admin' : '/organization';
+  const basePath = isSuperAdmin ? '/super-admin' : '/organization';
 
   const [existingTrainer, setExistingTrainer] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);

@@ -32,14 +32,15 @@ class CertificateCustomizationTest extends TestCase
         Storage::fake('local');
         Storage::fake('public');
 
-        $vendorRole = Role::where('name', Role::VENDOR)->firstOrFail();
+        $organizationRole = Role::where('name', Role::ORGANIZATION)->firstOrFail();
         $studentRole = Role::where('name', Role::STUDENT)->firstOrFail();
 
         $company = Company::create([
-            'vendor_code' => 'VND-CERT-01',
+            'organization_number' => 101,
+            'organization_code' => 'ORG-CERT-01',
             'company_name' => 'Apex University',
             'company_email' => 'cert@apex.test',
-            'company_type' => 'vendor',
+            'company_type' => 'organization',
             'subscription_status' => 'active',
             'status' => 'active',
             'contact_person' => 'Dr. Meera',
@@ -47,10 +48,10 @@ class CertificateCustomizationTest extends TestCase
             'address' => 'Chennai',
         ]);
 
-        $vendor = User::create([
-            'user_code' => 'VND-CERT-01-ADM',
+        $orgAdmin = User::create([
+            'user_code' => 'ORG-CERT-01-ADM',
             'company_id' => $company->id,
-            'role_id' => $vendorRole->id,
+            'role_id' => $organizationRole->id,
             'name' => 'Dr. Meera',
             'email' => 'cert@apex.test',
             'password' => Hash::make('Secret@123'),
@@ -96,14 +97,14 @@ class CertificateCustomizationTest extends TestCase
         $this->assertStringContainsString('CERTIFICATE OF COURSE COMPLETION', $defaultPdf);
         $this->assertStringContainsString('Director, Pavitha Consultancy Services', $defaultPdf);
 
-        Sanctum::actingAs($vendor);
+        Sanctum::actingAs($orgAdmin);
 
-        $this->getJson('/api/vendor/certificate-template')
+        $this->getJson('/api/organization/certificate-template')
             ->assertOk()
             ->assertJsonPath('certificate_template.enabled', false);
 
         // Customize optional fields
-        $this->putJson('/api/vendor/certificate-template', [
+        $this->putJson('/api/organization/certificate-template', [
             'enabled' => true,
             'issuer_name' => 'Apex University Academy',
             'title' => 'Certificate of Excellence',
@@ -127,8 +128,8 @@ class CertificateCustomizationTest extends TestCase
             ->assertOk()
             ->assertJsonPath('certificates.0.company.certificate_template.title', 'Certificate of Excellence');
 
-        // Custom Company Certificate mode with custom background and logo upload via POST
-        $postRes = $this->post('/api/vendor/certificate-template', [
+        // Custom Organization Certificate mode with custom background and logo upload via POST
+        $postRes = $this->post('/api/organization/certificate-template', [
             'enabled' => '1',
             'mode' => 'custom',
             'issuer_name' => 'Apex Branded Corp',
@@ -150,7 +151,7 @@ class CertificateCustomizationTest extends TestCase
         $this->assertStringNotContainsString('Pavitha Consultancy Services', $customModePdf);
 
         // Reset back to default
-        $this->deleteJson('/api/vendor/certificate-template')
+        $this->deleteJson('/api/organization/certificate-template')
             ->assertOk()
             ->assertJsonPath('certificate_template', null);
 

@@ -262,8 +262,8 @@ export function CategoryCurriculumPage() {
         const prefix =
           user?.role === 'super_admin'
             ? '/super-admin/categories'
-            : user?.role === 'vendor'
-            ? '/vendor/categories'
+            : user?.role === 'organization'
+            ? '/organization/categories'
             : user?.role === 'trainer'
             ? '/trainer/categories'
             : '/student/categories';
@@ -414,8 +414,8 @@ export function CategoryCurriculumPage() {
   const listRoute =
     user?.role === 'super_admin'
       ? '/super-admin/courses'
-      : user?.role === 'vendor'
-      ? '/vendor/courses'
+      : user?.role === 'organization'
+      ? '/organization/courses'
       : user?.role === 'trainer'
       ? '/trainer/courses'
       : '/student/courses';
@@ -423,8 +423,8 @@ export function CategoryCurriculumPage() {
   const discussionsRoute =
     user?.role === 'super_admin'
       ? '/super-admin/discussions'
-      : user?.role === 'vendor'
-      ? '/vendor/discussions'
+      : user?.role === 'organization'
+      ? '/organization/discussions'
       : user?.role === 'trainer'
       ? '/trainer/discussions'
       : '/student/discussions';

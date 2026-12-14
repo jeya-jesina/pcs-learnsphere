@@ -24,16 +24,17 @@ class GlobalSearchTest extends TestCase
     public function test_global_search_returns_role_scoped_results(): void
     {
         $superAdminRole = Role::where('name', Role::SUPER_ADMIN)->firstOrFail();
-        $vendorRole = Role::where('name', Role::VENDOR)->firstOrFail();
+        $organizationRole = Role::where('name', Role::ORGANIZATION)->firstOrFail();
         $studentRole = Role::where('name', Role::STUDENT)->firstOrFail();
 
         $superAdmin = User::where('role_id', $superAdminRole->id)->firstOrFail();
 
         $companyA = Company::create([
-            'vendor_code' => 'VND-SRCH-A',
+            'organization_number' => 101,
+            'organization_code' => 'ORG-SRCH-A',
             'company_name' => 'Alpha Tech Corp',
             'company_email' => 'alpha@corp.test',
-            'company_type' => 'vendor',
+            'company_type' => 'organization',
             'subscription_status' => 'active',
             'status' => 'active',
             'contact_person' => 'Alice',
@@ -42,10 +43,11 @@ class GlobalSearchTest extends TestCase
         ]);
 
         $companyB = Company::create([
-            'vendor_code' => 'VND-SRCH-B',
+            'organization_number' => 102,
+            'organization_code' => 'ORG-SRCH-B',
             'company_name' => 'Beta Systems Ltd',
             'company_email' => 'beta@corp.test',
-            'company_type' => 'vendor',
+            'company_type' => 'organization',
             'subscription_status' => 'active',
             'status' => 'active',
             'contact_person' => 'Bob',
@@ -53,12 +55,12 @@ class GlobalSearchTest extends TestCase
             'address' => 'Coimbatore',
         ]);
 
-        $vendorA = User::create([
-            'user_code' => 'VND-A-01',
+        $orgAdminA = User::create([
+            'user_code' => 'ORG-A-01',
             'company_id' => $companyA->id,
-            'role_id' => $vendorRole->id,
-            'name' => 'Vendor Alpha',
-            'email' => 'vendora@corp.test',
+            'role_id' => $organizationRole->id,
+            'name' => 'Organization Alpha',
+            'email' => 'orga@corp.test',
             'password' => Hash::make('Secret@123'),
             'status' => 'active',
             'must_change_password' => false,
@@ -95,8 +97,8 @@ class GlobalSearchTest extends TestCase
                 'title' => 'Rahul SecretBeta',
             ]);
 
-        // Vendor A sees its own student, never Vendor B's student
-        Sanctum::actingAs($vendorA);
+        // Organization A sees its own student, never Organization B's student
+        Sanctum::actingAs($orgAdminA);
         $this->getJson('/api/search?q=AlphaLearner')
             ->assertOk()
             ->assertJsonFragment([

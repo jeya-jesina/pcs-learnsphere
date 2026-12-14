@@ -20,11 +20,11 @@ const EXTRA_PAGES_BY_ROLE = {
     { label: 'Create Course', to: '/super-admin/courses/new', keywords: 'new course add curriculum category' },
     { label: 'Add Trainer', to: '/super-admin/trainers/new', keywords: 'new trainer instructor mentor' },
     { label: 'Add Institution / College', to: '/super-admin/institutions/new', keywords: 'new college institute' },
-    { label: 'Companies & Organizations', to: '/super-admin/companies', keywords: 'vendor organizations companies' },
+    { label: 'Companies & Organizations', to: '/super-admin/companies', keywords: 'organizations companies' },
   ],
-  vendor: [
-    { label: 'Customize Certificate', to: '/vendor/certificates/customize', keywords: 'certificate design template logo branding' },
-    { label: 'Add Student', to: '/vendor/students/new', keywords: 'new learner enroll student' },
+  organization: [
+    { label: 'Customize Certificate', to: '/organization/certificates/customize', keywords: 'certificate design template logo branding' },
+    { label: 'Add Student', to: '/organization/students/new', keywords: 'new learner enroll student' },
   ],
   trainer: [
     { label: 'Quizzes', to: '/trainer/quizzes', keywords: 'assessments test quiz questions' },
@@ -44,7 +44,7 @@ const CATEGORY_ICON_MAP = {
 
 const SEARCH_PLACEHOLDER_BY_ROLE = {
   super_admin: 'Search courses, batches, trainers, students, institutions...',
-  vendor: 'Search students, courses, batches, or pages...',
+  organization: 'Search students, courses, batches, or pages...',
   trainer: 'Search assigned courses, batches, or pages...',
   student: 'Search my batches, courses, or pages...',
 };

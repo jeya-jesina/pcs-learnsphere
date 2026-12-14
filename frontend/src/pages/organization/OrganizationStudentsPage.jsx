@@ -15,7 +15,7 @@ import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
 import { getApiErrorMessage } from '../../utils/formatters';
 
-export function VendorStudentsPage({ initialMode = 'list' }) {
+export function OrganizationStudentsPage({ initialMode = 'list' }) {
   const navigate = useNavigate();
   const { userId: editRouteUserId } = useParams();
 
@@ -59,7 +59,7 @@ export function VendorStudentsPage({ initialMode = 'list' }) {
     setError(null);
     try {
       const [usersRes, coursesRes] = await Promise.all([
-        api.get('/vendor/users', { params: { role: 'student' } }),
+        api.get('/organization/users', { params: { role: 'student' } }),
         api.get('/courses', { params: { catalog: 1 } }),
       ]);
       const list = (usersRes.data.users || []).filter((u) => u.role?.name === 'student');
@@ -118,7 +118,7 @@ export function VendorStudentsPage({ initialMode = 'list' }) {
   const closeModal = () => {
     setModalOpen(false);
     setFormErrors({});
-    if (initialMode !== 'list') navigate('/vendor/students');
+    if (initialMode !== 'list') navigate('/organization/students');
   };
 
   const openCreate = () => {
@@ -184,10 +184,10 @@ export function VendorStudentsPage({ initialMode = 'list' }) {
       };
 
       if (editingStudent) {
-        const { data } = await api.put(`/vendor/users/${editingStudent.id}`, payload);
+        const { data } = await api.put(`/organization/users/${editingStudent.id}`, payload);
         toast.success(data.message);
       } else {
-        const { data } = await api.post('/vendor/users', payload);
+        const { data } = await api.post('/organization/users', payload);
         if (data.email_delivery?.sent) {
           toast.success(data.message);
           setEmailAlert(null);
@@ -223,7 +223,7 @@ export function VendorStudentsPage({ initialMode = 'list' }) {
   const handleResendCredentials = async (student) => {
     setResendingId(student.id);
     try {
-      const { data } = await api.post(`/vendor/users/${student.id}/resend-credentials`);
+      const { data } = await api.post(`/organization/users/${student.id}/resend-credentials`);
       toast.success(data.message);
     } catch (err) {
       toast.error(getApiErrorMessage(err));
@@ -235,7 +235,7 @@ export function VendorStudentsPage({ initialMode = 'list' }) {
   const toggleStatus = async (s) => {
     const nextStatus = s.status === 'active' ? 'inactive' : 'active';
     try {
-      await api.patch(`/vendor/users/${s.id}/status`, { status: nextStatus });
+      await api.patch(`/organization/users/${s.id}/status`, { status: nextStatus });
       toast.success(`Student marked ${nextStatus}.`);
       loadData();
     } catch (err) {
@@ -249,8 +249,8 @@ export function VendorStudentsPage({ initialMode = 'list' }) {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Vendor Dashboard', to: '/vendor/dashboard' }, { label: 'My Students' }]}
-        title="Vendor Student Creation & List"
+        breadcrumbs={[{ label: 'Organization Dashboard', to: '/organization/dashboard' }, { label: 'My Students' }]}
+        title="Organization Student Creation & List"
         subtitle="Register your organization's students, view their Student IDs, track batch allocation, and resend secure credential setup emails."
         actions={
           <Button onClick={openCreate}>
@@ -277,7 +277,7 @@ export function VendorStudentsPage({ initialMode = 'list' }) {
                 variant="secondary"
                 onClick={async () => {
                   try {
-                    const { data } = await api.post(`/vendor/email-logs/${emailAlert.emailLogId}/resend`);
+                    const { data } = await api.post(`/organization/email-logs/${emailAlert.emailLogId}/resend`);
                     toast.success(data.message);
                     setEmailAlert(null);
                   } catch (err) {
@@ -304,7 +304,7 @@ export function VendorStudentsPage({ initialMode = 'list' }) {
       {filtered.length === 0 ? (
         <EmptyState
           icon={GraduationCap}
-          title="No vendor students yet"
+          title="No organization students yet"
           description="Create your first student account. A unique Student ID and password setup email will be generated automatically."
           action={<Button onClick={openCreate}><Plus className="h-4 w-4" /> Register Student</Button>}
         />
@@ -317,7 +317,7 @@ export function VendorStudentsPage({ initialMode = 'list' }) {
                   <th className="px-4 py-3 font-semibold">Student ID & Name</th>
                   <th className="px-4 py-3 font-semibold">College & Degree</th>
                   <th className="px-4 py-3 font-semibold">Course & Purpose</th>
-                  <th className="px-4 py-3 font-semibold">Contact (Vendor Private)</th>
+                  <th className="px-4 py-3 font-semibold">Contact (Organization Private)</th>
                   <th className="px-4 py-3 font-semibold">Batch Status</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold text-right">Actions</th>
@@ -356,7 +356,7 @@ export function VendorStudentsPage({ initialMode = 'list' }) {
                       <td className="px-4 py-3"><Badge status={s.status}>{s.status}</Badge></td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                          <Link to={`/vendor/students/${s.id}`}>
+                          <Link to={`/organization/students/${s.id}`}>
                             <Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> Details</Button>
                           </Link>
                           <Button size="sm" variant="outline" onClick={() => openEdit(s)}>
@@ -389,7 +389,7 @@ export function VendorStudentsPage({ initialMode = 'list' }) {
       <Modal
         open={modalOpen}
         onClose={closeModal}
-        title={editingStudent ? `Edit Student — ${editingStudent.name}` : 'Create Vendor Student'}
+        title={editingStudent ? `Edit Student — ${editingStudent.name}` : 'Create Organization Student'}
         subtitle={editingStudent ? `Student ID: ${editingStudent.user_code}` : 'Generates a unique Student ID, sends setup instructions by email, and queues student for Super Admin batch allocation.'}
         maxWidth="max-w-xl"
       >

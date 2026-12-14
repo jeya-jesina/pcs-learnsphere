@@ -31,7 +31,7 @@ class LearnSphereTest extends TestCase
     public function test_unified_login_returns_role_specific_redirects(): void
     {
         $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
-        $abcVendor = User::where('email', 'vendor@abc.gmail.com')->with('company')->firstOrFail();
+        $abcOrg = User::where('email', 'org@abc.gmail.com')->with('company')->firstOrFail();
         $arunTrainer = User::where('email', 'arunpcs@gmail.com')->firstOrFail();
         $pcsStudent = User::where('email', 'pcsstudent@gmail.com')->firstOrFail();
 
@@ -52,15 +52,15 @@ class LearnSphereTest extends TestCase
                 ->assertJsonPath('redirect_to', '/super-admin/dashboard');
         }
 
-        // Vendor, Trainer, Student MUST log in by their Login ID; frontend-supplied role is ignored
+        // Organization, Trainer, Student MUST log in by their Login ID; frontend-supplied role is ignored
         $idAccounts = [
-            ['login_id' => $abcVendor->company->vendor_code, 'email' => $abcVendor->email, 'redirect' => '/vendor/dashboard', 'role' => 'vendor'],
+            ['login_id' => $abcOrg->company->organization_code, 'email' => $abcOrg->email, 'redirect' => '/organization/dashboard', 'role' => 'organization'],
             ['login_id' => $arunTrainer->user_code, 'email' => $arunTrainer->email, 'redirect' => '/trainer/dashboard', 'role' => 'trainer'],
             ['login_id' => $pcsStudent->user_code, 'email' => $pcsStudent->email, 'redirect' => '/student/dashboard', 'role' => 'student'],
         ];
 
         foreach ($idAccounts as $acc) {
-            // Email login must be rejected for Vendor / Trainer / Student
+            // Email login must be rejected for Organization / Trainer / Student
             $this->postJson('/api/auth/login', [
                 'login_id' => $acc['email'],
                 'password' => 'Password@123',
@@ -77,35 +77,35 @@ class LearnSphereTest extends TestCase
         }
     }
 
-    public function test_vendor_tenant_isolation_prevents_cross_company_access(): void
+    public function test_organization_tenant_isolation_prevents_cross_company_access(): void
     {
-        $abcVendor = User::where('email', 'vendor@abc.gmail.com')->firstOrFail();
+        $abcOrg = User::where('email', 'org@abc.gmail.com')->firstOrFail();
         $xyzStudent = User::where('email', 'xyzstudent@gmail.com')->firstOrFail();
         $xyzCourse = Course::where('slug', 'xyz-modern-react-typescript-sprint')->firstOrFail();
 
-        Sanctum::actingAs($abcVendor);
+        Sanctum::actingAs($abcOrg);
 
-        // ABC vendor cannot view XYZ private course
+        // ABC organization cannot view XYZ private course
         $this->getJson("/api/courses/{$xyzCourse->id}")->assertForbidden();
 
-        // ABC vendor cannot deactivate XYZ student
-        $this->patchJson("/api/vendor/users/{$xyzStudent->id}/status", ['status' => 'inactive'])
+        // ABC organization cannot deactivate XYZ student
+        $this->patchJson("/api/organization/users/{$xyzStudent->id}/status", ['status' => 'inactive'])
             ->assertForbidden();
 
-        // Removed vendor enrollment route returns 404/405 & cross-tenant student profile returns 403
-        $this->getJson("/api/vendor/users/{$xyzStudent->id}")->assertForbidden();
+        // Removed organization enrollment route returns 404/405 & cross-tenant student profile returns 403
+        $this->getJson("/api/organization/users/{$xyzStudent->id}")->assertForbidden();
 
-        // ABC vendor dashboard only returns ABC company stats
-        $dash = $this->getJson('/api/vendor/dashboard')->assertOk();
+        // ABC organization dashboard only returns ABC company stats
+        $dash = $this->getJson('/api/organization/dashboard')->assertOk();
         $this->assertEquals('ABC Technologies', $dash->json('company.company_name'));
     }
 
-    public function test_vendor_registration_and_suspension_flow(): void
+    public function test_organization_registration_and_suspension_flow(): void
     {
         Mail::fake();
         Storage::fake('local');
 
-        $regRes = $this->post('/api/auth/register-vendor', [
+        $regRes = $this->post('/api/auth/register-organization', [
             'company_name' => 'Nova IT Consulting',
             'organization_type' => 'Company',
             'company_email' => 'admin@novait.com',
@@ -119,62 +119,62 @@ class LearnSphereTest extends TestCase
             'proof_document' => UploadedFile::fake()->create('nova-proof.pdf', 150, 'application/pdf'),
         ]);
 
-        // Vendor registration creates Pending application without activating or issuing token
+        // Organization registration creates Pending application without activating or issuing token
         $regRes->assertCreated()
             ->assertJsonPath('application.status', 'pending');
         $this->assertArrayNotHasKey('access_token', $regRes->json());
 
         $novaCompany = Company::where('company_email', 'admin@novait.com')->firstOrFail();
-        $this->assertNull($novaCompany->vendor_code);
+        $this->assertNull($novaCompany->organization_code);
         $this->assertDatabaseMissing('users', ['email' => 'admin@novait.com']);
 
-        // Super Admin reviews proof & approves vendor -> activates + generates VND- code + creates user + sends email
+        // Super Admin reviews proof & approves organization -> activates + generates ORG- code + creates user + sends email
         $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
         Sanctum::actingAs($superAdmin);
-        $this->get("/api/super-admin/vendor-applications/{$novaCompany->id}/proof")->assertOk();
-        $this->postJson("/api/super-admin/vendor-applications/{$novaCompany->id}/approve")
+        $this->get("/api/super-admin/organization-applications/{$novaCompany->id}/proof")->assertOk();
+        $this->postJson("/api/super-admin/organization-applications/{$novaCompany->id}/approve")
             ->assertOk()
             ->assertJsonPath('company.status', 'active');
 
         $novaCompany->refresh();
-        $novaVendor = User::where('email', 'admin@novait.com')->firstOrFail();
-        $this->assertStringStartsWith('VND-', (string) $novaCompany->vendor_code);
+        $novaOrgAdmin = User::where('email', 'admin@novait.com')->firstOrFail();
+        $this->assertStringStartsWith('ORG-', (string) $novaCompany->organization_code);
         Mail::assertSent(PlatformNotificationMail::class, fn (PlatformNotificationMail $m) => $m->hasTo('admin@novait.com'));
 
-        Sanctum::actingAs($novaVendor);
-        $this->getJson('/api/vendor/dashboard')->assertOk();
+        Sanctum::actingAs($novaOrgAdmin);
+        $this->getJson('/api/organization/dashboard')->assertOk();
 
-        // Super admin can suspend and reactivate vendor
+        // Super admin can suspend and reactivate organization
         Sanctum::actingAs($superAdmin);
-        $this->patchJson("/api/super-admin/companies/{$novaCompany->id}/status", [
+        $this->patchJson("/api/super-admin/organizations/{$novaCompany->id}/status", [
             'status' => 'suspended',
         ])->assertOk();
 
-        Sanctum::actingAs($novaVendor->fresh());
-        $this->getJson('/api/vendor/dashboard')->assertForbidden();
+        Sanctum::actingAs($novaOrgAdmin->fresh());
+        $this->getJson('/api/organization/dashboard')->assertForbidden();
 
         Sanctum::actingAs($superAdmin);
-        $this->patchJson("/api/super-admin/companies/{$novaCompany->id}/status", [
+        $this->patchJson("/api/super-admin/organizations/{$novaCompany->id}/status", [
             'status' => 'active',
         ])->assertOk();
 
-        Sanctum::actingAs($novaVendor->fresh());
-        $this->getJson('/api/vendor/dashboard')->assertOk();
+        Sanctum::actingAs($novaOrgAdmin->fresh());
+        $this->getJson('/api/organization/dashboard')->assertOk();
     }
 
     public function test_trainer_sharing_request_and_pcs_trainer_assignment_flow(): void
     {
         Mail::fake();
-        $xyzVendor = User::where('email', 'vendor@xyz.gmail.com')->firstOrFail();
+        $xyzOrg = User::where('email', 'org@xyz.gmail.com')->firstOrFail();
         $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
         $divyaPcs = User::where('email', 'divyapcs@gmail.com')->firstOrFail();
         $course = Course::firstOrFail();
 
-        // Vendors CANNOT create Trainers or request trainers independently
-        Sanctum::actingAs($xyzVendor);
-        $this->postJson('/api/vendor/users', [
+        // Organizations CANNOT create Trainers or request trainers independently
+        Sanctum::actingAs($xyzOrg);
+        $this->postJson('/api/organization/users', [
             'role' => 'trainer',
-            'name' => 'Blocked Vendor Trainer',
+            'name' => 'Blocked Organization Trainer',
             'email' => 'blocked.tr@xyz.gmail.com',
         ])->assertForbidden();
 
@@ -185,7 +185,7 @@ class LearnSphereTest extends TestCase
             'course_id' => $course->id,
             'name' => 'PCS Allocated XYZ Batch',
             'batch_type' => 'single_company',
-            'owner_company_id' => $xyzVendor->company_id,
+            'owner_company_id' => $xyzOrg->company_id,
             'start_date' => now()->toDateString(),
             'class_days' => ['Sat', 'Sun'],
             'trainer_ids' => [$divyaPcs->id],
@@ -207,7 +207,7 @@ class LearnSphereTest extends TestCase
             : Carbon::now('Asia/Kolkata')->next(Carbon::SATURDAY)->setTime(10, 0);
         $this->travelTo($sat);
 
-        $abcVendor = User::where('email', 'vendor@abc.gmail.com')->firstOrFail();
+        $abcOrg = User::where('email', 'org@abc.gmail.com')->firstOrFail();
         $arunTrainer = User::where('email', 'arunpcs@gmail.com')->firstOrFail();
         $category = CourseCategory::firstOrFail();
         $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
@@ -215,7 +215,7 @@ class LearnSphereTest extends TestCase
         Sanctum::actingAs($superAdmin);
         $courseRes = $this->postJson('/api/courses', [
             'title' => 'Single-Session Cert Course',
-            'description' => 'Testing confirmed completion & vendor cert delivery.',
+            'description' => 'Testing confirmed completion & organization cert delivery.',
             'category_id' => $category->id,
             'duration' => '1 Day',
             'total_days' => 1,
@@ -228,8 +228,8 @@ class LearnSphereTest extends TestCase
         $course = Course::findOrFail($courseRes->json('course.id'));
         $lesson = Lesson::where('course_id', $course->id)->firstOrFail();
 
-        Sanctum::actingAs($abcVendor);
-        $studentRes = $this->postJson('/api/vendor/users', [
+        Sanctum::actingAs($abcOrg);
+        $studentRes = $this->postJson('/api/organization/users', [
             'name' => 'Priya Nair',
             'college_name' => 'CEG Guindy',
             'email' => 'priya@abc.gmail.com',
@@ -254,7 +254,7 @@ class LearnSphereTest extends TestCase
             'course_id' => $course->id,
             'name' => 'Priya Weekend Batch',
             'batch_type' => 'single_company',
-            'owner_company_id' => $abcVendor->company_id,
+            'owner_company_id' => $abcOrg->company_id,
             'start_date' => $sat->toDateString(),
             'class_days' => ['Sat', 'Sun'],
             'start_time' => '14:00',
@@ -281,7 +281,7 @@ class LearnSphereTest extends TestCase
         Sanctum::actingAs($student);
         $this->postJson("/api/lessons/{$lesson->id}/complete")->assertForbidden();
 
-        // Trainer submits Class Completion Update -> Super Admin confirms -> Certificate issued to Vendor
+        // Trainer submits Class Completion Update -> Super Admin confirms -> Certificate issued to Organization
         Sanctum::actingAs($arunTrainer);
         $updRes = $this->postJson("/api/live-classes/{$lcId}/class-update", [
             'records' => [['student_id' => $student->id, 'status' => 'present']],
@@ -302,12 +302,12 @@ class LearnSphereTest extends TestCase
         $cert = \App\Models\Certificate::where('user_id', $student->id)->where('course_id', $course->id)->firstOrFail();
         $this->assertFalse((bool) $cert->released_to_student);
 
-        // Vendor Student doesn't see certificate until Vendor shares it
+        // Organization Student doesn't see certificate until Organization shares it
         Sanctum::actingAs($student);
         $this->getJson('/api/certificates')->assertOk()->assertJsonCount(0, 'certificates');
 
-        Sanctum::actingAs($abcVendor);
-        $this->postJson("/api/vendor/certificates/{$cert->id}/share")->assertOk();
+        Sanctum::actingAs($abcOrg);
+        $this->postJson("/api/organization/certificates/{$cert->id}/share")->assertOk();
 
         Sanctum::actingAs($student);
         $this->getJson('/api/certificates')->assertOk()->assertJsonCount(1, 'certificates');
@@ -331,13 +331,13 @@ class LearnSphereTest extends TestCase
         $this->assertEquals($originalCompanyId, $student->company_id);
     }
 
-    public function test_super_admin_provision_vendor_and_student_enrollment_approval_with_mixed_batch(): void
+    public function test_super_admin_provision_organization_and_student_enrollment_approval_with_mixed_batch(): void
     {
         Mail::fake();
         $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
 
         Sanctum::actingAs($superAdmin);
-        $compRes = $this->postJson('/api/super-admin/companies', [
+        $compRes = $this->postJson('/api/super-admin/organizations', [
             'company_name' => 'Vetri Technology',
             'company_email' => 'admin@vetritech.com',
             'contact_person' => 'Vetri Selvan',
@@ -346,13 +346,13 @@ class LearnSphereTest extends TestCase
         ])->assertCreated();
 
         $vetriId = $compRes->json('company.id');
-        $this->assertNotNull($compRes->json('company.vendor_code'));
-        $this->assertNotNull($compRes->json('vendor_admin.user_code'));
+        $this->assertNotNull($compRes->json('company.organization_code'));
+        $this->assertNotNull($compRes->json('organization_admin.user_code'));
 
-        // Vendors CANNOT create Trainers
+        // Organizations CANNOT create Trainers
         $vetriAdmin = User::where('email', 'admin@vetritech.com')->firstOrFail();
         Sanctum::actingAs($vetriAdmin);
-        $this->postJson('/api/vendor/users', [
+        $this->postJson('/api/organization/users', [
             'role' => 'trainer',
             'name' => 'Blocked Trainer',
             'email' => 'blocked.py@vetritech.com',
@@ -468,15 +468,15 @@ class LearnSphereTest extends TestCase
         $this->getJson("/api/discussions/{$discussion->id}/messages")->assertForbidden();
     }
 
-    public function test_vendor_course_creation_forbidden_public_storage_guard_and_certificate_verify(): void
+    public function test_organization_course_creation_forbidden_public_storage_guard_and_certificate_verify(): void
     {
-        $abcVendor = User::where('email', 'vendor@abc.gmail.com')->firstOrFail();
+        $abcOrg = User::where('email', 'org@abc.gmail.com')->firstOrFail();
         $cat = CourseCategory::firstOrFail();
 
-        // Only Super Admin may create courses; Vendors must be blocked (403)
-        Sanctum::actingAs($abcVendor);
+        // Only Super Admin may create courses; Organizations must be blocked (403)
+        Sanctum::actingAs($abcOrg);
         $this->postJson('/api/courses', [
-            'title' => 'Vendor Unauthorized Course',
+            'title' => 'Organization Unauthorized Course',
             'description' => 'Should be forbidden',
             'category_id' => $cat->id,
             'duration' => '10 Hours',

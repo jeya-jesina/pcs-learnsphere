@@ -17,7 +17,7 @@ import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 export function EmailLogsPage() {
   const { user } = useAuth();
   const isSuperAdmin = user?.role === 'super_admin';
-  const baseEndpoint = isSuperAdmin ? '/super-admin/email-logs' : '/vendor/email-logs';
+  const baseEndpoint = isSuperAdmin ? '/super-admin/email-logs' : '/organization/email-logs';
 
   const [logs, setLogs] = useState([]);
   const [diagnostics, setDiagnostics] = useState(null);
@@ -82,7 +82,7 @@ export function EmailLogsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Dashboard', to: isSuperAdmin ? '/super-admin/dashboard' : '/vendor/dashboard' }, { label: 'Email Delivery Logs' }]}
+        breadcrumbs={[{ label: 'Dashboard', to: isSuperAdmin ? '/super-admin/dashboard' : '/organization/dashboard' }, { label: 'Email Delivery Logs' }]}
         title="Email Delivery & SMTP Diagnostics"
         subtitle="Inspect verified email delivery outcomes across credential creation, allocations, class reminders, and certificates."
         actions={

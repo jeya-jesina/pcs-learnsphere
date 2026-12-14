@@ -36,6 +36,7 @@ export function CompaniesPage() {
 
   const [form, setForm] = useState({
     company_name: '',
+    organization_type: 'Institution',
     company_email: '',
     contact_person: '',
     phone: '',
@@ -47,8 +48,8 @@ export function CompaniesPage() {
     setError(null);
     try {
       const [compRes, appRes] = await Promise.all([
-        api.get('/super-admin/companies'),
-        api.get('/super-admin/vendor-applications'),
+        api.get('/super-admin/organizations'),
+        api.get('/super-admin/organization-applications'),
       ]);
       setCompanies(compRes.data.companies || []);
       setApplications(appRes.data.applications || []);
@@ -71,7 +72,14 @@ export function CompaniesPage() {
     const q = search.trim().toLowerCase();
     return companies.filter((c) => {
       if (status && c.status !== status) return false;
-      if (q && !`${c.company_name} ${c.company_email} ${c.vendor_code || ''} ${c.contact_person || ''}`.toLowerCase().includes(q)) return false;
+      if (
+        q &&
+        !`${c.company_name} ${c.company_email} ${c.organization_label || ''} ${c.organization_code || ''} ${c.vendor_code || ''} ${c.organization_type || ''} ${c.contact_person || ''}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false;
+      }
       return true;
     });
   }, [companies, search, status]);
@@ -88,7 +96,7 @@ export function CompaniesPage() {
   const pageSize = 8;
   const pagedCompanies = filteredCompanies.slice((page - 1) * pageSize, page * pageSize);
 
-  const handleCreateVendor = async (e) => {
+  const handleCreateOrganization = async (e) => {
     e.preventDefault();
     setSaving(true);
     try {
@@ -98,7 +106,7 @@ export function CompaniesPage() {
           fd.append(k, v);
         }
       });
-      const { data } = await api.post('/super-admin/companies', fd);
+      const { data } = await api.post('/super-admin/organizations', fd);
       const delivery = data.email_delivery;
       if (delivery?.sent) {
         toast.success(data.message);
@@ -106,16 +114,17 @@ export function CompaniesPage() {
       } else {
         toast.error(data.message);
         setEmailBanner({
-          vendorName: data.company?.company_name,
-          vendorCode: data.company?.vendor_code,
-          email: data.vendor_admin?.email,
+          organizationName: data.company?.company_name,
+          organizationLabel: data.company?.organization_label,
+          organizationCode: data.company?.organization_code || data.company?.vendor_code,
+          email: data.organization_admin?.email,
           status: delivery?.status,
           error: delivery?.message,
           emailLogId: delivery?.email_log?.id,
         });
       }
       setCreateOpen(false);
-      setForm({ company_name: '', company_email: '', contact_person: '', phone: '', address: '' });
+      setForm({ company_name: '', organization_type: 'Institution', company_email: '', contact_person: '', phone: '', address: '' });
       loadCompanies();
     } catch (err) {
       toast.error(getApiErrorMessage(err));
@@ -127,7 +136,7 @@ export function CompaniesPage() {
   const handleApproveApplication = async (app) => {
     setSaving(true);
     try {
-      const { data } = await api.post(`/super-admin/vendor-applications/${app.id}/approve`);
+      const { data } = await api.post(`/super-admin/organization-applications/${app.id}/approve`);
       const delivery = data.email_delivery;
       if (delivery?.sent) {
         toast.success(data.message);
@@ -135,9 +144,10 @@ export function CompaniesPage() {
       } else {
         toast.error(data.message);
         setEmailBanner({
-          vendorName: data.company?.company_name,
-          vendorCode: data.company?.vendor_code,
-          email: data.vendor_admin?.email,
+          organizationName: data.company?.company_name,
+          organizationLabel: data.company?.organization_label,
+          organizationCode: data.company?.organization_code || data.company?.vendor_code,
+          email: data.organization_admin?.email,
           status: delivery?.status,
           error: delivery?.message,
           emailLogId: delivery?.email_log?.id,
@@ -156,7 +166,7 @@ export function CompaniesPage() {
     if (!rejectTarget) return;
     setSaving(true);
     try {
-      const { data } = await api.post(`/super-admin/vendor-applications/${rejectTarget.id}/reject`, {
+      const { data } = await api.post(`/super-admin/organization-applications/${rejectTarget.id}/reject`, {
         rejection_reason: rejectionReason,
       });
       toast.success(data.message);
@@ -172,7 +182,7 @@ export function CompaniesPage() {
 
   const openProofDocument = async (app) => {
     try {
-      const res = await api.get(`/super-admin/vendor-applications/${app.id}/proof`, { responseType: 'blob' });
+      const res = await api.get(`/super-admin/organization-applications/${app.id}/proof`, { responseType: 'blob' });
       const mime = res.headers?.['content-type'] || res.data?.type || 'application/pdf';
       const url = URL.createObjectURL(res.data);
       setProofViewer({ url, mime, title: `${app.company_name} — ${app.proof_document_name || 'Organization Proof'}` });
@@ -238,7 +248,7 @@ export function CompaniesPage() {
               <MailWarning className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
               <div className="text-xs text-amber-950">
                 <p className="font-bold">
-                  Organization "{emailBanner.vendorName}" ({emailBanner.vendorCode}) was activated, but credential email to {emailBanner.email} did not send via SMTP ({emailBanner.status}).
+                  Organization "{emailBanner.organizationName}"{emailBanner.organizationLabel ? ` (${emailBanner.organizationLabel})` : ''} ({emailBanner.organizationCode}) was activated, but credential email to {emailBanner.email} did not send via SMTP ({emailBanner.status}).
                 </p>
                 <p className="mt-1 text-amber-800">{emailBanner.error}</p>
               </div>
@@ -283,7 +293,7 @@ export function CompaniesPage() {
 
       {tab === 'applications' ? (
         filteredApplications.length === 0 ? (
-          <EmptyState icon={FileCheck2} title="No organization applications found" description="External organizations registering via /register/vendor appear here for verification." />
+          <EmptyState icon={FileCheck2} title="No organization applications found" description="External organizations registering via /register/organization appear here for verification." />
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {filteredApplications.map((app) => (
@@ -292,7 +302,10 @@ export function CompaniesPage() {
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge tone="blue">{app.organization_type || 'Organization'}</Badge>
-                      {app.vendor_code && <Badge tone="navy">{app.vendor_code}</Badge>}
+                      {app.organization_label && <Badge tone="green">{app.organization_label}</Badge>}
+                      {(app.organization_code || app.vendor_code) && (
+                        <Badge tone="navy">{app.organization_code || app.vendor_code}</Badge>
+                      )}
                     </div>
                     <h3 className="mt-2 font-display text-base font-extrabold text-[#11156B]">{app.company_name}</h3>
                     <p className="text-xs text-slate-500">
@@ -335,7 +348,7 @@ export function CompaniesPage() {
           </div>
         )
       ) : filteredCompanies.length === 0 ? (
-        <EmptyState icon={Building2} title="No companies found" description="Try adjusting your search query or status filter." />
+        <EmptyState icon={Building2} title="No organizations found" description="Try adjusting your search query or status filter." />
       ) : (
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
@@ -362,8 +375,18 @@ export function CompaniesPage() {
                           </div>
                         )}
                         <div>
-                          <p className="font-bold text-[#11156B]">{c.company_name}</p>
-                          <p className="text-xs font-mono text-[#2638A8]">{c.vendor_code || (c.company_type === 'owner' ? 'PCS' : 'PENDING')}</p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="font-bold text-[#11156B]">{c.company_name}</p>
+                            {c.organization_label && (
+                              <Badge tone="navy">{c.organization_label}</Badge>
+                            )}
+                            {c.organization_type && (
+                              <Badge tone="blue">{c.organization_type}</Badge>
+                            )}
+                          </div>
+                          <p className="text-xs font-mono text-[#2638A8]">
+                            {c.organization_code || c.vendor_code || (c.company_type === 'owner' ? 'PCS' : 'PENDING')}
+                          </p>
                           <p className="text-[11px] text-slate-500">{c.company_email}</p>
                         </div>
                       </div>
@@ -405,10 +428,19 @@ export function CompaniesPage() {
         </Card>
       )}
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create Organization" subtitle="Directly provisions an active organization, generates Organization ID, and emails setup credentials." maxWidth="max-w-xl">
-        <form onSubmit={handleCreateVendor} className="space-y-3.5">
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create Organization" subtitle="Directly provisions an active organization, assigns sequential Organization number, and emails setup credentials." maxWidth="max-w-xl">
+        <form onSubmit={handleCreateOrganization} className="space-y-3.5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input label="Company Name" value={form.company_name} onChange={(e) => setForm({ ...form, company_name: e.target.value })} required />
+            <Input label="Organization Name" value={form.company_name} onChange={(e) => setForm({ ...form, company_name: e.target.value })} required />
+            <Select label="Organization Type" value={form.organization_type} onChange={(e) => setForm({ ...form, organization_type: e.target.value })} required>
+              <option value="Institution">Institution</option>
+              <option value="College Management">College Management</option>
+              <option value="College">College</option>
+              <option value="University">University</option>
+              <option value="Company">Company</option>
+              <option value="Training Partner">Training Partner</option>
+              <option value="Other">Other</option>
+            </Select>
             <Input label="Admin Email" type="email" value={form.company_email} onChange={(e) => setForm({ ...form, company_email: e.target.value })} required />
             <Input label="Contact Person" value={form.contact_person} onChange={(e) => setForm({ ...form, contact_person: e.target.value })} required />
             <Input label="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} required />

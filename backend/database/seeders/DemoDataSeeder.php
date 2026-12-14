@@ -26,7 +26,7 @@ use App\Models\TrainerAssignment;
 use App\Models\TrainerAvailability;
 use App\Models\TrainerRequest;
 use App\Models\User;
-use App\Models\VendorSubscription;
+use App\Models\OrganizationSubscription;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
 
@@ -40,9 +40,9 @@ class DemoDataSeeder extends Seeder
             'display_name' => 'Super Admin',
             'description' => 'PCS Platform Owner with full administrative access across companies, plans, and trainer sharing.',
         ]);
-        $vendorRole = Role::updateOrCreate(['name' => Role::VENDOR], [
-            'display_name' => 'Vendor Admin',
-            'description' => 'Company administrator managing trainers, students, courses, and subscriptions for their tenant.',
+        $organizationRole = Role::updateOrCreate(['name' => Role::ORGANIZATION], [
+            'display_name' => 'Organization Admin',
+            'description' => 'Organization administrator managing trainers, students, courses, and subscriptions for their tenant.',
         ]);
         $trainerRole = Role::updateOrCreate(['name' => Role::TRAINER], [
             'display_name' => 'Trainer',
@@ -67,7 +67,10 @@ class DemoDataSeeder extends Seeder
 
         $abc = Company::updateOrCreate(['company_email' => 'admin@abc.gmail.com'], [
             'company_name' => 'ABC Technologies',
-            'company_type' => 'vendor',
+            'company_type' => 'organization',
+            'organization_type' => 'Company',
+            'organization_number' => 1,
+            'organization_code' => 'ORG-001',
             'subscription_status' => 'active',
             'subscription_expiry' => now()->addMonths(9),
             'status' => 'active',
@@ -79,7 +82,10 @@ class DemoDataSeeder extends Seeder
 
         $xyz = Company::updateOrCreate(['company_email' => 'admin@xyz.gmail.com'], [
             'company_name' => 'XYZ Solutions',
-            'company_type' => 'vendor',
+            'company_type' => 'organization',
+            'organization_type' => 'Company',
+            'organization_number' => 2,
+            'organization_code' => 'ORG-002',
             'subscription_status' => 'active',
             'subscription_expiry' => now()->addMonths(6),
             'status' => 'active',
@@ -91,7 +97,7 @@ class DemoDataSeeder extends Seeder
 
         $deltaPending = Company::updateOrCreate(['company_email' => 'ops@deltacloud.io'], [
             'company_name' => 'Delta Cloud Systems',
-            'company_type' => 'vendor',
+            'company_type' => 'organization',
             'organization_type' => 'Company',
             'designation' => 'Manager',
             'subscription_status' => 'pending',
@@ -194,9 +200,9 @@ class DemoDataSeeder extends Seeder
             'email_verified_at' => now(),
         ]);
 
-        $abcVendor = User::updateOrCreate(['email' => 'vendor@abc.gmail.com'], [
+        $abcOrganization = User::updateOrCreate(['email' => 'org@abc.gmail.com'], [
             'company_id' => $abc->id,
-            'role_id' => $vendorRole->id,
+            'role_id' => $organizationRole->id,
             'name' => 'Sundar Rajan (ABC Admin)',
             'phone' => '+91 98400 20002',
             'job_title' => 'Head of L&D, ABC Technologies',
@@ -231,9 +237,9 @@ class DemoDataSeeder extends Seeder
             'email_verified_at' => now(),
         ]);
 
-        $xyzVendor = User::updateOrCreate(['email' => 'vendor@xyz.gmail.com'], [
+        $xyzOrganization = User::updateOrCreate(['email' => 'org@xyz.gmail.com'], [
             'company_id' => $xyz->id,
-            'role_id' => $vendorRole->id,
+            'role_id' => $organizationRole->id,
             'name' => 'Meera Nair (XYZ Admin)',
             'phone' => '+91 98400 30003',
             'job_title' => 'VP Engineering Enablement, XYZ Solutions',
@@ -256,7 +262,7 @@ class DemoDataSeeder extends Seeder
             'email_verified_at' => now(),
         ]);
 
-        $abcSub = VendorSubscription::updateOrCreate(
+        $abcSub = OrganizationSubscription::updateOrCreate(
             ['company_id' => $abc->id, 'payment_reference' => 'RZP_SUB_ABC_001'],
             [
                 'subscription_plan_id' => $enterprisePro->id,
@@ -269,9 +275,9 @@ class DemoDataSeeder extends Seeder
 
         Payment::updateOrCreate(['transaction_reference' => 'RZP_SUB_ABC_001'], [
             'company_id' => $abc->id,
-            'user_id' => $abcVendor->id,
+            'user_id' => $abcOrganization->id,
             'subscription_id' => $abcSub->id,
-            'payment_type' => 'vendor_subscription',
+            'payment_type' => 'organization_subscription',
             'gateway' => 'razorpay',
             'gateway_order_id' => 'order_abc_sub_01',
             'amount' => $enterprisePro->price,
@@ -348,7 +354,7 @@ class DemoDataSeeder extends Seeder
         TrainerRequest::updateOrCreate(
             ['company_id' => $xyz->id, 'skill_area' => 'Enterprise AI & Python Data Pipelines'],
             [
-                'requested_by' => $xyzVendor->id,
+                'requested_by' => $xyzOrganization->id,
                 'student_count' => 18,
                 'preferred_start_date' => now()->addDays(7)->toDateString(),
                 'preferred_end_date' => now()->addDays(30)->toDateString(),
@@ -358,17 +364,24 @@ class DemoDataSeeder extends Seeder
 
         PlatformSetting::updateOrCreate(['key' => 'platform_name'], ['value' => 'PCS LearnSphere', 'group' => 'branding']);
 
-        // Backfill vendor_code and user_code safely for active companies without altering existing user passwords
-        Company::whereNull('vendor_code')->where('status', 'active')->get()->each(function (Company $company) {
+        // Backfill organization_code / vendor_code and user_code safely for active companies without altering existing user passwords
+        Company::whereNull('organization_code')->where('status', 'active')->get()->each(function (Company $company) {
+            if ($company->company_type === 'owner') {
+                $company->update([
+                    'vendor_code' => $company->vendor_code ?: 'PCS-OWNER',
+                ]);
+                return;
+            }
+            $identity = \App\Services\CodeGeneratorService::allocateNextOrganizationIdentity();
             $company->update([
-                'vendor_code' => $company->company_type === 'owner'
-                    ? 'PCS-OWNER'
-                    : \App\Services\CodeGeneratorService::vendorCode(),
+                'organization_number' => $company->organization_number ?? $identity['organization_number'],
+                'organization_code' => $company->organization_code ?? $identity['organization_code'],
+                'vendor_code' => $company->vendor_code ?? $identity['organization_code'],
             ]);
         });
 
         User::with(['company', 'role'])->whereNull('user_code')->get()->each(function (User $u) {
-            $prefix = $u->company?->company_type === 'owner' ? 'PCS' : ($u->company?->vendor_code ?? 'VND');
+            $prefix = $u->company?->company_type === 'owner' ? 'PCS' : ($u->company?->organization_code ?? $u->company?->vendor_code ?? 'ORG');
             $u->update(['user_code' => \App\Services\CodeGeneratorService::userCode($prefix, $u->role?->name)]);
         });
 

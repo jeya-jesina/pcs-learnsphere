@@ -90,8 +90,8 @@ export function AuthProvider({ children }) {
     return data;
   };
 
-  const registerVendor = async (payload) => {
-    const { data } = await api.post('/auth/register-vendor', payload);
+  const registerOrganization = async (payload) => {
+    const { data } = await api.post('/auth/register-organization', payload);
     if (data.token && data.user) {
       persistAuth(data.token, data.user);
     }
@@ -130,7 +130,7 @@ export function AuthProvider({ children }) {
         setUnreadNotifications,
         login,
         adminLogin,
-        registerVendor,
+        registerOrganization,
         setupFirstPassword,
         logout,
         refreshMe,

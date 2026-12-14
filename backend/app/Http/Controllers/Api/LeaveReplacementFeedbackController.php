@@ -44,7 +44,7 @@ class LeaveReplacementFeedbackController extends Controller
                 return response()->json(['message' => 'Forbidden.'], 403);
             }
             $query->where('batch_id', $batchId);
-        } elseif ($user->isVendor()) {
+        } elseif ($user->isOrganization()) {
             $batchIds = Batch::where('owner_company_id', $user->company_id)
                 ->orWhereHas('participatingCompanies', fn ($q) => $q->where('companies.id', $user->company_id))
                 ->pluck('id');
@@ -160,7 +160,7 @@ class LeaveReplacementFeedbackController extends Controller
         } elseif ($user->isTrainer()) {
             $batchIds = TenantAccessService::trainerBatchIds($user);
             $query->where(fn ($q) => $q->where('trainer_id', $user->id)->orWhereIn('batch_id', $batchIds));
-        } elseif ($user->isVendor()) {
+        } elseif ($user->isOrganization()) {
             $query->where('company_id', $user->company_id);
         }
 
@@ -346,7 +346,7 @@ class LeaveReplacementFeedbackController extends Controller
 
         if ($user->isTrainer()) {
             $query->where('trainer_id', $user->id);
-        } elseif ($user->isVendor()) {
+        } elseif ($user->isOrganization()) {
             $query->where('company_id', $user->company_id);
         } elseif ($user->isStudent()) {
             return response()->json(['message' => 'Forbidden.'], 403);
@@ -375,17 +375,17 @@ class LeaveReplacementFeedbackController extends Controller
             'status' => 'pending',
         ]);
 
-        $vendorAdmins = User::where('company_id', $trainer->company_id)
-            ->whereHas('role', fn ($q) => $q->where('name', Role::VENDOR))
+        $orgAdmins = User::where('company_id', $trainer->company_id)
+            ->whereHas('role', fn ($q) => $q->where('name', Role::ORGANIZATION))
             ->get();
 
-        foreach ($vendorAdmins as $vAdmin) {
+        foreach ($orgAdmins as $orgAdmin) {
             TenantAccessService::notify(
-                $vAdmin->id,
+                $orgAdmin->id,
                 'Trainer Leave Request',
                 "Trainer {$trainer->name} ({$trainer->user_code}) requested leave from {$data['from_date']} to {$data['to_date']}.",
                 'trainer_leave_requested',
-                '/vendor/batches',
+                '/organization/batches',
                 $trainer->company_id,
                 true
             );
@@ -467,7 +467,7 @@ class LeaveReplacementFeedbackController extends Controller
 
         if ($batchId) {
             $query->where('batch_id', $batchId);
-        } elseif ($user->isVendor()) {
+        } elseif ($user->isOrganization()) {
             $query->where('company_id', $user->company_id);
         } elseif ($user->isTrainer()) {
             $query->where(fn ($q) => $q->where('original_trainer_id', $user->id)->orWhere('replacement_trainer_id', $user->id));
@@ -494,7 +494,7 @@ class LeaveReplacementFeedbackController extends Controller
         ]);
 
         $batch = Batch::with(['course.trainers', 'trainers'])->findOrFail($data['batch_id']);
-        if ($admin->isVendor() && (int) $batch->owner_company_id !== (int) $admin->company_id) {
+        if ($admin->isOrganization() && (int) $batch->owner_company_id !== (int) $admin->company_id) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
@@ -625,7 +625,7 @@ class LeaveReplacementFeedbackController extends Controller
 
         if ($user->isStudent()) {
             $query->where('student_id', $user->id);
-        } elseif ($user->isVendor()) {
+        } elseif ($user->isOrganization()) {
             $query->where('company_id', $user->company_id);
         } elseif ($user->isTrainer()) {
             $courseIds = TenantAccessService::trainerCourseIds($user);
@@ -716,7 +716,7 @@ class LeaveReplacementFeedbackController extends Controller
         $query = StudentReallocationRequest::with([
             'student.role:id,name',
             'student.company:id,company_name,company_type',
-            'company:id,company_name,vendor_code',
+            'company:id,company_name,organization_number,organization_code,vendor_code',
             'currentBatch:id,name,batch_code,course_id,start_date',
             'targetBatch:id,name,batch_code',
             'course:id,title,course_code',
@@ -726,7 +726,7 @@ class LeaveReplacementFeedbackController extends Controller
 
         if ($user->isStudent()) {
             $query->where('student_id', $user->id);
-        } elseif ($user->isVendor()) {
+        } elseif ($user->isOrganization()) {
             $query->where('company_id', $user->company_id);
         } elseif ($user->isTrainer()) {
             $batchIds = TenantAccessService::trainerBatchIds($user);
@@ -940,18 +940,18 @@ class LeaveReplacementFeedbackController extends Controller
         // Notify Student
         TenantAccessService::notify($student->id, 'Reallocation Request Update', $summaryMsg, $data['action'] === 'reject' ? 'warning' : 'success', '/student/batches', $student->company_id, true);
 
-        // Notify Vendor if Vendor Student
-        if ($student->company?->company_type === 'vendor') {
+        // Notify Organization Admin if Organization Student
+        if ($student->company?->company_type === 'organization') {
             User::where('company_id', $student->company_id)
-                ->whereHas('role', fn ($q) => $q->where('name', Role::VENDOR))
+                ->whereHas('role', fn ($q) => $q->where('name', Role::ORGANIZATION))
                 ->where('status', 'active')
                 ->get()
-                ->each(fn (User $vAdmin) => TenantAccessService::notify(
-                    $vAdmin->id,
+                ->each(fn (User $orgAdmin) => TenantAccessService::notify(
+                    $orgAdmin->id,
                     'Student Reallocation Update',
                     "PCS Super Admin processed a reallocation request for {$student->name} ({$student->user_code}): {$summaryMsg}",
                     'info',
-                    '/vendor/students',
+                    '/organization/students',
                     $student->company_id,
                     true
                 ));

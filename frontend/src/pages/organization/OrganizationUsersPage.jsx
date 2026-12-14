@@ -14,7 +14,7 @@ import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
 import { getApiErrorMessage } from '../../utils/formatters';
 
-export function VendorUsersPage() {
+export function OrganizationUsersPage() {
   const [users, setUsers] = useState([]);
   const [roleFilter, setRoleFilter] = useState('');
   const [search, setSearch] = useState('');
@@ -40,7 +40,7 @@ export function VendorUsersPage() {
     setLoading(true);
     setError(null);
     try {
-      const { data } = await api.get('/vendor/users');
+      const { data } = await api.get('/organization/users');
       setUsers(data.users || []);
     } catch (err) {
       const msg = getApiErrorMessage(err);
@@ -73,7 +73,7 @@ export function VendorUsersPage() {
     try {
       const payload = { ...form };
       if (!payload.password) delete payload.password;
-      const { data } = await api.post('/vendor/users', payload);
+      const { data } = await api.post('/organization/users', payload);
       toast.success(data.message);
       setModalOpen(false);
       setForm({ role: 'student', name: '', email: '', phone: '', job_title: '', expertise: '', password: '' });
@@ -100,7 +100,7 @@ export function VendorUsersPage() {
 
     setSaving(true);
     try {
-      const { data } = await api.post('/vendor/users/bulk-import', { members });
+      const { data } = await api.post('/organization/users/bulk-import', { members });
       toast.success(data.message);
       setBulkOpen(false);
       loadUsers();
@@ -114,7 +114,7 @@ export function VendorUsersPage() {
   const toggleStatus = async (u) => {
     const next = u.status === 'active' ? 'inactive' : 'active';
     try {
-      await api.patch(`/vendor/users/${u.id}/status`, { status: next });
+      await api.patch(`/organization/users/${u.id}/status`, { status: next });
       toast.success(`Member marked ${next}.`);
       loadUsers();
     } catch (err) {
@@ -128,9 +128,9 @@ export function VendorUsersPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Dashboard', to: '/vendor/dashboard' }, { label: 'Trainers & Students' }]}
-        title="Company Trainers & Students"
-        subtitle="Create company faculty and learners (students choose their courses independently via catalog)."
+        breadcrumbs={[{ label: 'Dashboard', to: '/organization/dashboard' }, { label: 'Trainers & Students' }]}
+        title="Organization Trainers & Students"
+        subtitle="Create organization faculty and learners (students choose their courses independently via catalog)."
         actions={
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => setBulkOpen(true)}>
@@ -164,7 +164,7 @@ export function VendorUsersPage() {
       </Card>
 
       {filtered.length === 0 ? (
-        <EmptyState icon={Users} title="No members found" description="Add company trainers and students using the Add Member button." />
+        <EmptyState icon={Users} title="No members found" description="Add organization trainers and students using the Add Member button." />
       ) : (
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
@@ -189,7 +189,7 @@ export function VendorUsersPage() {
                     <td className="px-5 py-3.5 text-xs text-slate-500">{u.expertise || u.job_title || '—'}</td>
                     <td className="px-5 py-3.5"><Badge status={u.status}>{u.status}</Badge></td>
                     <td className="px-5 py-3.5 text-right">
-                      {u.role?.name !== 'vendor' && (
+                      {u.role?.name !== 'organization' && (
                         <Button size="sm" variant="outline" onClick={() => toggleStatus(u)}>
                           {u.status === 'active' ? 'Deactivate' : 'Activate'}
                         </Button>
@@ -204,11 +204,11 @@ export function VendorUsersPage() {
         </Card>
       )}
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Create Company Member" subtitle="Generates User ID and emails temporary login credentials.">
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Create Organization Member" subtitle="Generates User ID and emails temporary login credentials.">
         <form onSubmit={handleCreate} className="space-y-3.5">
           <Select label="Role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} required>
-            <option value="student">Company Student</option>
-            <option value="trainer">Company Trainer</option>
+            <option value="student">Organization Student</option>
+            <option value="trainer">Organization Trainer</option>
           </Select>
           <Input label="Full Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
           <Input label="Email Address" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />

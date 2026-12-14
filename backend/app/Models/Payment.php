@@ -49,6 +49,6 @@ class Payment extends Model
 
     public function subscription(): BelongsTo
     {
-        return $this->belongsTo(VendorSubscription::class, 'subscription_id');
+        return $this->belongsTo(OrganizationSubscription::class, 'subscription_id');
     }
 }

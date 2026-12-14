@@ -11,17 +11,17 @@ use App\Http\Controllers\Api\GlobalSearchController;
 use App\Http\Controllers\Api\LearningActivityController;
 use App\Http\Controllers\Api\LeaveReplacementFeedbackController;
 use App\Http\Controllers\Api\MeetingScheduleController;
+use App\Http\Controllers\Api\OrganizationController;
 use App\Http\Controllers\Api\SuperAdminController;
 use App\Http\Controllers\Api\TrainerSharingController;
-use App\Http\Controllers\Api\VendorController;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 
-// Public endpoints (Login, Admin Login, Vendor Registration, Forgot Password, Certificate Verification)
+// Public endpoints (Login, Admin Login, Organization Registration, Forgot Password, Certificate Verification)
 Route::prefix('auth')->middleware('throttle:auth')->group(function () {
     Route::post('/login', [AuthController::class, 'login']);
     Route::post('/admin-login', [AuthController::class, 'adminLogin']);
-    Route::post('/register-vendor', [AuthController::class, 'registerVendor']);
+    Route::post('/register-organization', [AuthController::class, 'registerOrganization']);
     Route::post('/forgot-password', [AuthController::class, 'forgotPassword']);
     Route::post('/reset-password', [AuthController::class, 'resetPassword']);
 });
@@ -68,10 +68,13 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('/companies', [SuperAdminController::class, 'companies']);
             Route::post('/companies', [SuperAdminController::class, 'storeCompany']);
             Route::patch('/companies/{company}/status', [SuperAdminController::class, 'updateCompanyStatus']);
-            Route::get('/vendor-applications', [SuperAdminController::class, 'vendorApplications']);
-            Route::get('/vendor-applications/{company}/proof', [SuperAdminController::class, 'viewVendorProof']);
-            Route::post('/vendor-applications/{company}/approve', [SuperAdminController::class, 'approveVendorApplication']);
-            Route::post('/vendor-applications/{company}/reject', [SuperAdminController::class, 'rejectVendorApplication']);
+            Route::get('/organizations', [SuperAdminController::class, 'companies']);
+            Route::post('/organizations', [SuperAdminController::class, 'storeCompany']);
+            Route::patch('/organizations/{company}/status', [SuperAdminController::class, 'updateCompanyStatus']);
+            Route::get('/organization-applications', [SuperAdminController::class, 'organizationApplications']);
+            Route::get('/organization-applications/{company}/proof', [SuperAdminController::class, 'viewOrganizationProof']);
+            Route::post('/organization-applications/{company}/approve', [SuperAdminController::class, 'approveOrganizationApplication']);
+            Route::post('/organization-applications/{company}/reject', [SuperAdminController::class, 'rejectOrganizationApplication']);
             Route::get('/institutions', [SuperAdminController::class, 'institutions']);
             Route::post('/institutions', [SuperAdminController::class, 'storeInstitution']);
             Route::get('/institutions/{institution}/id-proof', [SuperAdminController::class, 'viewInstitutionIdProof']);
@@ -104,30 +107,30 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::put('/settings', [SuperAdminController::class, 'updateSettings']);
         });
 
-        // Vendor Admin (Tenant-Isolated — Student management, batch/attendance/progress/certificate viewing ONLY)
-        Route::middleware('role:vendor')->prefix('vendor')->group(function () {
-            Route::get('/dashboard', [DashboardController::class, 'vendor']);
-            Route::get('/company', [VendorController::class, 'company']);
-            Route::post('/company', [VendorController::class, 'updateCompany']);
-            Route::put('/company', [VendorController::class, 'updateCompany']);
-            Route::get('/users', [VendorController::class, 'users']);
-            Route::post('/users', [VendorController::class, 'storeUser']);
-            Route::get('/users/{user}', [VendorController::class, 'userDetails']);
-            Route::put('/users/{user}', [VendorController::class, 'updateUser']);
-            Route::post('/users/{user}/resend-credentials', [VendorController::class, 'resendCredentials']);
-            Route::post('/users/bulk-import', [VendorController::class, 'bulkImportUsers']);
-            Route::patch('/users/{user}/status', [VendorController::class, 'updateUserStatus']);
-            Route::get('/enrollments', [VendorController::class, 'enrollments']);
-            Route::get('/certificate-template', [VendorController::class, 'certificateTemplate']);
-            Route::put('/certificate-template', [VendorController::class, 'updateCertificateTemplate']);
-            Route::post('/certificate-template', [VendorController::class, 'updateCertificateTemplate']);
-            Route::delete('/certificate-template', [VendorController::class, 'resetCertificateTemplate']);
-            Route::post('/certificates/{certificate}/share', [VendorController::class, 'shareCertificate']);
-            Route::get('/reports', [VendorController::class, 'reports']);
-            Route::get('/reports/export', [VendorController::class, 'exportReportCsv']);
-            Route::get('/email-logs', [VendorController::class, 'emailLogs']);
-            Route::post('/email-logs/{emailLog}/resend', [VendorController::class, 'resendEmailLog']);
-            Route::get('/audit-logs', [VendorController::class, 'auditLogs']);
+        // Organization Admin (Tenant-Isolated — Student management, batch/attendance/progress/certificate viewing ONLY)
+        Route::middleware('role:organization')->prefix('organization')->group(function () {
+            Route::get('/dashboard', [DashboardController::class, 'organization']);
+            Route::get('/company', [OrganizationController::class, 'company']);
+            Route::post('/company', [OrganizationController::class, 'updateCompany']);
+            Route::put('/company', [OrganizationController::class, 'updateCompany']);
+            Route::get('/users', [OrganizationController::class, 'users']);
+            Route::post('/users', [OrganizationController::class, 'storeUser']);
+            Route::get('/users/{user}', [OrganizationController::class, 'userDetails']);
+            Route::put('/users/{user}', [OrganizationController::class, 'updateUser']);
+            Route::post('/users/{user}/resend-credentials', [OrganizationController::class, 'resendCredentials']);
+            Route::post('/users/bulk-import', [OrganizationController::class, 'bulkImportUsers']);
+            Route::patch('/users/{user}/status', [OrganizationController::class, 'updateUserStatus']);
+            Route::get('/enrollments', [OrganizationController::class, 'enrollments']);
+            Route::get('/certificate-template', [OrganizationController::class, 'certificateTemplate']);
+            Route::put('/certificate-template', [OrganizationController::class, 'updateCertificateTemplate']);
+            Route::post('/certificate-template', [OrganizationController::class, 'updateCertificateTemplate']);
+            Route::delete('/certificate-template', [OrganizationController::class, 'resetCertificateTemplate']);
+            Route::post('/certificates/{certificate}/share', [OrganizationController::class, 'shareCertificate']);
+            Route::get('/reports', [OrganizationController::class, 'reports']);
+            Route::get('/reports/export', [OrganizationController::class, 'exportReportCsv']);
+            Route::get('/email-logs', [OrganizationController::class, 'emailLogs']);
+            Route::post('/email-logs/{emailLog}/resend', [OrganizationController::class, 'resendEmailLog']);
+            Route::get('/audit-logs', [OrganizationController::class, 'auditLogs']);
         });
 
         // Trainer Dashboard
@@ -179,7 +182,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/chatbot/schedule', [MeetingScheduleController::class, 'chatbot']);
 
         // Super Admin Batch / Trainer Allocation Requests & Availability
-        Route::get('/enrollments/requests', [EnrollmentPaymentController::class, 'enrollmentRequests'])->middleware('role:super_admin,vendor');
+        Route::get('/enrollments/requests', [EnrollmentPaymentController::class, 'enrollmentRequests'])->middleware('role:super_admin,organization');
         Route::post('/enrollments/{enrollment}/allocate', [EnrollmentPaymentController::class, 'allocateEnrollment'])->middleware('role:super_admin');
         Route::get('/pcs-trainers/available', [TrainerSharingController::class, 'availablePcsTrainers'])->middleware('role:super_admin');
         Route::get('/trainer-assignments', [TrainerSharingController::class, 'assignments'])->middleware('role:super_admin,trainer');
@@ -195,7 +198,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/live-classes/{liveClass}/join', [LearningActivityController::class, 'joinLiveClass']);
         Route::post('/live-classes/{liveClass}/complete-session', [LearningActivityController::class, 'completeSession'])->middleware('role:super_admin,trainer');
         Route::post('/live-classes/{liveClass}/class-update', [LearningActivityController::class, 'completeSession'])->middleware('role:super_admin,trainer');
-        Route::get('/class-updates', [LearningActivityController::class, 'classUpdates'])->middleware('role:super_admin,vendor,trainer');
+        Route::get('/class-updates', [LearningActivityController::class, 'classUpdates'])->middleware('role:super_admin,organization,trainer');
         Route::get('/attendance', [LearningActivityController::class, 'attendanceHistory']);
         Route::get('/live-classes/{liveClass}/attendance', [LearningActivityController::class, 'attendanceList'])->middleware('role:super_admin,trainer');
         Route::post('/live-classes/{liveClass}/attendance', [LearningActivityController::class, 'saveAttendance'])->middleware('role:super_admin,trainer');

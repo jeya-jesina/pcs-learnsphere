@@ -23,8 +23,8 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
   const navigate = useNavigate();
   const { userId: editRouteUserId } = useParams();
   const isSuperAdmin = user?.role === 'super_admin';
-  const baseApi = isSuperAdmin ? '/super-admin' : '/vendor';
-  const basePath = isSuperAdmin ? '/super-admin' : '/vendor';
+  const baseApi = isSuperAdmin ? '/super-admin' : '/organization';
+  const basePath = isSuperAdmin ? '/super-admin' : '/organization';
 
   const [students, setStudents] = useState([]);
   const [courses, setCourses] = useState([]);
@@ -125,11 +125,11 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return students.filter((s) => {
-      const isVendorStud = s.company?.company_type === 'vendor';
-      if (isSuperAdmin && studentTab === 'pcs' && isVendorStud) return false;
-      if (isSuperAdmin && studentTab === 'vendor' && !isVendorStud) return false;
+      const isOrgStud = s.company?.company_type === 'organization';
+      if (isSuperAdmin && studentTab === 'pcs' && isOrgStud) return false;
+      if (isSuperAdmin && studentTab === 'organization' && !isOrgStud) return false;
       if (isSuperAdmin && companyFilter && String(s.company_id) !== String(companyFilter)) return false;
-      if (isSuperAdmin && ownershipFilter && (s.management_type || 'vendor') !== ownershipFilter) return false;
+      if (isSuperAdmin && ownershipFilter && (s.management_type || 'organization') !== ownershipFilter) return false;
       if (
         q &&
         !`${s.name} ${s.email || ''} ${s.user_code || ''} ${s.college_name || ''} ${s.degree || ''} ${s.course?.title || ''} ${s.purpose_of_joining || ''} ${s.institution?.name || ''}`
@@ -185,7 +185,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
     const phone = form.phone.trim();
     const degree = form.degree.trim();
     const digitsOnly = phone.replace(/\D/g, '');
-    const isEditingVendorStudent = Boolean(editingStudent && editingStudent.company?.company_type === 'vendor');
+    const isEditingOrgStudent = Boolean(editingStudent && editingStudent.company?.company_type === 'organization');
 
     if (!name) errors.name = 'Student name is required.';
     else if (name.length < 2) errors.name = 'Student name must be at least 2 characters.';
@@ -193,7 +193,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
     if (!collegeName) errors.college_name = 'College name is required.';
     else if (collegeName.length < 2) errors.college_name = 'College name must be at least 2 characters.';
 
-    if (!isEditingVendorStudent) {
+    if (!isEditingOrgStudent) {
       if (!email) errors.email = 'Email address is required.';
       else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = 'Please enter a valid email address.';
 
@@ -220,7 +220,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
 
     setSaving(true);
     try {
-      const isEditingVendorStudent = Boolean(editingStudent && editingStudent.company?.company_type === 'vendor');
+      const isEditingOrgStudent = Boolean(editingStudent && editingStudent.company?.company_type === 'organization');
       const payload = {
         role: 'student',
         name: form.name.trim(),
@@ -230,7 +230,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
         job_title: form.job_title,
       };
       if (form.course_id) payload.course_id = Number(form.course_id);
-      if (!isEditingVendorStudent) {
+      if (!isEditingOrgStudent) {
         payload.email = form.email.trim();
         payload.phone = form.phone.trim();
       }
@@ -290,7 +290,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
 
     setSaving(true);
     try {
-      const { data } = await api.post('/vendor/users/bulk-import', { members });
+      const { data } = await api.post('/organization/users/bulk-import', { members });
       toast.success(data.message);
       setBulkOpen(false);
       loadData();
@@ -348,11 +348,11 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
     ];
 
     const rows = filtered.map((s, index) => {
-      const isVendorStud = s.company?.company_type === 'vendor';
+      const isOrgStud = s.company?.company_type === 'organization';
       const companyLabel = s.company?.company_name || s.institution?.name || '';
       const studentTypeLabel = s.management_type ? s.management_type.replace(/_/g, ' ') : '';
-      const emailValue = isSuperAdmin && isVendorStud ? 'Not Shared' : (s.email || '');
-      const phoneValue = isSuperAdmin && isVendorStud ? 'Not Shared' : (s.phone || '');
+      const emailValue = isSuperAdmin && isOrgStud ? 'Not Shared' : (s.email || '');
+      const phoneValue = isSuperAdmin && isOrgStud ? 'Not Shared' : (s.phone || '');
 
       return [
         index + 1,
@@ -451,170 +451,170 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
         <Tabs
           activeKey={studentTab}
           onChange={(k) => { setStudentTab(k); setPage(1); }}
-          items={[
-            { key: 'all', label: `All Students (${students.length})` },
-            { key: 'pcs', label: `PCS Students (${students.filter((s) => s.company?.company_type !== 'vendor').length})` },
-            { key: 'vendor', label: `Organization Students (${students.filter((s) => s.company?.company_type === 'vendor').length})` },
-          ]}
-        />
-      )}
+            items={[
+              { key: 'all', label: `All Students (${students.length})` },
+              { key: 'pcs', label: `PCS Students (${students.filter((s) => s.company?.company_type !== 'organization').length})` },
+              { key: 'organization', label: `Organization Students (${students.filter((s) => s.company?.company_type === 'organization').length})` },
+            ]}
+          />
+        )}
 
-      <Card className="p-4">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div className={isSuperAdmin ? 'md:col-span-2' : 'md:col-span-3'}>
-            <Input
-              icon={Search}
-              placeholder="Search student name, Student ID (STD-...), email, college, or degree..."
-              value={search}
-              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-            />
+        <Card className="p-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className={isSuperAdmin ? 'md:col-span-2' : 'md:col-span-3'}>
+              <Input
+                icon={Search}
+                placeholder="Search student name, Student ID (STD-...), email, college, or degree..."
+                value={search}
+                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+              />
+            </div>
+            {isSuperAdmin && (
+              <>
+                <Select aria-label="All Companies" value={companyFilter} onChange={(e) => { setCompanyFilter(e.target.value); setPage(1); }}>
+                  <option value="">All Companies</option>
+                  {companies.map((c) => <option key={c.id} value={c.id}>{c.company_name}</option>)}
+                </Select>
+                <Select label="Ownership" value={ownershipFilter} onChange={(e) => { setOwnershipFilter(e.target.value); setPage(1); }}>
+                  <option value="">All Student Types</option>
+                  <option value="organization">Organization Students</option>
+                  <option value="institution">College / Internship Students</option>
+                  <option value="super_admin_managed">Direct Super Admin Students</option>
+                </Select>
+              </>
+            )}
           </div>
-          {isSuperAdmin && (
-            <>
-              <Select aria-label="All Companies" value={companyFilter} onChange={(e) => { setCompanyFilter(e.target.value); setPage(1); }}>
-                <option value="">All Companies</option>
-                {companies.map((c) => <option key={c.id} value={c.id}>{c.company_name}</option>)}
-              </Select>
-              <Select label="Ownership" value={ownershipFilter} onChange={(e) => { setOwnershipFilter(e.target.value); setPage(1); }}>
-                <option value="">All Student Types</option>
-                <option value="vendor">Organization Students</option>
-                <option value="institution">College / Internship Students</option>
-                <option value="super_admin_managed">Direct Super Admin Students</option>
-              </Select>
-            </>
-          )}
-        </div>
-      </Card>
+        </Card>
 
-      {filtered.length === 0 ? (
-        <EmptyState icon={GraduationCap} title="No students found" description="Add students to issue their Student ID and enroll them in training batches." />
-      ) : (
-        <Card className="overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#F6F8FC] text-[#5c638a] border-b border-[#E2E7FB]">
-                <tr>
-                  <th className="px-4 py-3 font-semibold">Student & ID</th>
-                  {isSuperAdmin && <th className="px-4 py-3 font-semibold">Company / Institution</th>}
-                  <th className="px-4 py-3 font-semibold">College & Degree</th>
-                  <th className="px-4 py-3 font-semibold">Course & Purpose</th>
-                  <th className="px-4 py-3 font-semibold">Contact</th>
-                  <th className="px-4 py-3 font-semibold">Batches</th>
-                  <th className="px-4 py-3 font-semibold">Status</th>
-                  <th className="px-4 py-3 font-semibold text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EDF1FE]">
-                {paged.map((s) => {
-                  const isVendorStud = s.company?.company_type === 'vendor';
-                  return (
-                  <tr key={s.id} className="hover:bg-[#F8FAFF]">
-                    <td className="px-4 py-3">
-                      <p className="font-bold text-[#11156B]">{s.name}</p>
-                      <p className="font-mono text-[11px] text-[#2638A8]">{s.user_code}</p>
-                      {s.email && <p className="text-[11px] text-slate-500">{s.email}</p>}
-                    </td>
-                    {isSuperAdmin && (
+        {filtered.length === 0 ? (
+          <EmptyState icon={GraduationCap} title="No students found" description="Add students to issue their Student ID and enroll them in training batches." />
+        ) : (
+          <Card className="overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#F6F8FC] text-[#5c638a] border-b border-[#E2E7FB]">
+                  <tr>
+                    <th className="px-4 py-3 font-semibold">Student & ID</th>
+                    {isSuperAdmin && <th className="px-4 py-3 font-semibold">Company / Institution</th>}
+                    <th className="px-4 py-3 font-semibold">College & Degree</th>
+                    <th className="px-4 py-3 font-semibold">Course & Purpose</th>
+                    <th className="px-4 py-3 font-semibold">Contact</th>
+                    <th className="px-4 py-3 font-semibold">Batches</th>
+                    <th className="px-4 py-3 font-semibold">Status</th>
+                    <th className="px-4 py-3 font-semibold text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EDF1FE]">
+                  {paged.map((s) => {
+                    const isOrgStud = s.company?.company_type === 'organization';
+                    return (
+                    <tr key={s.id} className="hover:bg-[#F8FAFF]">
+                      <td className="px-4 py-3">
+                        <p className="font-bold text-[#11156B]">{s.name}</p>
+                        <p className="font-mono text-[11px] text-[#2638A8]">{s.user_code}</p>
+                        {s.email && <p className="text-[11px] text-slate-500">{s.email}</p>}
+                      </td>
+                      {isSuperAdmin && (
+                        <td className="px-4 py-3 text-slate-700">
+                          <p className="font-medium">{s.institution?.name || s.company?.company_name}</p>
+                          {s.management_type && s.management_type !== 'organization' && (
+                            <Badge tone="blue" className="mt-0.5 capitalize">{s.management_type.replace('_', ' ')}</Badge>
+                          )}
+                        </td>
+                      )}
                       <td className="px-4 py-3 text-slate-700">
-                        <p className="font-medium">{s.institution?.name || s.company?.company_name}</p>
-                        {s.management_type && s.management_type !== 'vendor' && (
-                          <Badge tone="blue" className="mt-0.5 capitalize">{s.management_type.replace('_', ' ')}</Badge>
+                        <p className="font-medium text-[#171A35]">{s.college_name || '—'}</p>
+                        <p className="text-[11px] text-slate-500">{s.degree || '—'}</p>
+                      </td>
+                      <td className="px-4 py-3">
+                        <p className="font-semibold text-[#11156B] text-[11px]">{s.course?.title || '—'}</p>
+                        {s.purpose_of_joining ? (
+                          <Badge tone={s.purpose_of_joining === 'Internship' ? 'blue' : s.purpose_of_joining === 'Course' ? 'green' : 'navy'}>{s.purpose_of_joining}</Badge>
+                        ) : (
+                          <span className="text-slate-400">—</span>
                         )}
                       </td>
-                    )}
-                    <td className="px-4 py-3 text-slate-700">
-                      <p className="font-medium text-[#171A35]">{s.college_name || '—'}</p>
-                      <p className="text-[11px] text-slate-500">{s.degree || '—'}</p>
-                    </td>
-                    <td className="px-4 py-3">
-                      <p className="font-semibold text-[#11156B] text-[11px]">{s.course?.title || '—'}</p>
-                      {s.purpose_of_joining ? (
-                        <Badge tone={s.purpose_of_joining === 'Internship' ? 'blue' : s.purpose_of_joining === 'Course' ? 'green' : 'navy'}>{s.purpose_of_joining}</Badge>
-                      ) : (
-                        <span className="text-slate-400">—</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-slate-600">
-                      {isSuperAdmin && isVendorStud ? (
-                        <span className="text-[11px] italic text-slate-400">Not Shared</span>
-                      ) : (
-                        s.phone || '—'
-                      )}
-                    </td>
-                    <td className="px-4 py-3 font-semibold text-[#11156B]">{s.enrollments_count ?? 0}</td>
-                    <td className="px-4 py-3"><Badge status={s.status}>{s.status}</Badge></td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        <Link to={`${basePath}/students/${s.id}`}>
-                          <Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> Details</Button>
-                        </Link>
-                        <Button size="sm" variant="outline" onClick={() => openEdit(s)}>
-                          <Edit3 className="h-3.5 w-3.5" /> Edit
-                        </Button>
-                        <Button size="sm" variant="outline" onClick={() => toggleStatus(s)}>
-                          {s.status === 'active' ? 'Deactivate' : 'Activate'}
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <Pagination currentPage={page} totalItems={filtered.length} pageSize={pageSize} onPageChange={setPage} />
-        </Card>
-      )}
+                      <td className="px-4 py-3 text-slate-600">
+                        {isSuperAdmin && isOrgStud ? (
+                          <span className="text-[11px] italic text-slate-400">Not Shared</span>
+                        ) : (
+                          s.phone || '—'
+                        )}
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-[#11156B]">{s.enrollments_count ?? 0}</td>
+                      <td className="px-4 py-3"><Badge status={s.status}>{s.status}</Badge></td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <Link to={`${basePath}/students/${s.id}`}>
+                            <Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> Details</Button>
+                          </Link>
+                          <Button size="sm" variant="outline" onClick={() => openEdit(s)}>
+                            <Edit3 className="h-3.5 w-3.5" /> Edit
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => toggleStatus(s)}>
+                            {s.status === 'active' ? 'Deactivate' : 'Activate'}
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <Pagination currentPage={page} totalItems={filtered.length} pageSize={pageSize} onPageChange={setPage} />
+          </Card>
+        )}
 
-      <Modal
-        open={modalOpen}
-        onClose={closeModal}
-        title={editingStudent ? `Edit Student — ${editingStudent.name}` : 'Add New Student'}
-        subtitle={
-          editingStudent
-            ? `Student ID: ${editingStudent.user_code}`
-            : 'Creates a PCS Super Admin student, auto-generates Student ID (STD-...), and emails login credentials.'
-        }
-        maxWidth="max-w-lg"
-      >
-        <form onSubmit={handleSaveStudent} noValidate className="space-y-3.5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
-              label="Student Name"
-              placeholder="e.g., Aarav Krishnan"
-              value={form.name}
-              onChange={(e) => updateField('name', e.target.value)}
-              error={formErrors.name}
-              required
-            />
-            <Input
-              label="College Name"
-              placeholder="e.g., Anna University"
-              value={form.college_name}
-              onChange={(e) => updateField('college_name', e.target.value)}
-              error={formErrors.college_name}
-              required
-            />
-            <Input
-              label="Email Address"
-              type="email"
-              placeholder={editingStudent && editingStudent.company?.company_type === 'vendor' ? 'Organization Private' : 'student@college.edu'}
-              value={form.email}
-              onChange={(e) => updateField('email', e.target.value)}
-              error={formErrors.email}
-              disabled={Boolean(editingStudent && editingStudent.company?.company_type === 'vendor')}
-              required={!editingStudent || editingStudent.company?.company_type !== 'vendor'}
-            />
-            <Input
-              label="Phone Number"
-              type="tel"
-              placeholder={editingStudent && editingStudent.company?.company_type === 'vendor' ? 'Organization Private' : '+91 98400 12345'}
-              value={form.phone}
-              onChange={(e) => updateField('phone', e.target.value)}
-              error={formErrors.phone}
-              disabled={Boolean(editingStudent && editingStudent.company?.company_type === 'vendor')}
-              required={!editingStudent || editingStudent.company?.company_type !== 'vendor'}
-            />
+        <Modal
+          open={modalOpen}
+          onClose={closeModal}
+          title={editingStudent ? `Edit Student — ${editingStudent.name}` : 'Add New Student'}
+          subtitle={
+            editingStudent
+              ? `Student ID: ${editingStudent.user_code}`
+              : 'Creates a PCS Super Admin student, auto-generates Student ID (STD-...), and emails login credentials.'
+          }
+          maxWidth="max-w-lg"
+        >
+          <form onSubmit={handleSaveStudent} noValidate className="space-y-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input
+                label="Student Name"
+                placeholder="e.g., Aarav Krishnan"
+                value={form.name}
+                onChange={(e) => updateField('name', e.target.value)}
+                error={formErrors.name}
+                required
+              />
+              <Input
+                label="College Name"
+                placeholder="e.g., Anna University"
+                value={form.college_name}
+                onChange={(e) => updateField('college_name', e.target.value)}
+                error={formErrors.college_name}
+                required
+              />
+              <Input
+                label="Email Address"
+                type="email"
+                placeholder={editingStudent && editingStudent.company?.company_type === 'organization' ? 'Organization Private' : 'student@college.edu'}
+                value={form.email}
+                onChange={(e) => updateField('email', e.target.value)}
+                error={formErrors.email}
+                disabled={Boolean(editingStudent && editingStudent.company?.company_type === 'organization')}
+                required={!editingStudent || editingStudent.company?.company_type !== 'organization'}
+              />
+              <Input
+                label="Phone Number"
+                type="tel"
+                placeholder={editingStudent && editingStudent.company?.company_type === 'organization' ? 'Organization Private' : '+91 98400 12345'}
+                value={form.phone}
+                onChange={(e) => updateField('phone', e.target.value)}
+                error={formErrors.phone}
+                disabled={Boolean(editingStudent && editingStudent.company?.company_type === 'organization')}
+                required={!editingStudent || editingStudent.company?.company_type !== 'organization'}
+              />
             <div>
               <Input
                 label="Degree"

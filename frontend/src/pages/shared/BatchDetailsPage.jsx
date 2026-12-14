@@ -50,8 +50,8 @@ export function BatchDetailsPage() {
   const basePath =
     user?.role === 'super_admin'
       ? '/super-admin'
-      : user?.role === 'vendor'
-      ? '/vendor'
+      : user?.role === 'organization'
+      ? '/organization'
       : user?.role === 'trainer'
       ? '/trainer'
       : '/student';
@@ -588,7 +588,7 @@ export function BatchDetailsPage() {
 
   const shareCertificate = async (certId) => {
     try {
-      const { data: res } = await api.post(`/vendor/certificates/${certId}/share`);
+      const { data: res } = await api.post(`/organization/certificates/${certId}/share`);
       toast.success(res.message || 'Certificate shared with student.');
       loadBatch();
     } catch (err) {
@@ -1452,9 +1452,9 @@ export function BatchDetailsPage() {
                 </div>
                 <div className="flex items-center gap-2">
                   <Badge tone={c.released_to_student ? 'green' : 'amber'}>
-                    {c.released_to_student ? 'Released to Student' : (user?.role === 'super_admin' ? 'Pending Organization Share' : 'Pending Vendor Share')}
+                    {c.released_to_student ? 'Released to Student' : 'Pending Organization Share'}
                   </Badge>
-                  {user?.role === 'vendor' && !c.released_to_student && (
+                  {user?.role === 'organization' && !c.released_to_student && (
                     <Button size="sm" onClick={() => shareCertificate(c.id)}>Share with Student</Button>
                   )}
                   <Link to={`/verify/${c.certificate_number}`}>

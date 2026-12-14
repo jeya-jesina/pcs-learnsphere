@@ -36,8 +36,8 @@ class SubscriptionPlan extends Model
         ];
     }
 
-    public function vendorSubscriptions(): HasMany
+    public function organizationSubscriptions(): HasMany
     {
-        return $this->hasMany(VendorSubscription::class);
+        return $this->hasMany(OrganizationSubscription::class);
     }
 }

@@ -14,7 +14,7 @@ const lazyPage = (importer, name) =>
   lazy(() => importer().then((m) => ({ default: m[name] })));
 
 const LoginPage = lazyPage(() => import('./pages/auth/LoginPage'), 'LoginPage');
-const VendorRegisterPage = lazyPage(() => import('./pages/auth/VendorRegisterPage'), 'VendorRegisterPage');
+const OrganizationRegisterPage = lazyPage(() => import('./pages/auth/OrganizationRegisterPage'), 'OrganizationRegisterPage');
 const ForgotPasswordPage = lazyPage(() => import('./pages/auth/ForgotPasswordPage'), 'ForgotPasswordPage');
 const SetupPasswordPage = lazyPage(() => import('./pages/auth/SetupPasswordPage'), 'SetupPasswordPage');
 const CertificateVerifyPage = lazyPage(() => import('./pages/public/CertificateVerifyPage'), 'CertificateVerifyPage');
@@ -30,10 +30,10 @@ const PaymentsReportsPage = lazyPage(() => import('./pages/superAdmin/PaymentsRe
 const EmailLogsPage = lazyPage(() => import('./pages/superAdmin/EmailLogsPage'), 'EmailLogsPage');
 const AuditLogsPage = lazyPage(() => import('./pages/superAdmin/AuditLogsPage'), 'AuditLogsPage');
 
-const VendorDashboard = lazyPage(() => import('./dashboards/VendorDashboard'), 'VendorDashboard');
-const VendorStudentsPage = lazyPage(() => import('./pages/vendor/VendorStudentsPage'), 'VendorStudentsPage');
-const VendorReportsPage = lazyPage(() => import('./pages/vendor/VendorReportsPage'), 'VendorReportsPage');
-const VendorCertificateCustomizePage = lazyPage(() => import('./pages/vendor/VendorCertificateCustomizePage'), 'VendorCertificateCustomizePage');
+const OrganizationDashboard = lazyPage(() => import('./dashboards/OrganizationDashboard'), 'OrganizationDashboard');
+const OrganizationStudentsPage = lazyPage(() => import('./pages/organization/OrganizationStudentsPage'), 'OrganizationStudentsPage');
+const OrganizationReportsPage = lazyPage(() => import('./pages/organization/OrganizationReportsPage'), 'OrganizationReportsPage');
+const OrganizationCertificateCustomizePage = lazyPage(() => import('./pages/organization/OrganizationCertificateCustomizePage'), 'OrganizationCertificateCustomizePage');
 
 const TrainersManagementPage = lazyPage(() => import('./pages/shared/TrainersManagementPage'), 'TrainersManagementPage');
 const TrainerFormPage = lazyPage(() => import('./pages/shared/TrainerFormPage'), 'TrainerFormPage');
@@ -105,7 +105,7 @@ export default function App() {
                 <Route path="/" element={<RootRedirect />} />
                 <Route path="/login" element={<GuestOnly><LoginPage /></GuestOnly>} />
                 <Route path="/admin/login" element={<Navigate to="/login" replace />} />
-                <Route path="/register/vendor" element={<GuestOnly><VendorRegisterPage /></GuestOnly>} />
+                <Route path="/register/organization" element={<GuestOnly><OrganizationRegisterPage /></GuestOnly>} />
                 <Route path="/forgot-password" element={<GuestOnly><ForgotPasswordPage /></GuestOnly>} />
                 <Route path="/reset-password" element={<GuestOnly><ForgotPasswordPage /></GuestOnly>} />
                 <Route
@@ -168,20 +168,20 @@ export default function App() {
                   <Route path="settings" element={<Navigate to="/profile" replace />} />
                 </Route>
 
-                {/* Vendor Routes */}
+                {/* Organization Routes */}
                 <Route
-                  path="/vendor"
+                  path="/organization"
                   element={
-                    <ProtectedRoute allowedRoles={['vendor']}>
+                    <ProtectedRoute allowedRoles={['organization']}>
                       <DashboardLayout />
                     </ProtectedRoute>
                   }
                 >
-                  <Route path="dashboard" element={<VendorDashboard />} />
-                  <Route path="students" element={<VendorStudentsPage />} />
-                  <Route path="students/new" element={<VendorStudentsPage initialMode="create" />} />
+                  <Route path="dashboard" element={<OrganizationDashboard />} />
+                  <Route path="students" element={<OrganizationStudentsPage />} />
+                  <Route path="students/new" element={<OrganizationStudentsPage initialMode="create" />} />
                   <Route path="students/:userId" element={<StudentDetailsPage />} />
-                  <Route path="students/:userId/edit" element={<VendorStudentsPage initialMode="edit" />} />
+                  <Route path="students/:userId/edit" element={<OrganizationStudentsPage initialMode="edit" />} />
                   <Route path="courses" element={<CourseManagementPage />} />
                   <Route path="courses/new" element={<CourseCreatePage />} />
                   <Route path="courses/:courseId" element={<CourseDetailPlayerPage />} />
@@ -189,8 +189,8 @@ export default function App() {
                   <Route path="batches" element={<BatchesPage />} />
                   <Route path="batches/:batchId" element={<BatchDetailsPage />} />
                   <Route path="discussions" element={<CourseDiscussionsPage />} />
-                  <Route path="reports" element={<VendorReportsPage />} />
-                  <Route path="certificates/customize" element={<VendorCertificateCustomizePage />} />
+                  <Route path="reports" element={<OrganizationReportsPage />} />
+                  <Route path="certificates/customize" element={<OrganizationCertificateCustomizePage />} />
                   <Route path="emails" element={<EmailLogsPage />} />
                   <Route path="audit-logs" element={<AuditLogsPage />} />
                 </Route>

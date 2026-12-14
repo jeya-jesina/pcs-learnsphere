@@ -121,19 +121,19 @@ class DashboardController extends Controller
                 });
         };
 
-        $vendorCompaniesQuery = $applyMonth(Company::where('company_type', 'vendor'));
-        $totalCompanies = (clone $vendorCompaniesQuery)->count();
-        $activeVendors = (clone $vendorCompaniesQuery)->where('status', 'active')->count();
-        $pendingVendorApplications = (clone $vendorCompaniesQuery)->where('status', 'pending')->count();
-        $suspendedVendors = (clone $vendorCompaniesQuery)->where('status', 'suspended')->count();
+        $organizationCompaniesQuery = $applyMonth(Company::where('company_type', 'organization'));
+        $totalCompanies = (clone $organizationCompaniesQuery)->count();
+        $activeOrganizations = (clone $organizationCompaniesQuery)->where('status', 'active')->count();
+        $pendingOrganizationApplications = (clone $organizationCompaniesQuery)->where('status', 'pending')->count();
+        $suspendedOrganizations = (clone $organizationCompaniesQuery)->where('status', 'suspended')->count();
 
         $totalTrainers = (clone $usersQuery)->where('role_id', $trainerRoleId)->count();
         $totalStudents = (clone $usersQuery)->where('role_id', $studentRoleId)->count();
         $pcsStudentsCount = $applyMonth(User::where('role_id', $studentRoleId)
             ->whereHas('company', fn ($q) => $q->where('company_type', 'owner')))
             ->count();
-        $vendorStudentsCount = $applyMonth(User::where('role_id', $studentRoleId)
-            ->whereHas('company', fn ($q) => $q->where('company_type', 'vendor')))
+        $organizationStudentsCount = $applyMonth(User::where('role_id', $studentRoleId)
+            ->whereHas('company', fn ($q) => $q->where('company_type', 'organization')))
             ->count();
         $institutionStudents = $applyMonth(User::where('role_id', $studentRoleId)
             ->whereIn('management_type', ['institution', 'super_admin_managed']))
@@ -394,10 +394,10 @@ class DashboardController extends Controller
         $feedbackSubmitted = $applyMonth(CourseFeedback::whereNotNull('submitted_at'), 'submitted_at')->count();
         $avgCourseRating = round((float) ($applyMonth(CourseFeedback::whereNotNull('submitted_at'), 'submitted_at')->avg('course_rating') ?? 0), 2);
 
-        $recentRegistrations = $applyMonth(Company::where('company_type', 'vendor'))
+        $recentRegistrations = $applyMonth(Company::where('company_type', 'organization'))
             ->latest()
             ->take(6)
-            ->get(['id', 'vendor_code', 'company_name', 'company_email', 'status', 'contact_person', 'created_at']);
+            ->get(['id', 'organization_number', 'organization_code', 'organization_type', 'vendor_code', 'company_name', 'company_email', 'status', 'contact_person', 'created_at']);
 
         $trainerRequestStats = [
             'pending' => $applyMonth(TrainerRequest::where('status', 'pending'))->count(),
@@ -412,7 +412,7 @@ class DashboardController extends Controller
             ->get();
 
         $companyLearningChart = Company::query()
-            ->where('company_type', 'vendor')
+            ->where('company_type', 'organization')
             ->withCount(['enrollments as active_learners_count' => fn ($q) => $applyMonth($q->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES))])
             ->withCount(['enrollments as completed_enrollments_count' => fn ($q) => $applyMonth($q->where('status', 'completed'))])
             ->withCount(['batches' => fn ($q) => $applyMonth($q)])
@@ -442,13 +442,13 @@ class DashboardController extends Controller
             ],
             'stats' => [
                 'total_companies' => $totalCompanies,
-                'active_vendors' => $activeVendors,
-                'pending_vendor_applications' => $pendingVendorApplications,
-                'suspended_vendors' => $suspendedVendors,
+                'active_organizations' => $activeOrganizations,
+                'pending_organization_applications' => $pendingOrganizationApplications,
+                'suspended_organizations' => $suspendedOrganizations,
                 'total_trainers' => $totalTrainers,
                 'total_students' => $totalStudents,
                 'pcs_students' => $pcsStudentsCount,
-                'vendor_students' => $vendorStudentsCount,
+                'organization_students' => $organizationStudentsCount,
                 'institution_students' => $institutionStudents,
                 'institutions_count' => $institutionsCount,
                 'pending_class_updates' => $pendingClassUpdates,
@@ -501,15 +501,15 @@ class DashboardController extends Controller
                 ],
                 'attendance' => $this->formatAttendancePie($superAdminAttBreakdown),
                 'organizations' => [
-                    ['name' => 'Active', 'value' => $activeVendors],
-                    ['name' => 'Pending', 'value' => $pendingVendorApplications],
-                    ['name' => 'Suspended', 'value' => $suspendedVendors],
+                    ['name' => 'Active', 'value' => $activeOrganizations],
+                    ['name' => 'Pending', 'value' => $pendingOrganizationApplications],
+                    ['name' => 'Suspended', 'value' => $suspendedOrganizations],
                 ],
             ],
         ]);
     }
 
-    public function vendor(Request $request): JsonResponse
+    public function organization(Request $request): JsonResponse
     {
         $user = $request->user()->load('company');
         $companyId = $user->company_id;
@@ -549,7 +549,7 @@ class DashboardController extends Controller
         $companyAttTotal = Attendance::where('company_id', $companyId)->count();
         $companyAttPresent = Attendance::where('company_id', $companyId)->whereIn('status', ['present', 'late'])->count();
         $attendanceRate = $companyAttTotal > 0 ? (int) round(($companyAttPresent / $companyAttTotal) * 100) : 0;
-        $vendorAttBreakdown = Attendance::where('company_id', $companyId)
+        $organizationAttBreakdown = Attendance::where('company_id', $companyId)
             ->selectRaw('status, count(*) as total')
             ->groupBy('status')
             ->pluck('total', 'status')
@@ -569,8 +569,7 @@ class DashboardController extends Controller
             ->get();
 
         $trainerRequests = TrainerRequest::with(['course:id,title', 'batch:id,name,batch_code', 'assignment.trainer:id,name'])
-            ->where('company_id', $companyId)
-            ->orWhere('provider_company_id', $companyId)
+            ->where(fn ($q) => $q->where('company_id', $companyId)->orWhere('provider_company_id', $companyId))
             ->latest()
             ->take(6)
             ->get();
@@ -615,7 +614,7 @@ class DashboardController extends Controller
                     ['name' => 'Completed', 'value' => $completedEnrollments],
                     ['name' => 'Pending Review', 'value' => $pendingEnrollmentRequests],
                 ],
-                'attendance' => $this->formatAttendancePie($vendorAttBreakdown),
+                'attendance' => $this->formatAttendancePie($organizationAttBreakdown),
             ],
             'recent_students' => $recentStudents,
         ]);

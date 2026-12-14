@@ -27,7 +27,7 @@ class TimezoneSupportTest extends TestCase
         $superAdmin = User::whereHas('role', fn ($q) => $q->where('name', Role::SUPER_ADMIN))->firstOrFail();
         Sanctum::actingAs($superAdmin);
 
-        $createRes = $this->postJson('/api/super-admin/companies', [
+        $createRes = $this->postJson('/api/super-admin/organizations', [
             'company_name' => 'Pacific Tech Ltd',
             'company_email' => 'ops@pacifictech.test',
             'contact_person' => 'Maya Lin',
@@ -41,8 +41,8 @@ class TimezoneSupportTest extends TestCase
         $company = Company::findOrFail($companyId);
         $this->assertSame('America/Los_Angeles', $company->timezone);
 
-        $vendorAdmin = User::where('company_id', $companyId)->firstOrFail();
-        Sanctum::actingAs($vendorAdmin);
+        $orgAdmin = User::where('company_id', $companyId)->firstOrFail();
+        Sanctum::actingAs($orgAdmin);
 
         $this->getJson('/api/auth/me')
             ->assertOk()
@@ -50,7 +50,7 @@ class TimezoneSupportTest extends TestCase
             ->assertJsonPath('user.company.effective_timezone', 'America/Los_Angeles');
 
         $this->postJson('/api/auth/profile', [
-            'name' => $vendorAdmin->name,
+            'name' => $orgAdmin->name,
             'timezone' => 'Europe/London',
         ])->assertOk()
             ->assertJsonPath('user.timezone', 'Europe/London')
@@ -74,14 +74,15 @@ class TimezoneSupportTest extends TestCase
         $this->assertSame('America/Los_Angeles', $batchRes->json('batch.timezone'));
     }
 
-    public function test_vendor_company_update_updates_timezone_when_location_changes(): void
+    public function test_organization_company_update_updates_timezone_when_location_changes(): void
     {
-        $vendorRole = Role::where('name', Role::VENDOR)->firstOrFail();
+        $organizationRole = Role::where('name', Role::ORGANIZATION)->firstOrFail();
         $company = Company::create([
-            'vendor_code' => 'VND-TZ-01',
+            'organization_number' => 101,
+            'organization_code' => 'ORG-TZ-01',
             'company_name' => 'Global Org',
             'company_email' => 'global@org.test',
-            'company_type' => 'vendor',
+            'company_type' => 'organization',
             'subscription_status' => 'active',
             'status' => 'active',
             'contact_person' => 'Alex Smith',
@@ -91,10 +92,10 @@ class TimezoneSupportTest extends TestCase
             'district' => 'Westminster',
         ]);
 
-        $vendor = User::create([
-            'user_code' => 'VND-TZ-01-ADM',
+        $orgAdmin = User::create([
+            'user_code' => 'ORG-TZ-01-ADM',
             'company_id' => $company->id,
-            'role_id' => $vendorRole->id,
+            'role_id' => $organizationRole->id,
             'name' => 'Alex Smith',
             'email' => 'global@org.test',
             'password' => Hash::make('Secret@123'),
@@ -102,12 +103,12 @@ class TimezoneSupportTest extends TestCase
             'must_change_password' => false,
         ]);
 
-        Sanctum::actingAs($vendor);
+        Sanctum::actingAs($orgAdmin);
         $this->getJson('/api/auth/me')
             ->assertOk()
             ->assertJsonPath('user.effective_timezone', 'Europe/London');
 
-        $this->putJson('/api/vendor/company', [
+        $this->putJson('/api/organization/company', [
             'company_name' => 'Global Org',
             'contact_person' => 'Alex Smith',
             'phone' => '+65 6123 4567',

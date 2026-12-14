@@ -133,7 +133,7 @@ export function UsersManagementPage() {
       <PageHeader
         breadcrumbs={[{ label: 'Dashboard', to: '/super-admin/dashboard' }, { label: 'Users & Faculty' }]}
         title="Users & Faculty Directory"
-        subtitle="Manage PCS trainers, students, and vendor administrators across tenants."
+        subtitle="Manage PCS trainers, students, and organization administrators across tenants."
         actions={
           <Button onClick={() => setModalOpen(true)}>
             <UserPlus className="h-4 w-4" />
@@ -158,7 +158,7 @@ export function UsersManagementPage() {
           <Select value={roleFilter} onChange={(e) => { setRoleFilter(e.target.value); setPage(1); }}>
             <option value="">All Roles</option>
             <option value="super_admin">Super Admin</option>
-            <option value="vendor">Vendor Admin</option>
+            <option value="organization">Organization Admin</option>
             <option value="trainer">Trainer</option>
             <option value="student">Student</option>
           </Select>
@@ -228,7 +228,7 @@ export function UsersManagementPage() {
             <Select label="Role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} required>
               <option value="trainer">Trainer</option>
               <option value="student">Student</option>
-              <option value="vendor">Vendor Admin</option>
+              <option value="organization">Organization Admin</option>
             </Select>
           </div>
           <div className="grid grid-cols-2 gap-3">

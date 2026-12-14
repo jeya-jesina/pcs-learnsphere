@@ -86,7 +86,7 @@ class CourseController extends Controller
             ->orderBy('id');
 
         if ($batch === null) {
-            if ($user->isVendor()) {
+            if ($user->isOrganization()) {
                 $offeredIds = CompanyCourseOffering::where('company_id', $user->company_id)
                     ->where('is_enabled', true)
                     ->pluck('course_id');
@@ -305,7 +305,7 @@ class CourseController extends Controller
             if ($companyId) {
                 $query->where('company_id', $companyId);
             }
-        } elseif ($user->isVendor()) {
+        } elseif ($user->isOrganization()) {
             $offeredIds = CompanyCourseOffering::where('company_id', $user->company_id)
                 ->where('is_enabled', true)
                 ->pluck('course_id');
@@ -342,7 +342,7 @@ class CourseController extends Controller
 
         $enrolledMap = [];
         $offeringMap = [];
-        if ($user->isStudent() || $user->isVendor()) {
+        if ($user->isStudent() || $user->isOrganization()) {
             $offeringMap = CompanyCourseOffering::where('company_id', $user->company_id)
                 ->where('is_enabled', true)
                 ->get()
@@ -1209,7 +1209,7 @@ class CourseController extends Controller
                 }
             }
 
-            $eligibleQuery = User::with('company:id,company_name,vendor_code')
+            $eligibleQuery = User::with('company:id,company_name,organization_number,organization_code,vendor_code')
                 ->whereHas('role', fn ($q) => $q->where('name', Role::TRAINER))
                 ->whereIn('status', $user->isSuperAdmin() ? ['active', 'pending'] : ['active']);
 
@@ -1230,7 +1230,7 @@ class CourseController extends Controller
             ]);
         }
 
-        $query = User::with('company:id,company_name,vendor_code')
+        $query = User::with('company:id,company_name,organization_number,organization_code,vendor_code')
             ->whereHas('role', fn ($q) => $q->where('name', Role::TRAINER))
             ->whereIn('status', $user->isSuperAdmin() ? ['active', 'pending'] : ['active']);
 

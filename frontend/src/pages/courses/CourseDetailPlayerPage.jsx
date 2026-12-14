@@ -519,8 +519,8 @@ export function CourseDetailPlayerPage() {
   const listRoute =
     user?.role === 'super_admin'
       ? '/super-admin/courses'
-      : user?.role === 'vendor'
-      ? '/vendor/courses'
+      : user?.role === 'organization'
+      ? '/organization/courses'
       : user?.role === 'trainer'
       ? '/trainer/courses'
       : '/student/courses';
@@ -528,8 +528,8 @@ export function CourseDetailPlayerPage() {
   const discussionsRoute =
     user?.role === 'super_admin'
       ? '/super-admin/discussions'
-      : user?.role === 'vendor'
-      ? '/vendor/discussions'
+      : user?.role === 'organization'
+      ? '/organization/discussions'
       : user?.role === 'trainer'
       ? '/trainer/discussions'
       : '/student/discussions';

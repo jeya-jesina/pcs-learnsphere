@@ -41,12 +41,12 @@ class GlobalSearchController extends Controller
                 $this->searchInstitutions($like),
                 $this->searchCompanies($like)
             );
-        } elseif ($role === Role::VENDOR) {
+        } elseif ($role === Role::ORGANIZATION) {
             $results = array_merge(
-                $this->searchUsersByRole($like, Role::STUDENT, 'Students', '/vendor/students', (int) $user->company_id),
-                $this->searchCoursesForVendor($like, (int) $user->company_id),
-                $this->searchCategories($like, '/vendor'),
-                $this->searchBatchesForVendor($like, (int) $user->company_id)
+                $this->searchUsersByRole($like, Role::STUDENT, 'Students', '/organization/students', (int) $user->company_id),
+                $this->searchCoursesForOrganization($like, (int) $user->company_id),
+                $this->searchCategories($like, '/organization'),
+                $this->searchBatchesForOrganization($like, (int) $user->company_id)
             );
         } elseif ($role === Role::TRAINER) {
             $courseIds = TenantAccessService::trainerCourseIds($user);
@@ -130,7 +130,7 @@ class GlobalSearchController extends Controller
         return $this->mapCourses($courses, '/super-admin/courses');
     }
 
-    private function searchCoursesForVendor(string $like, int $companyId): array
+    private function searchCoursesForOrganization(string $like, int $companyId): array
     {
         $offeredIds = CompanyCourseOffering::where('company_id', $companyId)
             ->where('is_enabled', true)
@@ -145,7 +145,7 @@ class GlobalSearchController extends Controller
             ->limit(5)
             ->get(['id', 'title', 'course_code', 'category_id']);
 
-        return $this->mapCourses($courses, '/vendor/courses');
+        return $this->mapCourses($courses, '/organization/courses');
     }
 
     private function mapCourses($courses, string $basePath): array
@@ -185,7 +185,7 @@ class GlobalSearchController extends Controller
         return $this->mapBatches($batches, '/super-admin/batches');
     }
 
-    private function searchBatchesForVendor(string $like, int $companyId): array
+    private function searchBatchesForOrganization(string $like, int $companyId): array
     {
         $batches = Batch::with('course:id,title')
             ->where(fn ($q) => $q->where('owner_company_id', $companyId)
@@ -194,7 +194,7 @@ class GlobalSearchController extends Controller
             ->limit(5)
             ->get(['id', 'name', 'batch_code', 'course_id', 'status']);
 
-        return $this->mapBatches($batches, '/vendor/batches');
+        return $this->mapBatches($batches, '/organization/batches');
     }
 
     private function mapBatches($batches, string $basePath): array
@@ -255,16 +255,17 @@ class GlobalSearchController extends Controller
     private function searchCompanies(string $like): array
     {
         return Company::where(fn ($q) => $q->where('company_name', 'like', $like)
+            ->orWhere('organization_code', 'like', $like)
             ->orWhere('vendor_code', 'like', $like)
             ->orWhere('company_email', 'like', $like)
             ->orWhere('contact_person', 'like', $like))
             ->limit(4)
-            ->get(['id', 'company_name', 'vendor_code', 'company_type', 'status'])
+            ->get(['id', 'company_name', 'organization_number', 'organization_code', 'vendor_code', 'company_type', 'organization_type', 'status'])
             ->map(fn (Company $company) => [
                 'id' => "company-{$company->id}",
                 'category' => 'Organizations',
                 'title' => $company->company_name,
-                'subtitle' => trim(implode(' · ', array_filter([$company->vendor_code, $company->company_type, $company->status]))),
+                'subtitle' => trim(implode(' · ', array_filter([$company->organization_label, $company->organization_code ?? $company->vendor_code, $company->organization_type ?? $company->company_type, $company->status]))),
                 'to' => '/super-admin/companies',
             ])
             ->all();

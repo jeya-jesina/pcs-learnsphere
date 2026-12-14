@@ -9,8 +9,8 @@ import { useAuth } from '../../hooks/useAuth';
 import { getApiErrorMessage } from '../../utils/formatters';
 import { getBrowserTimezone, inferTimezoneFromLocation } from '../../utils/timezone';
 
-export function VendorRegisterPage() {
-  const { registerVendor } = useAuth();
+export function OrganizationRegisterPage() {
+  const { registerOrganization } = useAuth();
 
   const [form, setForm] = useState({
     company_name: '',
@@ -73,7 +73,7 @@ export function VendorRegisterPage() {
       });
       fd.append('proof_document', proofFile);
 
-      const res = await registerVendor(fd);
+      const res = await registerOrganization(fd);
       toast.success(res.message);
       setSubmittedApp(res.application);
     } catch (err) {
@@ -85,7 +85,7 @@ export function VendorRegisterPage() {
         });
         setErrors((prev) => ({ ...prev, ...mapped }));
       }
-      const msg = getApiErrorMessage(err, 'Vendor registration failed.');
+      const msg = getApiErrorMessage(err, 'Organization registration failed.');
       setErrors((prev) => ({ ...prev, form: msg }));
       toast.error(msg);
     } finally {
@@ -96,7 +96,7 @@ export function VendorRegisterPage() {
   if (submittedApp) {
     return (
       <AuthSplitLayout
-        headline="Vendor Application Received"
+        headline="Organization Application Received"
         subheadline="Your institution or company registration is queued for verification by Pavitha Consultancy Services (PCS)."
       >
         <div className="rounded-3xl border border-[#E2E7FB] bg-white p-8 shadow-[0_12px_40px_-10px_rgba(17,21,107,0.12)] space-y-4">
@@ -112,7 +112,7 @@ export function VendorRegisterPage() {
           </p>
           <div className="rounded-2xl border border-[#E2E7FB] bg-[#F6F8FC] p-4 text-xs text-slate-700 space-y-1.5">
             <p><strong>Status:</strong> Pending Super Admin Verification</p>
-            <p><strong>Next Step:</strong> PCS Super Admin will review your organization details and proof document. Once approved, your unique <strong>Vendor ID</strong> and secure password setup instructions will be emailed to your official email address.</p>
+            <p><strong>Next Step:</strong> PCS Super Admin will review your organization details and proof document. Once approved, your unique <strong>Organization ID</strong> and secure password setup instructions will be emailed to your official email address.</p>
           </div>
           <Link to="/login">
             <Button variant="outline" className="w-full">
@@ -127,7 +127,7 @@ export function VendorRegisterPage() {
   return (
     <AuthSplitLayout
       headline="Partner With PCS LearnSphere"
-      subheadline="External colleges, institutions, and companies can register as Vendors to manage their Students and track batch progress and certificates."
+      subheadline="External colleges, institutions, and companies can register as Organizations to manage their Students and track batch progress and certificates."
     >
       <div className="rounded-3xl border border-[#E2E7FB] bg-white p-7 shadow-[0_12px_40px_-10px_rgba(17,21,107,0.12)]">
         <Link
@@ -138,7 +138,7 @@ export function VendorRegisterPage() {
           Back to Sign In
         </Link>
         <h2 className="mt-3 font-display text-2xl font-extrabold text-[#11156B]">
-          Vendor Organization Registration
+          Organization Registration
         </h2>
         <p className="mt-1 text-xs text-[#5c638a]">
           Submit your organization details and proof document. Accounts are activated only after PCS Super Admin verification.
@@ -168,9 +168,10 @@ export function VendorRegisterPage() {
               required
             >
               <option value="College">College</option>
+              <option value="College Management">College Management</option>
+              <option value="Institution">Institution</option>
               <option value="University">University</option>
               <option value="Company">Company</option>
-              <option value="Institution">Institution</option>
               <option value="Training Partner">Training Partner</option>
               <option value="Other">Other</option>
             </Select>
@@ -319,7 +320,7 @@ export function VendorRegisterPage() {
           />
 
           <Button type="submit" loading={submitting} className="w-full py-3">
-            Submit Vendor Registration for Verification
+            Submit Organization Registration for Verification
           </Button>
         </form>
       </div>

@@ -62,15 +62,18 @@ class AuthController extends Controller
                 ->whereRaw('UPPER(user_code) = ?', [$normalizedId])
                 ->first();
 
-            // Allow Organization accounts to sign in directly with Company Vendor ID
+            // Allow Organization accounts to sign in directly with Organization ID (or legacy vendor_code)
             if (! $user) {
-                $company = Company::whereRaw('UPPER(vendor_code) = ?', [$normalizedId])
-                    ->where('company_type', 'vendor')
+                $company = Company::where('company_type', 'organization')
+                    ->where(function ($q) use ($normalizedId) {
+                        $q->whereRaw('UPPER(organization_code) = ?', [$normalizedId])
+                            ->orWhereRaw('UPPER(vendor_code) = ?', [$normalizedId]);
+                    })
                     ->first();
                 if ($company) {
                     $user = User::with(['role', 'company'])
                         ->where('company_id', $company->id)
-                        ->whereHas('role', fn ($q) => $q->where('name', Role::VENDOR))
+                        ->whereHas('role', fn ($q) => $q->where('name', Role::ORGANIZATION))
                         ->orderBy('id')
                         ->first();
                 }
@@ -100,7 +103,9 @@ class AuthController extends Controller
 
         $user->update(['last_login_at' => now()]);
         if (! $user->user_code) {
-            $prefix = $user->company?->company_type === 'owner' ? 'PCS' : ($user->company?->vendor_code ?? 'VND');
+            $prefix = $user->company?->company_type === 'owner'
+                ? 'PCS'
+                : ($user->company?->organization_code ?? $user->company?->vendor_code ?? 'ORG');
             $user->update(['user_code' => CodeGeneratorService::userCode($prefix, $user->role?->name)]);
         }
 
@@ -161,14 +166,14 @@ class AuthController extends Controller
     }
 
     /**
-     * External Organization / College / Company Vendor Registration.
+     * External Organization / College / Company Registration.
      * Saves application as Pending Verification; does NOT activate or issue tokens until Super Admin approves.
      */
-    public function registerVendor(Request $request): JsonResponse
+    public function registerOrganization(Request $request): JsonResponse
     {
         $data = $request->validate([
             'company_name' => ['required', 'string', 'max:255'],
-            'organization_type' => ['required', Rule::in(['College', 'University', 'Company', 'Institution', 'Training Partner', 'Other'])],
+            'organization_type' => ['required', Rule::in(['College', 'College Management', 'University', 'Company', 'Institution', 'Training Partner', 'Other'])],
             'contact_person' => ['required', 'string', 'max:255'],
             'designation' => ['required', Rule::in(['Professor', 'HOD', 'Manager', 'Other'])],
             'company_email' => ['required', 'email', 'max:255', 'unique:companies,company_email', 'unique:users,email'],
@@ -187,14 +192,16 @@ class AuthController extends Controller
         ]);
 
         $file = $request->file('proof_document');
-        $proofPath = $file->store('vendor_proofs', 'local');
+        $proofPath = $file->store('organization_proofs', 'local');
         $proofName = $file->getClientOriginalName();
 
         $company = Company::create([
             'vendor_code' => null,
+            'organization_number' => null,
+            'organization_code' => null,
             'company_name' => trim($data['company_name']),
             'company_email' => strtolower(trim($data['company_email'])),
-            'company_type' => 'vendor',
+            'company_type' => 'organization',
             'organization_type' => $data['organization_type'],
             'subscription_status' => 'pending',
             'status' => 'pending',
@@ -218,8 +225,8 @@ class AuthController extends Controller
         $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
 
         TenantAccessService::notifySuperAdmins(
-            'New Vendor Verification Request',
-            "{$company->company_name} ({$company->organization_type}) submitted a vendor application for verification.",
+            'New Organization Verification Request',
+            "{$company->company_name} ({$company->organization_type}) submitted an organization application for verification.",
             'warning',
             '/super-admin/companies'
         );
@@ -231,19 +238,19 @@ class AuthController extends Controller
             TenantAccessService::sendMailSafe(
                 $admin->email,
                 new PlatformNotificationMail(
-                    mailSubject: "PCS LearnSphere — New Vendor Application: {$company->company_name}",
+                    mailSubject: "PCS LearnSphere — New Organization Application: {$company->company_name}",
                     recipientName: $admin->name,
-                    heading: 'Vendor Verification Required',
+                    heading: 'Organization Verification Required',
                     lines: [
-                        "{$company->company_name} ({$company->organization_type}) has submitted a vendor registration application.",
+                        "{$company->company_name} ({$company->organization_type}) has submitted an organization registration application.",
                         "Contact: {$company->contact_person} ({$company->designation}) · {$company->company_email} · {$company->phone}",
                         "Location: {$company->district}, {$company->state} · Registration ID: {$company->registration_number}",
                     ],
-                    actionLabel: 'Review Vendor Application',
+                    actionLabel: 'Review Organization Application',
                     actionUrl: "{$frontendUrl}/super-admin/companies",
                     highlightBox: "Organization: {$company->company_name}\nType: {$company->organization_type}\nStatus: Pending Verification"
                 ),
-                'vendor_registration_submitted',
+                'organization_registration_submitted',
                 ['company_id' => $company->id, 'recipient_user_id' => $admin->id, 'related_type' => Company::class, 'related_id' => $company->id]
             );
         }
@@ -251,24 +258,24 @@ class AuthController extends Controller
         $applicantMail = TenantAccessService::sendMailSafe(
             $company->company_email,
             new PlatformNotificationMail(
-                mailSubject: 'PCS LearnSphere — Vendor Application Received (Pending Verification)',
+                mailSubject: 'PCS LearnSphere — Organization Application Received (Pending Verification)',
                 recipientName: $company->contact_person,
                 heading: 'Application Submitted Successfully',
                 lines: [
                     "Thank you for registering {$company->company_name} on PCS LearnSphere.",
                     'Your application and supporting organization proof document are currently Pending Verification by PCS Super Admin.',
-                    'Once approved, you will receive your unique Vendor ID and secure login setup credentials via email.',
+                    'Once approved, you will receive your unique Organization ID and secure login setup credentials via email.',
                 ],
                 highlightBox: "Organization: {$company->company_name}\nStatus: Pending Verification\nRegistration Number: {$company->registration_number}"
             ),
-            'vendor_application_acknowledgement',
+            'organization_application_acknowledgement',
             ['company_id' => $company->id, 'related_type' => Company::class, 'related_id' => $company->id]
         );
 
-        AuditLogService::record('vendor.application_submitted', "Vendor application submitted by {$company->company_name} ({$company->company_email}).", null, $company->id, Company::class, $company->id, [], $request);
+        AuditLogService::record('organization.application_submitted', "Organization application submitted by {$company->company_name} ({$company->company_email}).", null, $company->id, Company::class, $company->id, [], $request);
 
         return response()->json([
-            'message' => 'Your organization registration has been submitted and is pending Super Admin verification. You will receive your Vendor ID and login instructions by email once approved.',
+            'message' => 'Your organization registration has been submitted and is pending Super Admin verification. You will receive your Organization ID and login instructions by email once approved.',
             'application' => [
                 'id' => $company->id,
                 'company_name' => $company->company_name,
@@ -452,7 +459,7 @@ class AuthController extends Controller
             'notification_preferences' => $data['notification_preferences'] ?? $user->notification_preferences,
         ]);
 
-        if ($user->isVendor() && array_key_exists('company_timezone', $data) && $user->company) {
+        if ($user->isOrganization() && array_key_exists('company_timezone', $data) && $user->company) {
             $user->company->update([
                 'timezone' => $data['company_timezone'] ?: null,
             ]);
@@ -508,7 +515,7 @@ class AuthController extends Controller
         $companies = Company::where('status', 'active')
             ->orderByRaw("CASE WHEN company_type = 'owner' THEN 0 ELSE 1 END")
             ->orderBy('company_name')
-            ->get(['id', 'vendor_code', 'company_name', 'company_type', 'company_logo']);
+            ->get(['id', 'organization_number', 'organization_code', 'company_name', 'company_type', 'organization_type', 'company_logo']);
 
         return response()->json(['companies' => $companies]);
     }
@@ -539,7 +546,7 @@ class AuthController extends Controller
             'availability_notes' => $user->availability_notes,
             'timezone' => $user->timezone,
             'effective_timezone' => TimezoneService::resolveForUser($user),
-            'management_type' => $user->management_type ?? 'vendor',
+            'management_type' => $user->management_type ?? 'organization',
             'institution_id' => $user->institution_id,
             'institution' => $user->institution,
             'status' => $user->status,
@@ -552,12 +559,15 @@ class AuthController extends Controller
             'company_id' => $user->company_id,
             'company' => $user->company ? [
                 'id' => $user->company->id,
-                'vendor_code' => $user->company->vendor_code,
+                'organization_number' => $user->company->organization_number,
+                'organization_code' => $user->company->organization_code,
+                'organization_label' => $user->company->organization_label,
                 'company_name' => $user->company->company_name,
                 'company_email' => $user->company->company_email,
                 'company_logo' => $user->company->company_logo,
                 'company_logo_url' => $user->company->company_logo ? url('/api/storage/' . ltrim($user->company->company_logo, '/')) : null,
                 'company_type' => $user->company->company_type,
+                'organization_type' => $user->company->organization_type,
                 'status' => $user->company->status,
                 'brand_color' => $user->company->brand_color,
                 'address' => $user->company->address,
@@ -585,8 +595,8 @@ class AuthController extends Controller
             return '/super-admin/dashboard';
         }
 
-        if ($role === Role::VENDOR) {
-            return '/vendor/dashboard';
+        if ($role === Role::ORGANIZATION) {
+            return '/organization/dashboard';
         }
 
         if ($role === Role::TRAINER) {

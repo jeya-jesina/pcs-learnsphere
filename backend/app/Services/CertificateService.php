@@ -157,7 +157,7 @@ class CertificateService
                     $certNumber = CodeGeneratorService::certificateNumber();
                     $verificationHash = hash('sha256', $certNumber . '|' . $student->id . '|' . $course->id . '|' . Str::uuid());
                     $student->loadMissing('company');
-                    $isVendorStudent = $student->company?->company_type === 'vendor';
+                    $isOrgStudent = $student->company?->company_type === 'organization';
 
                     $certificate = Certificate::create([
                         'company_id' => $enrollment->company_id,
@@ -168,8 +168,8 @@ class CertificateService
                         'certificate_number' => $certNumber,
                         'verification_hash' => $verificationHash,
                         'status' => 'valid',
-                        'released_to_student' => ! $isVendorStudent,
-                        'released_at' => ! $isVendorStudent ? now() : null,
+                        'released_to_student' => ! $isOrgStudent,
+                        'released_at' => ! $isOrgStudent ? now() : null,
                         'completion_date' => $endDate,
                         'start_date' => $startDate,
                         'end_date' => $endDate,
@@ -179,20 +179,20 @@ class CertificateService
 
                     self::generateAndStorePdf($certificate);
 
-                    if ($isVendorStudent) {
-                        // Deliver to Vendor dashboard & notify Vendor to share with their own Student
-                        $vendorAdmins = User::where('company_id', $enrollment->company_id)
-                            ->whereHas('role', fn ($q) => $q->where('name', Role::VENDOR))
+                    if ($isOrgStudent) {
+                        // Deliver to Organization dashboard & notify Organization Admin to share with their own Student
+                        $orgAdmins = User::where('company_id', $enrollment->company_id)
+                            ->whereHas('role', fn ($q) => $q->where('name', Role::ORGANIZATION))
                             ->where('status', 'active')
                             ->get();
 
-                        foreach ($vendorAdmins as $vAdmin) {
+                        foreach ($orgAdmins as $orgAdmin) {
                             TenantAccessService::notify(
-                                $vAdmin->id,
+                                $orgAdmin->id,
                                 'Student Certificate Ready for Delivery',
                                 "{$student->name} ({$student->user_code}) completed {$course->title}. Certificate {$certificate->certificate_number} is ready in your dashboard to share with the student.",
-                                'certificate_ready_for_vendor',
-                                '/vendor/reports',
+                                'certificate_ready_for_organization',
+                                '/organization/reports',
                                 $enrollment->company_id,
                                 true
                             );

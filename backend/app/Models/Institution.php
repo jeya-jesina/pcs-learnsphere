@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 class Institution extends Model
 {
     protected $fillable = [
+        'company_id',
         'institution_code',
         'name',
         'company_name',
@@ -31,6 +32,11 @@ class Institution extends Model
         'created_by',
     ];
 
+    public function company(): BelongsTo
+    {
+        return $this->belongsTo(Company::class);
+    }
+
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
@@ -45,7 +51,7 @@ class Institution extends Model
     public function adminUser(): HasOne
     {
         return $this->hasOne(User::class, 'institution_id')
-            ->whereHas('role', fn ($q) => $q->where('name', Role::VENDOR));
+            ->whereHas('role', fn ($q) => $q->where('name', Role::ORGANIZATION));
     }
 
     public function batches(): HasMany

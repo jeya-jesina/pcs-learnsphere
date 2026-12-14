@@ -42,7 +42,7 @@ class EnterpriseLmsEndToEndTest extends TestCase
         $this->seed(DemoDataSeeder::class);
     }
 
-    public function test_vendor_trainer_student_provisioning_id_only_login_and_email_retry(): void
+    public function test_organization_trainer_student_provisioning_id_only_login_and_email_retry(): void
     {
         Mail::fake();
 
@@ -50,9 +50,10 @@ class EnterpriseLmsEndToEndTest extends TestCase
 
         Sanctum::actingAs($superAdmin);
 
-        // 1 & 2. Super Admin creates Vendor -> automatically active & credential email queued/sent synchronously
-        $vendorRes = $this->postJson('/api/super-admin/companies', [
+        // 1 & 2. Super Admin creates Organization -> automatically active & credential email queued/sent synchronously
+        $orgRes = $this->postJson('/api/super-admin/organizations', [
             'company_name' => 'Apex Global Tech',
+            'organization_type' => 'Institution',
             'company_email' => 'ops@apexglobal.test',
             'contact_person' => 'Karthik Raj',
             'phone' => '+91 98400 12345',
@@ -61,32 +62,33 @@ class EnterpriseLmsEndToEndTest extends TestCase
             ->assertJsonPath('company.status', 'active')
             ->assertJsonPath('email_delivery.sent', true);
 
-        $vendorIdCode = $vendorRes->json('company.vendor_code');
-        $vendorCompanyId = $vendorRes->json('company.id');
-        $vendorAdmin = User::findOrFail($vendorRes->json('vendor_admin.id'));
+        $orgIdCode = $orgRes->json('company.organization_code');
+        $orgCompanyId = $orgRes->json('company.id');
+        $orgAdmin = User::findOrFail($orgRes->json('organization_admin.id'));
 
-        $this->assertStringStartsWith('VND-', $vendorIdCode);
-        $this->assertTrue((bool) $vendorAdmin->must_change_password);
+        $this->assertStringStartsWith('ORG-', $orgIdCode);
+        $this->assertGreaterThan(0, (int) $orgRes->json('company.organization_number'));
+        $this->assertTrue((bool) $orgAdmin->must_change_password);
         Mail::assertSent(PlatformNotificationMail::class, fn (PlatformNotificationMail $m) => $m->hasTo('ops@apexglobal.test'));
 
-        $vendorEmailLog = EmailLog::where('recipient_user_id', $vendorAdmin->id)->latest()->firstOrFail();
-        $this->assertSame('sent', $vendorEmailLog->status);
-        $this->assertStringNotContainsString($vendorAdmin->password, json_encode($vendorEmailLog->payload));
+        $orgEmailLog = EmailLog::where('recipient_user_id', $orgAdmin->id)->latest()->firstOrFail();
+        $this->assertSame('sent', $orgEmailLog->status);
+        $this->assertStringNotContainsString($orgAdmin->password, json_encode($orgEmailLog->payload));
 
         // 3. Extract temp password via EmailLog resend (also verifies failed email retry flow safely rotating password)
-        $vendorEmailLog->update(['status' => 'failed', 'error_message' => 'Simulated SMTP timeout']);
+        $orgEmailLog->update(['status' => 'failed', 'error_message' => 'Simulated SMTP timeout']);
 
         $capturedTempPassword = null;
         Mail::assertNothingQueued();
 
         // Resend rotates temp password cleanly without reusing old plaintext
-        $oldHash = $vendorAdmin->fresh()->password;
-        $this->postJson("/api/super-admin/email-logs/{$vendorEmailLog->id}/resend")
+        $oldHash = $orgAdmin->fresh()->password;
+        $this->postJson("/api/super-admin/email-logs/{$orgEmailLog->id}/resend")
             ->assertOk()
             ->assertJsonPath('email_delivery.sent', true)
             ->assertJsonPath('email_delivery.status', 'sent');
 
-        $this->assertNotEquals($oldHash, $vendorAdmin->fresh()->password);
+        $this->assertNotEquals($oldHash, $orgAdmin->fresh()->password);
 
         // Set a known password directly for login assertion & check forced password change behavior
         Mail::sent(PlatformNotificationMail::class, function (PlatformNotificationMail $mail) use (&$capturedTempPassword) {
@@ -97,41 +99,41 @@ class EnterpriseLmsEndToEndTest extends TestCase
         });
         $this->assertNotEmpty($capturedTempPassword);
 
-        // Vendor CANNOT log in by email
+        // Organization CANNOT log in by email
         $this->postJson('/api/auth/login', [
             'login_id' => 'ops@apexglobal.test',
-            'role' => 'vendor',
+            'role' => 'organization',
             'password' => $capturedTempPassword,
         ])->assertStatus(422);
 
-        // Vendor CAN log in by Vendor ID
-        $vendorLogin = $this->postJson('/api/auth/login', [
-            'login_id' => $vendorIdCode,
-            'role' => 'vendor',
+        // Organization CAN log in by Organization ID
+        $this->postJson('/api/auth/login', [
+            'login_id' => $orgIdCode,
+            'role' => 'organization',
             'password' => $capturedTempPassword,
         ])->assertOk()
-            ->assertJsonPath('user.role', 'vendor')
+            ->assertJsonPath('user.role', 'organization')
             ->assertJsonPath('user.must_change_password', true);
 
-        // Direct profile/password change endpoint is blocked for Vendor, Trainer, Student; first-login uses /setup-first-password
-        Sanctum::actingAs($vendorAdmin->fresh());
+        // Direct profile/password change endpoint is blocked for Organization, Trainer, Student; first-login uses /setup-first-password
+        Sanctum::actingAs($orgAdmin->fresh());
         $this->putJson('/api/auth/password', [
             'current_password' => $capturedTempPassword,
-            'password' => 'VendorStrong@2026',
-            'password_confirmation' => 'VendorStrong@2026',
+            'password' => 'OrgStrong@2026',
+            'password_confirmation' => 'OrgStrong@2026',
         ])->assertForbidden();
 
         $this->postJson('/api/auth/setup-first-password', [
             'current_password' => $capturedTempPassword,
-            'password' => 'VendorStrong@2026',
-            'password_confirmation' => 'VendorStrong@2026',
+            'password' => 'OrgStrong@2026',
+            'password_confirmation' => 'OrgStrong@2026',
         ])->assertOk();
-        $this->assertFalse((bool) $vendorAdmin->fresh()->must_change_password);
+        $this->assertFalse((bool) $orgAdmin->fresh()->must_change_password);
 
-        // 4. Vendor CANNOT create Trainers (403); ONLY Super Admin creates Trainers (TRN-)
+        // 4. Organization CANNOT create Trainers (403); ONLY Super Admin creates Trainers (TRN-)
         $course = Course::firstOrFail();
-        $this->postJson('/api/vendor/users', [
-            'name' => 'Blocked Vendor Trainer',
+        $this->postJson('/api/organization/users', [
+            'name' => 'Blocked Organization Trainer',
             'email' => 'meera.trainer@apexglobal.test',
             'role' => 'trainer',
         ])->assertForbidden();
@@ -161,8 +163,8 @@ class EnterpriseLmsEndToEndTest extends TestCase
             ->assertJsonPath('user.status', 'active')
             ->assertJsonPath('user.is_trainer_allocated', true);
 
-        Sanctum::actingAs($vendorAdmin->fresh());
-        $studentRes = $this->postJson('/api/vendor/users', [
+        Sanctum::actingAs($orgAdmin->fresh());
+        $studentRes = $this->postJson('/api/organization/users', [
             'name' => 'Surya Narayanan',
             'college_name' => 'Anna University, Chennai',
             'email' => 'surya.student@apexglobal.test',
@@ -221,14 +223,14 @@ class EnterpriseLmsEndToEndTest extends TestCase
             ->assertJsonPath('user.must_change_password', false)
             ->assertJsonPath('redirect_to', '/student/dashboard');
 
-        $this->assertSame($vendorCompanyId, User::where('user_code', $studentCode)->value('company_id'));
+        $this->assertSame($orgCompanyId, User::where('user_code', $studentCode)->value('company_id'));
     }
 
     public function test_super_admin_only_courses_no_subscriptions_or_payments_and_no_self_enrollment(): void
     {
         Mail::fake();
         $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
-        $abcVendor = User::where('email', 'vendor@abc.gmail.com')->firstOrFail();
+        $abcOrg = User::where('email', 'org@abc.gmail.com')->firstOrFail();
         $arunTrainer = User::where('email', 'arunpcs@gmail.com')->firstOrFail();
         $abcStudent = User::where('email', 'abcstudent@gmail.com')->firstOrFail();
         $category = CourseCategory::firstOrFail();
@@ -243,10 +245,10 @@ class EnterpriseLmsEndToEndTest extends TestCase
         $this->postJson('/api/super-admin/plans', ['name' => 'Blocked'])->assertNotFound();
         $this->getJson('/api/super-admin/payments')->assertNotFound();
 
-        Sanctum::actingAs($abcVendor);
-        $this->getJson('/api/vendor/subscriptions')->assertNotFound();
-        $this->postJson('/api/vendor/subscriptions/checkout', ['subscription_plan_id' => 1])->assertNotFound();
-        $this->getJson('/api/vendor/payments')->assertNotFound();
+        Sanctum::actingAs($abcOrg);
+        $this->getJson('/api/organization/subscriptions')->assertNotFound();
+        $this->postJson('/api/organization/subscriptions/checkout', ['subscription_plan_id' => 1])->assertNotFound();
+        $this->getJson('/api/organization/payments')->assertNotFound();
 
         Sanctum::actingAs($abcStudent);
         $this->getJson('/api/payments')->assertNotFound();
@@ -254,8 +256,8 @@ class EnterpriseLmsEndToEndTest extends TestCase
         $this->postJson('/api/payments/course-verify', ['payment_id' => 'FAKE'])->assertNotFound();
         $this->postJson("/api/courses/{$pcsCourse->id}/enroll")->assertNotFound();
 
-        // 2. Only Super Admin can create, edit, delete courses or add modules/lessons (Vendors & Trainers get 403)
-        foreach ([$abcVendor, $arunTrainer, $abcStudent] as $nonAdmin) {
+        // 2. Only Super Admin can create, edit, delete courses or add modules/lessons (Organizations & Trainers get 403)
+        foreach ([$abcOrg, $arunTrainer, $abcStudent] as $nonAdmin) {
             Sanctum::actingAs($nonAdmin);
             $this->postJson('/api/courses', [
                 'title' => 'Blocked Non-Admin Course',
@@ -271,14 +273,14 @@ class EnterpriseLmsEndToEndTest extends TestCase
             $this->postJson("/api/modules/{$firstModule->id}/lessons", ['title' => 'Blocked Lesson'])->assertForbidden();
         }
 
-        // 3. Vendor is blocked from creating Trainers, and can provision multiple Students cleanly with dynamic course_id
-        Sanctum::actingAs($abcVendor);
-        $this->postJson('/api/vendor/users', [
+        // 3. Organization is blocked from creating Trainers, and can provision multiple Students cleanly with dynamic course_id
+        Sanctum::actingAs($abcOrg);
+        $this->postJson('/api/organization/users', [
             'name' => 'Blocked Trainer 1',
             'email' => 'ut1@abc.gmail.com',
             'role' => 'trainer',
         ])->assertForbidden();
-        $this->postJson('/api/vendor/users', [
+        $this->postJson('/api/organization/users', [
             'name' => 'Unlimited Student 1',
             'college_name' => 'PSG College of Technology',
             'email' => 'us1@abc.gmail.com',
@@ -288,7 +290,7 @@ class EnterpriseLmsEndToEndTest extends TestCase
             'purpose_of_joining' => 'Internship',
             'role' => 'student',
         ])->assertCreated();
-        $this->postJson('/api/vendor/users', [
+        $this->postJson('/api/organization/users', [
             'name' => 'Unlimited Student 2',
             'college_name' => 'NIT Trichy',
             'email' => 'us2@abc.gmail.com',
@@ -307,10 +309,10 @@ class EnterpriseLmsEndToEndTest extends TestCase
         $this->assertArrayHasKey('institutions_count', $saDash->json('stats'));
         $this->assertArrayHasKey('active_batches', $saDash->json('stats'));
 
-        Sanctum::actingAs($abcVendor);
-        $vDash = $this->getJson('/api/vendor/dashboard')->assertOk();
-        $this->assertArrayNotHasKey('total_payments', $vDash->json('stats'));
-        $this->assertNotEmpty($vDash->json('available_courses'));
+        Sanctum::actingAs($abcOrg);
+        $orgDash = $this->getJson('/api/organization/dashboard')->assertOk();
+        $this->assertArrayNotHasKey('total_payments', $orgDash->json('stats'));
+        $this->assertNotEmpty($orgDash->json('available_courses'));
     }
 
     public function test_course_daily_plan_company_catalog_scoping_and_trainer_allocation(): void
@@ -320,7 +322,7 @@ class EnterpriseLmsEndToEndTest extends TestCase
         $category = CourseCategory::firstOrFail();
         $abcCompany = Company::where('company_email', 'admin@abc.gmail.com')->firstOrFail();
         $xyzCompany = Company::where('company_email', 'admin@xyz.gmail.com')->firstOrFail();
-        $abcVendor = User::where('email', 'vendor@abc.gmail.com')->firstOrFail();
+        $abcOrg = User::where('email', 'org@abc.gmail.com')->firstOrFail();
         $abcStudent = User::where('email', 'abcstudent@gmail.com')->firstOrFail();
         $xyzStudent = User::where('email', 'xyzstudent@gmail.com')->firstOrFail();
         $arunTrainer = User::where('email', 'arunpcs@gmail.com')->firstOrFail();
@@ -446,7 +448,7 @@ class EnterpriseLmsEndToEndTest extends TestCase
         Storage::fake('local');
 
         $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
-        $abcVendor = User::where('email', 'vendor@abc.gmail.com')->firstOrFail();
+        $abcOrg = User::where('email', 'org@abc.gmail.com')->firstOrFail();
         $abcStudent = User::where('email', 'abcstudent@gmail.com')->firstOrFail();
         $xyzStudent = User::where('email', 'xyzstudent@gmail.com')->firstOrFail();
         $pcsStudent = User::where('email', 'pcsstudent@gmail.com')->firstOrFail();
@@ -484,8 +486,8 @@ class EnterpriseLmsEndToEndTest extends TestCase
         $this->assertArrayNotHasKey('email', $firstEnrollment['user']);
         $this->assertArrayNotHasKey('phone', $firstEnrollment['user']);
 
-        // ABC Vendor can view Batch details, and sees ABC students (tenant-safe isolation check)
-        Sanctum::actingAs($abcVendor);
+        // ABC Organization can view Batch details, and sees ABC students (tenant-safe isolation check)
+        Sanctum::actingAs($abcOrg);
         $batchDetail = $this->getJson("/api/batches/{$batchId}")->assertOk();
         $visibleStudentIds = collect($batchDetail->json('enrollments'))->pluck('user_id')->all();
         $this->assertContains($abcStudent->id, $visibleStudentIds);
@@ -874,13 +876,13 @@ class EnterpriseLmsEndToEndTest extends TestCase
             ]);
     }
 
-    public function test_vendor_trainer_request_to_qualified_assignment_and_schedule(): void
+    public function test_organization_trainer_request_to_qualified_assignment_and_schedule(): void
     {
         Mail::fake();
 
         $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
         $abcCompany = Company::where('company_email', 'admin@abc.gmail.com')->firstOrFail();
-        $abcVendor = User::where('email', 'vendor@abc.gmail.com')->firstOrFail();
+        $abcOrg = User::where('email', 'org@abc.gmail.com')->firstOrFail();
         $arunTrainer = User::where('email', 'arunpcs@gmail.com')->firstOrFail();
         $divyaTrainer = User::where('email', 'divyapcs@gmail.com')->firstOrFail();
         $category = CourseCategory::firstOrFail();
@@ -903,9 +905,9 @@ class EnterpriseLmsEndToEndTest extends TestCase
         ])->assertCreated();
         $courseId = $courseRes->json('course.id');
 
-        // Vendors cannot request trainers independently or manage offerings; Super Admin directly allocates qualified PCS trainers to Batches
-        Sanctum::actingAs($abcVendor);
-        $this->postJson('/api/vendor/course-offerings', ['course_id' => $courseId])->assertNotFound();
+        // Organizations cannot request trainers independently or manage offerings; Super Admin directly allocates qualified PCS trainers to Batches
+        Sanctum::actingAs($abcOrg);
+        $this->postJson('/api/organization/course-offerings', ['course_id' => $courseId])->assertNotFound();
         $this->postJson('/api/trainer-requests', ['course_id' => $courseId])->assertNotFound();
 
         Sanctum::actingAs($superAdmin);
@@ -1126,15 +1128,15 @@ class EnterpriseLmsEndToEndTest extends TestCase
         // 3. Both accounts can sign in using their emailed User ID & proper Password
         $this->postJson('/api/auth/login', [
             'login_id' => $instUserCode,
-            'role' => 'vendor',
+            'role' => 'organization',
             'password' => $instPassword,
-        ])->assertOk()->assertJsonPath('redirect_to', '/vendor/dashboard');
+        ])->assertOk()->assertJsonPath('redirect_to', '/organization/dashboard');
 
         $this->postJson('/api/auth/login', [
             'login_id' => $collegeUserCode,
-            'role' => 'vendor',
+            'role' => 'organization',
             'password' => $collegePassword,
-        ])->assertOk()->assertJsonPath('redirect_to', '/vendor/dashboard');
+        ])->assertOk()->assertJsonPath('redirect_to', '/organization/dashboard');
     }
 
     public function test_super_admin_can_create_and_update_institution_with_pan_or_license_number(): void

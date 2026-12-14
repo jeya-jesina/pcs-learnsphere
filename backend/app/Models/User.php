@@ -55,7 +55,7 @@ class User extends Authenticatable
     ];
 
     /**
-     * Shared validation rules for student profile fields across Super Admin and Vendor controllers.
+     * Shared validation rules for student profile fields across Super Admin and Organization controllers.
      *
      * @return array<string, array<int, mixed>>
      */
@@ -193,9 +193,9 @@ class User extends Authenticatable
         return $this->hasRole(Role::SUPER_ADMIN);
     }
 
-    public function isVendor(): bool
+    public function isOrganization(): bool
     {
-        return $this->hasRole(Role::VENDOR);
+        return $this->hasRole(Role::ORGANIZATION);
     }
 
     public function isTrainer(): bool

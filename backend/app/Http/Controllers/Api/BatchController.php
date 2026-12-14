@@ -52,13 +52,13 @@ class BatchController extends Controller
             'course:id,title,course_code,category_id,company_id',
             'course.category:id,name',
             'course.modules:id,course_id,title',
-            'ownerCompany:id,company_name,vendor_code',
+            'ownerCompany:id,company_name,organization_number,organization_code,vendor_code',
             'institution:id,institution_code,name,institution_type',
-            'participatingCompanies:id,company_name,vendor_code',
+            'participatingCompanies:id,company_name,organization_number,organization_code,vendor_code',
             'trainers:id,user_code,name,email,expertise,company_id',
         ])->withCount(['enrollments', 'liveClasses', 'dailyTasks']);
 
-        if ($user->isVendor()) {
+        if ($user->isOrganization()) {
             $query->where(function ($q) use ($user) {
                 $q->where('owner_company_id', $user->company_id)
                     ->orWhereHas('participatingCompanies', fn ($sub) => $sub->where('companies.id', $user->company_id));
@@ -80,7 +80,7 @@ class BatchController extends Controller
             ->map(function (Batch $batch) use ($user) {
                 $totalPlanned = $batch->liveClasses()->count();
                 $completedClasses = $batch->liveClasses()->where('status', 'completed')->count();
-                $visibleEnrollmentsCount = $user->isVendor()
+                $visibleEnrollmentsCount = $user->isOrganization()
                     ? $batch->enrollments()->where('company_id', $user->company_id)->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)->distinct('user_id')->count('user_id')
                     : ($user->isStudent() ? 1 : $batch->enrollments()->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)->distinct('user_id')->count('user_id'));
 
@@ -802,7 +802,7 @@ class BatchController extends Controller
 
         $query = User::with([
             'role:id,name,display_name',
-            'company:id,company_name,vendor_code,company_type',
+            'company:id,company_name,organization_number,organization_code,vendor_code,company_type',
             'institution:id,institution_code,name,institution_type',
             'course:id,title,course_code',
         ])
@@ -882,18 +882,18 @@ class BatchController extends Controller
 
         $batch->load([
             'course' => fn ($q) => $q->with(['category:id,name,description', 'modules.lessons', 'company:id,company_name', 'instructor:id,user_code,name']),
-            'ownerCompany:id,company_name,vendor_code',
+            'ownerCompany:id,company_name,organization_number,organization_code,vendor_code',
             'institution:id,institution_code,name,institution_type',
-            'participatingCompanies:id,company_name,vendor_code',
+            'participatingCompanies:id,company_name,organization_number,organization_code,vendor_code',
             'trainers:id,user_code,name,email,expertise,company_id',
         ]);
 
         // Strict company data isolation & student privacy on student list & analytics
-        $studentsQuery = Enrollment::with(['user.role:id,name', 'user.company:id,vendor_code,company_name,company_type', 'user.course:id,title,course_code', 'company:id,company_name,vendor_code,company_type'])
+        $studentsQuery = Enrollment::with(['user.role:id,name', 'user.company:id,organization_number,organization_code,vendor_code,company_name,company_type', 'user.course:id,title,course_code', 'company:id,company_name,organization_number,organization_code,vendor_code,company_type'])
             ->where('batch_id', $batch->id)
             ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES);
 
-        if ($user->isVendor()) {
+        if ($user->isOrganization()) {
             $studentsQuery->where('company_id', $user->company_id);
         } elseif ($user->isStudent()) {
             $studentsQuery->where('user_id', $user->id);

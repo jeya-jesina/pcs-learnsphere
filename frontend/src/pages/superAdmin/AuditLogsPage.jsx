@@ -27,7 +27,7 @@ export function AuditLogsPage() {
     setLoading(true);
     setError(null);
     try {
-      const endpoint = user?.role === 'super_admin' ? '/super-admin/audit-logs' : '/vendor/audit-logs';
+      const endpoint = user?.role === 'super_admin' ? '/super-admin/audit-logs' : '/organization/audit-logs';
       const { data } = await api.get(endpoint);
       setLogs(data.audit_logs || []);
     } catch (err) {

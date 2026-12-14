@@ -120,7 +120,7 @@ class SuperAdminController extends Controller
             ->withCount([
                 'users as trainers_count' => fn ($q) => $q->whereHas('role', fn ($r) => $r->where('name', Role::TRAINER)),
                 'users as students_count' => fn ($q) => $q->whereHas('role', fn ($r) => $r->where('name', Role::STUDENT)),
-                'users as admins_count' => fn ($q) => $q->whereHas('role', fn ($r) => $r->where('name', Role::VENDOR)),
+                'users as admins_count' => fn ($q) => $q->whereHas('role', fn ($r) => $r->where('name', Role::ORGANIZATION)),
                 'courses',
                 'batches',
             ])
@@ -128,6 +128,7 @@ class SuperAdminController extends Controller
             ->when($search, fn ($q) => $q->where(function ($sub) use ($search) {
                 $sub->where('company_name', 'like', "%{$search}%")
                     ->orWhere('company_email', 'like', "%{$search}%")
+                    ->orWhere('organization_code', 'like', "%{$search}%")
                     ->orWhere('vendor_code', 'like', "%{$search}%");
             }))
             ->orderByRaw("CASE WHEN company_type = 'owner' THEN 0 ELSE 1 END")
@@ -140,13 +141,14 @@ class SuperAdminController extends Controller
                 ];
             });
 
-        return response()->json(['companies' => $companies]);
+        return response()->json(['companies' => $companies, 'organizations' => $companies]);
     }
 
     public function storeCompany(Request $request): JsonResponse
     {
         $data = $request->validate([
             'company_name' => ['required', 'string', 'max:255'],
+            'organization_type' => ['nullable', Rule::in(['Institution', 'College Management', 'College', 'University', 'Company', 'Training Partner', 'Other'])],
             'company_email' => ['required', 'email', 'max:255', 'unique:companies,company_email', 'unique:users,email'],
             'contact_person' => ['required', 'string', 'max:255'],
             'phone' => ['required', 'string', 'max:40'],
@@ -161,22 +163,25 @@ class SuperAdminController extends Controller
             'company_logo' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp,svg', 'max:2048'],
         ]);
 
-        $vendorRole = Role::where('name', Role::VENDOR)->firstOrFail();
+        $orgRole = Role::where('name', Role::ORGANIZATION)->firstOrFail();
         $logoPath = $request->hasFile('company_logo')
             ? $request->file('company_logo')->store('company_logos', 'public')
             : null;
 
         $tempPassword = CodeGeneratorService::properPassword($data['company_name']);
 
-        [$company, $vendorAdmin] = DB::transaction(function () use ($data, $vendorRole, $logoPath, $tempPassword) {
-            $vendorCode = CodeGeneratorService::vendorCode();
+        [$company, $orgAdmin] = DB::transaction(function () use ($data, $orgRole, $logoPath, $tempPassword) {
+            $orgIdentity = CodeGeneratorService::allocateNextOrganizationIdentity();
 
             $company = Company::create([
-                'vendor_code' => $vendorCode,
+                'vendor_code' => $orgIdentity['organization_code'],
+                'organization_number' => $orgIdentity['organization_number'],
+                'organization_code' => $orgIdentity['organization_code'],
                 'company_name' => $data['company_name'],
                 'company_email' => $data['company_email'],
                 'company_logo' => $logoPath,
-                'company_type' => 'vendor',
+                'company_type' => 'organization',
+                'organization_type' => $data['organization_type'] ?? 'Organization',
                 'subscription_status' => 'active',
                 'status' => ($data['status'] ?? 'active') === 'suspended' ? 'suspended' : 'active',
                 'contact_person' => $data['contact_person'],
@@ -192,67 +197,74 @@ class SuperAdminController extends Controller
                 'brand_color' => $data['brand_color'] ?? '#2638A8',
             ]);
 
-            $vendorAdmin = User::create([
-                'user_code' => CodeGeneratorService::userCode($vendorCode, Role::VENDOR),
+            $orgAdmin = User::create([
+                'user_code' => CodeGeneratorService::userCode($orgIdentity['organization_code'], Role::ORGANIZATION),
                 'company_id' => $company->id,
-                'management_type' => 'vendor',
-                'role_id' => $vendorRole->id,
+                'management_type' => 'organization',
+                'role_id' => $orgRole->id,
                 'name' => $data['contact_person'],
                 'email' => $data['company_email'],
                 'phone' => $data['phone'],
-                'job_title' => 'Company Administrator',
+                'job_title' => 'Organization Administrator',
                 'password' => Hash::make($tempPassword),
                 'status' => 'active',
                 'must_change_password' => true,
                 'email_verified_at' => now(),
             ]);
 
-            return [$company, $vendorAdmin];
+            return [$company, $orgAdmin];
         });
 
         $emailResult = TenantAccessService::sendMailSafe(
-            $vendorAdmin->email,
+            $orgAdmin->email,
             new PlatformNotificationMail(
-                mailSubject: 'PCS LearnSphere — Your Vendor ID & Login Credentials',
-                recipientName: $vendorAdmin->name,
+                mailSubject: "PCS LearnSphere — Your {$company->organization_label} ID & Login Credentials",
+                recipientName: $orgAdmin->name,
                 heading: 'Welcome to PCS LearnSphere',
                 lines: [
-                    "Your organization {$company->company_name} has been created and automatically activated on PCS LearnSphere.",
-                    "Sign in using your Vendor ID ({$company->vendor_code}) and temporary password below (do NOT use email to sign in). You will be asked to update your password after first login.",
+                    "Your organization {$company->company_name} ({$company->organization_label}) has been created and automatically activated on PCS LearnSphere.",
+                    "Sign in using your Organization ID ({$company->organization_code}) and temporary password below (do NOT use email to sign in). You will be asked to update your password after first login.",
                 ],
-                actionLabel: 'Sign In with Vendor ID',
+                actionLabel: 'Sign In with Organization ID',
                 actionUrl: rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/') . '/login',
-                highlightBox: "Vendor ID: {$company->vendor_code}\nPortal User ID: {$vendorAdmin->user_code}\nTemporary Password: {$tempPassword}"
+                highlightBox: "Organization: {$company->organization_label}\nOrganization ID: {$company->organization_code}\nPortal User ID: {$orgAdmin->user_code}\nTemporary Password: {$tempPassword}"
             ),
-            'vendor_created',
+            'organization_created',
             [
                 'company_id' => $company->id,
-                'recipient_user_id' => $vendorAdmin->id,
+                'recipient_user_id' => $orgAdmin->id,
                 'related_type' => Company::class,
                 'related_id' => $company->id,
             ]
         );
 
         AuditLogService::record(
-            'company.created',
-            "Super Admin provisioned & activated vendor {$company->company_name} ({$company->vendor_code}).",
+            'organization.created',
+            "Super Admin provisioned & activated {$company->organization_label}: {$company->company_name} ({$company->organization_code}).",
             $request->user()->id,
             $company->id,
             Company::class,
             $company->id,
-            ['vendor_code' => $company->vendor_code, 'email_status' => $emailResult['status']],
+            [
+                'organization_number' => $company->organization_number,
+                'organization_code' => $company->organization_code,
+                'email_status' => $emailResult['status'],
+            ],
             $request
         );
 
         $msg = $emailResult['sent']
-            ? 'Vendor company created, automatically activated, and credentials emailed.'
-            : 'Vendor company created and activated, but email delivery failed or was logged only: ' . ($emailResult['message'] ?? 'Check Email Delivery Logs.');
+            ? "{$company->organization_label} ({$company->company_name}) created, activated, and credentials emailed."
+            : "{$company->organization_label} ({$company->company_name}) created and activated, but email delivery failed or was logged only: " . ($emailResult['message'] ?? 'Check Email Delivery Logs.');
+
+        $freshCompany = $company->fresh();
 
         return response()->json([
             'message' => $msg,
             'email_delivery' => $emailResult,
-            'company' => $company->fresh(),
-            'vendor_admin' => $vendorAdmin->load('role'),
+            'organization' => $freshCompany,
+            'company' => $freshCompany,
+            'organization_admin' => $orgAdmin->load('role'),
         ], 201);
     }
 
@@ -270,29 +282,29 @@ class SuperAdminController extends Controller
         $oldStatus = $company->status;
         $company->update(['status' => $data['status']]);
 
-        $vendorAdmin = User::where('company_id', $company->id)
-            ->whereHas('role', fn ($q) => $q->where('name', Role::VENDOR))
+        $orgAdmin = User::where('company_id', $company->id)
+            ->whereHas('role', fn ($q) => $q->where('name', Role::ORGANIZATION))
             ->first();
 
-        if ($vendorAdmin) {
+        if ($orgAdmin) {
             $msg = $data['status'] === 'active'
-                ? 'Your vendor organization account is active on PCS LearnSphere.'
-                : 'Your vendor company access was suspended by PCS Super Admin.' . (! empty($data['notes']) ? " Note: {$data['notes']}" : '');
+                ? 'Your organization account is active on PCS LearnSphere.'
+                : 'Your organization access was suspended by PCS Super Admin.' . (! empty($data['notes']) ? " Note: {$data['notes']}" : '');
 
             TenantAccessService::notify(
-                $vendorAdmin->id,
-                'Company Status Updated',
+                $orgAdmin->id,
+                'Organization Status Updated',
                 $msg,
                 $data['status'] === 'active' ? 'success' : 'warning',
-                '/vendor/dashboard',
+                '/organization/dashboard',
                 $company->id,
                 true
             );
         }
 
         AuditLogService::record(
-            'company.status_updated',
-            "Company {$company->company_name} status changed from {$oldStatus} to {$data['status']}.",
+            'organization.status_updated',
+            "Organization {$company->company_name} status changed from {$oldStatus} to {$data['status']}.",
             $request->user()->id,
             $company->id,
             Company::class,
@@ -302,20 +314,21 @@ class SuperAdminController extends Controller
         );
 
         return response()->json([
-            'message' => "Company status updated to {$data['status']}.",
+            'message' => "Organization status updated to {$data['status']}.",
+            'organization' => $company->fresh(),
             'company' => $company->fresh(),
         ]);
     }
 
     /**
-     * List Vendor Registration Applications (pending, active, rejected).
+     * List Organization Registration Applications (pending, active, rejected).
      */
-    public function vendorApplications(Request $request): JsonResponse
+    public function organizationApplications(Request $request): JsonResponse
     {
         $status = $request->string('status')->toString();
 
         $apps = Company::with(['reviewer:id,name,email'])
-            ->where('company_type', 'vendor')
+            ->where('company_type', 'organization')
             ->when($status, fn ($q) => $q->where('status', $status))
             ->orderByRaw("CASE WHEN status = 'pending' THEN 0 WHEN status = 'rejected' THEN 1 ELSE 2 END")
             ->latest()
@@ -324,14 +337,14 @@ class SuperAdminController extends Controller
                 return [
                     ...$c->toArray(),
                     'has_proof_document' => (bool) $c->proof_document_path,
-                    'proof_document_url' => $c->proof_document_path ? url("/api/super-admin/vendor-applications/{$c->id}/proof") : null,
+                    'proof_document_url' => $c->proof_document_path ? url("/api/super-admin/organization-applications/{$c->id}/proof") : null,
                 ];
             });
 
         return response()->json(['applications' => $apps]);
     }
 
-    public function viewVendorProof(Company $company): BinaryFileResponse|JsonResponse
+    public function viewOrganizationProof(Company $company): BinaryFileResponse|JsonResponse
     {
         if (! $company->proof_document_path || ! Storage::disk('local')->exists($company->proof_document_path)) {
             return response()->json(['message' => 'Organization proof document not found.'], 404);
@@ -344,21 +357,31 @@ class SuperAdminController extends Controller
         ]);
     }
 
-    public function approveVendorApplication(Request $request, Company $company): JsonResponse
+    public function approveOrganizationApplication(Request $request, Company $company): JsonResponse
     {
         if ($company->isOwner()) {
-            return response()->json(['message' => 'Cannot approve PCS owner company.'], 422);
+            return response()->json(['message' => 'Cannot approve PCS owner organization.'], 422);
         }
 
         $admin = $request->user();
-        $vendorRole = Role::where('name', Role::VENDOR)->firstOrFail();
+        $orgRole = Role::where('name', Role::ORGANIZATION)->firstOrFail();
         $tempPassword = CodeGeneratorService::properPassword($company->company_name);
 
-        [$company, $vendorAdmin] = DB::transaction(function () use ($company, $admin, $vendorRole, $tempPassword) {
-            $vendorCode = $company->vendor_code ?: CodeGeneratorService::vendorCode();
+        [$company, $orgAdmin] = DB::transaction(function () use ($company, $admin, $orgRole, $tempPassword) {
+            if (! $company->organization_number) {
+                $orgIdentity = CodeGeneratorService::allocateNextOrganizationIdentity();
+                $orgNumber = $orgIdentity['organization_number'];
+                $orgCode = $company->organization_code ?: $orgIdentity['organization_code'];
+            } else {
+                $orgNumber = $company->organization_number;
+                $orgCode = $company->organization_code ?: ('ORG-' . str_pad((string) $orgNumber, 3, '0', STR_PAD_LEFT));
+            }
 
             $company->update([
-                'vendor_code' => $vendorCode,
+                'organization_number' => $orgNumber,
+                'organization_code' => $orgCode,
+                'vendor_code' => $company->vendor_code ?: $orgCode,
+                'company_type' => 'organization',
                 'status' => 'active',
                 'subscription_status' => 'active',
                 'rejection_reason' => null,
@@ -366,16 +389,16 @@ class SuperAdminController extends Controller
                 'reviewed_at' => now(),
             ]);
 
-            $vendorAdmin = User::where('company_id', $company->id)
-                ->whereHas('role', fn ($q) => $q->where('name', Role::VENDOR))
+            $orgAdmin = User::where('company_id', $company->id)
+                ->whereHas('role', fn ($q) => $q->where('name', Role::ORGANIZATION))
                 ->first();
 
-            if (! $vendorAdmin) {
-                $vendorAdmin = User::create([
-                    'user_code' => CodeGeneratorService::userCode($vendorCode, Role::VENDOR),
+            if (! $orgAdmin) {
+                $orgAdmin = User::create([
+                    'user_code' => CodeGeneratorService::userCode($orgCode, Role::ORGANIZATION),
                     'company_id' => $company->id,
-                    'management_type' => 'vendor',
-                    'role_id' => $vendorRole->id,
+                    'management_type' => 'organization',
+                    'role_id' => $orgRole->id,
                     'name' => $company->contact_person ?: $company->company_name,
                     'email' => $company->company_email,
                     'phone' => $company->phone,
@@ -386,76 +409,77 @@ class SuperAdminController extends Controller
                     'email_verified_at' => now(),
                 ]);
             } else {
-                $vendorAdmin->update([
-                    'user_code' => $vendorAdmin->user_code ?: CodeGeneratorService::userCode($vendorCode, Role::VENDOR),
+                $orgAdmin->update([
+                    'user_code' => $orgAdmin->user_code ?: CodeGeneratorService::userCode($orgCode, Role::ORGANIZATION),
                     'password' => Hash::make($tempPassword),
                     'status' => 'active',
                     'must_change_password' => true,
                 ]);
             }
 
-            return [$company->fresh(), $vendorAdmin->fresh(['role', 'company'])];
+            return [$company->fresh(), $orgAdmin->fresh(['role', 'company'])];
         });
 
         $setupToken = Str::random(48);
         DB::table('password_reset_tokens')->updateOrInsert(
-            ['email' => $vendorAdmin->email],
+            ['email' => $orgAdmin->email],
             ['token' => Hash::make($setupToken), 'created_at' => now()]
         );
 
         $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
-        $setupUrl = "{$frontendUrl}/forgot-password?email=" . urlencode($vendorAdmin->email) . '&token=' . urlencode($setupToken);
+        $setupUrl = "{$frontendUrl}/forgot-password?email=" . urlencode($orgAdmin->email) . '&token=' . urlencode($setupToken);
 
         $emailResult = TenantAccessService::sendMailSafe(
-            $vendorAdmin->email,
+            $orgAdmin->email,
             new PlatformNotificationMail(
-                mailSubject: 'PCS LearnSphere — Vendor Application Approved & Login Credentials',
-                recipientName: $vendorAdmin->name,
-                heading: 'Your Vendor Account is Approved & Active',
+                mailSubject: "PCS LearnSphere — {$company->organization_label} Approved & Login Credentials",
+                recipientName: $orgAdmin->name,
+                heading: 'Your Organization Account is Approved & Active',
                 lines: [
-                    "Congratulations! Your vendor application for {$company->company_name} has been approved by PCS Super Admin.",
-                    "Sign in using your Vendor ID ({$company->vendor_code}) and temporary password below, or set your permanent password using the secure setup link.",
+                    "Congratulations! Your organization application for {$company->company_name} ({$company->organization_label}) has been approved by PCS Super Admin.",
+                    "Sign in using your Organization ID ({$company->organization_code}) and temporary password below, or set your permanent password using the secure setup link.",
                 ],
                 actionLabel: 'Set Password / Sign In',
                 actionUrl: $setupUrl,
-                highlightBox: "Vendor ID: {$company->vendor_code}\nPortal User ID: {$vendorAdmin->user_code}\nTemporary Password: {$tempPassword}\nSetup Link: {$setupUrl}"
+                highlightBox: "Organization: {$company->organization_label}\nOrganization ID: {$company->organization_code}\nPortal User ID: {$orgAdmin->user_code}\nTemporary Password: {$tempPassword}\nSetup Link: {$setupUrl}"
             ),
-            'vendor_approved',
+            'organization_approved',
             [
                 'company_id' => $company->id,
-                'recipient_user_id' => $vendorAdmin->id,
+                'recipient_user_id' => $orgAdmin->id,
                 'related_type' => Company::class,
                 'related_id' => $company->id,
             ]
         );
 
         AuditLogService::record(
-            'vendor.application_approved',
-            "Super Admin approved vendor {$company->company_name} ({$company->vendor_code}).",
+            'organization.application_approved',
+            "Super Admin approved {$company->organization_label}: {$company->company_name} ({$company->organization_code}).",
             $admin->id,
             $company->id,
             Company::class,
             $company->id,
-            ['vendor_code' => $company->vendor_code, 'email_status' => $emailResult['status']],
+            ['organization_number' => $company->organization_number, 'organization_code' => $company->organization_code, 'email_status' => $emailResult['status']],
             $request
         );
 
         $msg = $emailResult['sent']
-            ? "Vendor approved, Vendor ID ({$company->vendor_code}) generated, and setup credentials emailed."
-            : "Vendor approved ({$company->vendor_code}), but email delivery needs attention: " . ($emailResult['message'] ?? 'Check Email Logs.');
+            ? "Organization approved ({$company->organization_label} · {$company->organization_code}), and setup credentials emailed."
+            : "Organization approved ({$company->organization_label} · {$company->organization_code}), but email delivery needs attention: " . ($emailResult['message'] ?? 'Check Email Logs.');
 
         return response()->json([
             'message' => $msg,
             'email_delivery' => $emailResult,
+            'organization' => $company,
             'company' => $company,
-            'vendor_admin' => $vendorAdmin,
+            'organization_admin' => $orgAdmin,
         ]);
     }
 
-    public function rejectVendorApplication(Request $request, Company $company): JsonResponse
+    public function rejectOrganizationApplication(Request $request, Company $company): JsonResponse
     {
         if ($company->isOwner()) {
-            return response()->json(['message' => 'Cannot reject PCS owner company.'], 422);
+            return response()->json(['message' => 'Cannot reject PCS owner organization.'], 422);
         }
 
         $data = $request->validate([
@@ -476,23 +500,23 @@ class SuperAdminController extends Controller
         $emailResult = TenantAccessService::sendMailSafe(
             $company->company_email,
             new PlatformNotificationMail(
-                mailSubject: 'PCS LearnSphere — Vendor Application Update',
+                mailSubject: 'PCS LearnSphere — Organization Application Update',
                 recipientName: $company->contact_person ?: $company->company_name,
-                heading: 'Vendor Registration Not Approved',
+                heading: 'Organization Registration Not Approved',
                 lines: [
-                    "Your vendor registration application for {$company->company_name} was not approved at this time.",
+                    "Your organization registration application for {$company->company_name} was not approved at this time.",
                     "Reason: {$company->rejection_reason}",
                     'If you have updated documents or questions, please contact Pavitha Consultancy Services (PCS).',
                 ],
                 highlightBox: "Organization: {$company->company_name}\nStatus: Rejected\nReason: {$company->rejection_reason}"
             ),
-            'vendor_rejected',
+            'organization_rejected',
             ['company_id' => $company->id, 'related_type' => Company::class, 'related_id' => $company->id]
         );
 
         AuditLogService::record(
-            'vendor.application_rejected',
-            "Super Admin rejected vendor application for {$company->company_name}.",
+            'organization.application_rejected',
+            "Super Admin rejected organization application for {$company->company_name}.",
             $admin->id,
             $company->id,
             Company::class,
@@ -502,23 +526,31 @@ class SuperAdminController extends Controller
         );
 
         return response()->json([
-            'message' => 'Vendor application rejected and applicant notified.',
+            'message' => 'Organization application rejected and applicant notified.',
             'email_delivery' => $emailResult,
+            'organization' => $company->fresh(),
             'company' => $company->fresh(),
         ]);
     }
 
     public function institutions(): JsonResponse
     {
-        $institutions = Institution::with(['adminUser.company:id,vendor_code'])
+        $institutions = Institution::with([
+            'company:id,organization_number,organization_code,vendor_code',
+            'adminUser.company:id,organization_number,organization_code,vendor_code',
+        ])
             ->withCount(['students', 'batches'])
             ->latest()
             ->get()
             ->map(function (Institution $inst) {
+                $company = $inst->company ?? $inst->adminUser?->company;
                 return [
                     ...$inst->toArray(),
+                    'company_id' => $inst->company_id ?? $company?->id,
                     'user_code' => $inst->adminUser?->user_code,
-                    'vendor_code' => $inst->adminUser?->company?->vendor_code,
+                    'organization_number' => $company?->organization_number,
+                    'organization_code' => $company?->organization_code ?? $company?->vendor_code,
+                    'organization_label' => $company?->organization_label,
                     'logo_url' => $inst->logo_path ? url('/api/storage/' . ltrim($inst->logo_path, '/')) : null,
                     'has_id_proof' => (bool) $inst->id_proof_path,
                     'id_proof_url' => $inst->id_proof_path ? url("/api/super-admin/institutions/{$inst->id}/id-proof") : null,
@@ -554,12 +586,33 @@ class SuperAdminController extends Controller
                 ? $request->file('logo_image')->store('institution_logos', 'public')
                 : null;
 
-            $vendorRole = Role::where('name', Role::VENDOR)->firstOrFail();
+            $orgRole = Role::where('name', Role::ORGANIZATION)->firstOrFail();
             $plainPassword = CodeGeneratorService::properPassword($data['company_name']);
             $email = strtolower(trim($data['contact_email']));
 
-            [$institution, $company, $adminUser] = DB::transaction(function () use ($data, $registration, $logoPath, $vendorRole, $plainPassword, $email, $request) {
+            [$institution, $company, $adminUser] = DB::transaction(function () use ($data, $registration, $logoPath, $orgRole, $plainPassword, $email, $request) {
+                $orgIdentity = CodeGeneratorService::allocateNextOrganizationIdentity();
+
+                $company = Company::create([
+                    'vendor_code' => $orgIdentity['organization_code'],
+                    'organization_number' => $orgIdentity['organization_number'],
+                    'organization_code' => $orgIdentity['organization_code'],
+                    'company_name' => trim($data['company_name']),
+                    'company_email' => $email,
+                    'company_logo' => $logoPath,
+                    'company_type' => 'organization',
+                    'organization_type' => 'Institution',
+                    'subscription_status' => 'active',
+                    'status' => 'active',
+                    'contact_person' => trim($data['name']),
+                    'phone' => trim($data['phone']),
+                    'gst_number' => $registration['gst_number'],
+                    'registration_number' => $registration['pan_number'] ?? $registration['license_number'],
+                    'brand_color' => '#2638A8',
+                ]);
+
                 $institution = Institution::create([
+                    'company_id' => $company->id,
                     'institution_code' => CodeGeneratorService::institutionCode(),
                     'name' => trim($data['name']),
                     'company_name' => trim($data['company_name']),
@@ -575,29 +628,12 @@ class SuperAdminController extends Controller
                     'created_by' => $request->user()->id,
                 ]);
 
-                $vendorCode = CodeGeneratorService::vendorCode();
-                $company = Company::create([
-                    'vendor_code' => $vendorCode,
-                    'company_name' => trim($data['company_name']),
-                    'company_email' => $email,
-                    'company_logo' => $logoPath,
-                    'company_type' => 'vendor',
-                    'organization_type' => 'Institution',
-                    'subscription_status' => 'active',
-                    'status' => 'active',
-                    'contact_person' => trim($data['name']),
-                    'phone' => trim($data['phone']),
-                    'gst_number' => $registration['gst_number'],
-                    'registration_number' => $registration['pan_number'] ?? $registration['license_number'],
-                    'brand_color' => '#2638A8',
-                ]);
-
                 $adminUser = User::create([
                     'user_code' => CodeGeneratorService::institutionUserCode('institution'),
                     'company_id' => $company->id,
                     'management_type' => 'institution',
                     'institution_id' => $institution->id,
-                    'role_id' => $vendorRole->id,
+                    'role_id' => $orgRole->id,
                     'name' => trim($data['name']),
                     'email' => $email,
                     'phone' => trim($data['phone']),
@@ -615,16 +651,16 @@ class SuperAdminController extends Controller
             $emailResult = TenantAccessService::sendMailSafe(
                 $adminUser->email,
                 new PlatformNotificationMail(
-                    mailSubject: "PCS LearnSphere — Institution Login Credentials ({$adminUser->user_code})",
+                    mailSubject: "PCS LearnSphere — {$company->organization_label} Login Credentials ({$adminUser->user_code})",
                     recipientName: $adminUser->name,
-                    heading: 'Your Institution Account is Ready',
+                    heading: 'Your Institution Organization Account is Ready',
                     lines: [
-                        "Your institution {$institution->company_name} has been registered on PCS LearnSphere.",
-                        "Use the User ID (or Vendor ID) and Password below to sign in on the Vendor login tab.",
+                        "Your institution {$institution->company_name} has been registered as {$company->organization_label} on PCS LearnSphere.",
+                        "Use your User ID ({$adminUser->user_code}) or Organization ID ({$company->organization_code}) and Password below to sign in.",
                     ],
                     actionLabel: 'Sign In to PCS LearnSphere',
                     actionUrl: $loginUrl,
-                    highlightBox: "User ID: {$adminUser->user_code}\nVendor ID: {$company->vendor_code}\nPassword: {$plainPassword}\nLogin URL: {$loginUrl}"
+                    highlightBox: "Organization: {$company->organization_label}\nUser ID: {$adminUser->user_code}\nOrganization ID: {$company->organization_code}\nPassword: {$plainPassword}\nLogin URL: {$loginUrl}"
                 ),
                 'institution_created',
                 [
@@ -635,17 +671,21 @@ class SuperAdminController extends Controller
                 ]
             );
 
-            AuditLogService::record('institution.created', "Institution '{$institution->company_name}' ({$institution->institution_code}) created and credentials mailed to {$adminUser->email}.", $request->user()->id, $company->id, Institution::class, $institution->id, ['user_code' => $adminUser->user_code, 'email_status' => $emailResult['status']], $request);
+            AuditLogService::record('institution.created', "Institution '{$institution->company_name}' ({$company->organization_label}, {$institution->institution_code}) created and credentials mailed to {$adminUser->email}.", $request->user()->id, $company->id, Institution::class, $institution->id, ['user_code' => $adminUser->user_code, 'organization_number' => $company->organization_number, 'email_status' => $emailResult['status']], $request);
 
             return response()->json([
                 'message' => $emailResult['sent']
-                    ? "Institution created. User ID ({$adminUser->user_code}) & Password emailed to {$adminUser->email}."
-                    : "Institution created ({$adminUser->user_code}), but email delivery needs attention: " . ($emailResult['message'] ?? 'Check Email Logs.'),
+                    ? "Institution created as {$company->organization_label}. User ID ({$adminUser->user_code}) & Password emailed to {$adminUser->email}."
+                    : "Institution created as {$company->organization_label} ({$adminUser->user_code}), but email delivery needs attention: " . ($emailResult['message'] ?? 'Check Email Logs.'),
                 'email_delivery' => $emailResult,
+                'organization' => $company,
                 'institution' => [
                     ...$institution->toArray(),
+                    'company_id' => $company->id,
                     'user_code' => $adminUser->user_code,
-                    'vendor_code' => $company->vendor_code,
+                    'organization_number' => $company->organization_number,
+                    'organization_code' => $company->organization_code,
+                    'organization_label' => $company->organization_label,
                     'logo_url' => $institution->logo_path ? url('/api/storage/' . ltrim($institution->logo_path, '/')) : null,
                     'has_id_proof' => false,
                     'id_proof_url' => null,
@@ -670,12 +710,32 @@ class SuperAdminController extends Controller
             $proofPath = $proofFile->store('institution_id_proofs', 'local');
             $proofName = $proofFile->getClientOriginalName();
 
-            $vendorRole = Role::where('name', Role::VENDOR)->firstOrFail();
+            $orgRole = Role::where('name', Role::ORGANIZATION)->firstOrFail();
             $plainPassword = CodeGeneratorService::properPassword($data['college_name']);
             $email = strtolower(trim($data['contact_email']));
 
-            [$institution, $company, $adminUser] = DB::transaction(function () use ($data, $proofPath, $proofName, $vendorRole, $plainPassword, $email, $request) {
+            [$institution, $company, $adminUser] = DB::transaction(function () use ($data, $proofPath, $proofName, $orgRole, $plainPassword, $email, $request) {
+                $orgIdentity = CodeGeneratorService::allocateNextOrganizationIdentity();
+
+                $company = Company::create([
+                    'vendor_code' => $orgIdentity['organization_code'],
+                    'organization_number' => $orgIdentity['organization_number'],
+                    'organization_code' => $orgIdentity['organization_code'],
+                    'company_name' => trim($data['college_name']),
+                    'company_email' => $email,
+                    'company_type' => 'organization',
+                    'organization_type' => 'College Management',
+                    'subscription_status' => 'active',
+                    'status' => 'active',
+                    'contact_person' => trim($data['contact_person']),
+                    'phone' => trim($data['phone']),
+                    'proof_document_path' => $proofPath,
+                    'proof_document_name' => $proofName,
+                    'brand_color' => '#2638A8',
+                ]);
+
                 $institution = Institution::create([
+                    'company_id' => $company->id,
                     'institution_code' => CodeGeneratorService::institutionCode(),
                     'name' => trim($data['college_name']),
                     'college_name' => trim($data['college_name']),
@@ -689,28 +749,12 @@ class SuperAdminController extends Controller
                     'created_by' => $request->user()->id,
                 ]);
 
-                $vendorCode = CodeGeneratorService::vendorCode();
-                $company = Company::create([
-                    'vendor_code' => $vendorCode,
-                    'company_name' => trim($data['college_name']),
-                    'company_email' => $email,
-                    'company_type' => 'vendor',
-                    'organization_type' => 'College',
-                    'subscription_status' => 'active',
-                    'status' => 'active',
-                    'contact_person' => trim($data['contact_person']),
-                    'phone' => trim($data['phone']),
-                    'proof_document_path' => $proofPath,
-                    'proof_document_name' => $proofName,
-                    'brand_color' => '#2638A8',
-                ]);
-
                 $adminUser = User::create([
                     'user_code' => CodeGeneratorService::institutionUserCode('college_management'),
                     'company_id' => $company->id,
                     'management_type' => 'institution',
                     'institution_id' => $institution->id,
-                    'role_id' => $vendorRole->id,
+                    'role_id' => $orgRole->id,
                     'name' => trim($data['contact_person']),
                     'email' => $email,
                     'phone' => trim($data['phone']),
@@ -729,16 +773,16 @@ class SuperAdminController extends Controller
             $emailResult = TenantAccessService::sendMailSafe(
                 $adminUser->email,
                 new PlatformNotificationMail(
-                    mailSubject: "PCS LearnSphere — College Management Login Credentials ({$adminUser->user_code})",
+                    mailSubject: "PCS LearnSphere — {$company->organization_label} Login Credentials ({$adminUser->user_code})",
                     recipientName: $adminUser->name,
-                    heading: 'Your College Management Account is Ready',
+                    heading: 'Your College Management Organization Account is Ready',
                     lines: [
-                        "Your college {$institution->college_name} has been registered on PCS LearnSphere.",
-                        "Use the User ID (or Vendor ID) and Password below to sign in on the Vendor login tab.",
+                        "Your college {$institution->college_name} has been registered as {$company->organization_label} on PCS LearnSphere.",
+                        "Use your User ID ({$adminUser->user_code}) or Organization ID ({$company->organization_code}) and Password below to sign in.",
                     ],
                     actionLabel: 'Sign In to PCS LearnSphere',
                     actionUrl: $loginUrl,
-                    highlightBox: "User ID: {$adminUser->user_code}\nVendor ID: {$company->vendor_code}\nPassword: {$plainPassword}\nLogin URL: {$loginUrl}"
+                    highlightBox: "Organization: {$company->organization_label}\nUser ID: {$adminUser->user_code}\nOrganization ID: {$company->organization_code}\nPassword: {$plainPassword}\nLogin URL: {$loginUrl}"
                 ),
                 'college_management_created',
                 [
@@ -749,17 +793,21 @@ class SuperAdminController extends Controller
                 ]
             );
 
-            AuditLogService::record('institution.created', "College Management '{$institution->college_name}' ({$institution->institution_code}) created and credentials mailed to {$adminUser->email}.", $request->user()->id, $company->id, Institution::class, $institution->id, ['user_code' => $adminUser->user_code, 'email_status' => $emailResult['status']], $request);
+            AuditLogService::record('institution.created', "College Management '{$institution->college_name}' ({$company->organization_label}, {$institution->institution_code}) created and credentials mailed to {$adminUser->email}.", $request->user()->id, $company->id, Institution::class, $institution->id, ['user_code' => $adminUser->user_code, 'organization_number' => $company->organization_number, 'email_status' => $emailResult['status']], $request);
 
             return response()->json([
                 'message' => $emailResult['sent']
-                    ? "College Management created. User ID ({$adminUser->user_code}) & Password emailed to {$adminUser->email}."
-                    : "College Management created ({$adminUser->user_code}), but email delivery needs attention: " . ($emailResult['message'] ?? 'Check Email Logs.'),
+                    ? "College Management created as {$company->organization_label}. User ID ({$adminUser->user_code}) & Password emailed to {$adminUser->email}."
+                    : "College Management created as {$company->organization_label} ({$adminUser->user_code}), but email delivery needs attention: " . ($emailResult['message'] ?? 'Check Email Logs.'),
                 'email_delivery' => $emailResult,
+                'organization' => $company,
                 'institution' => [
                     ...$institution->toArray(),
+                    'company_id' => $company->id,
                     'user_code' => $adminUser->user_code,
-                    'vendor_code' => $company->vendor_code,
+                    'organization_number' => $company->organization_number,
+                    'organization_code' => $company->organization_code,
+                    'organization_label' => $company->organization_label,
                     'logo_url' => null,
                     'has_id_proof' => true,
                     'id_proof_url' => url("/api/super-admin/institutions/{$institution->id}/id-proof"),
@@ -942,14 +990,18 @@ class SuperAdminController extends Controller
             }
         });
 
-        $fresh = $institution->fresh(['adminUser.company:id,vendor_code'])->loadCount(['students', 'batches']);
+        $fresh = $institution->fresh(['company:id,organization_number,organization_code,vendor_code', 'adminUser.company:id,organization_number,organization_code,vendor_code'])->loadCount(['students', 'batches']);
+        $freshCompany = $fresh->company ?? $fresh->adminUser?->company;
 
         return response()->json([
             'message' => 'Institution updated.',
             'institution' => [
                 ...$fresh->toArray(),
+                'company_id' => $fresh->company_id ?? $freshCompany?->id,
                 'user_code' => $fresh->adminUser?->user_code,
-                'vendor_code' => $fresh->adminUser?->company?->vendor_code,
+                'organization_number' => $freshCompany?->organization_number,
+                'organization_code' => $freshCompany?->organization_code ?? $freshCompany?->vendor_code,
+                'organization_label' => $freshCompany?->organization_label,
                 'logo_url' => $fresh->logo_path ? url('/api/storage/' . ltrim($fresh->logo_path, '/')) : null,
                 'has_id_proof' => (bool) $fresh->id_proof_path,
                 'id_proof_url' => $fresh->id_proof_path ? url("/api/super-admin/institutions/{$fresh->id}/id-proof") : null,
@@ -968,7 +1020,7 @@ class SuperAdminController extends Controller
 
         $users = User::with([
             'role:id,name,display_name',
-            'company:id,vendor_code,company_name,company_type',
+            'company:id,vendor_code,organization_number,organization_code,company_name,company_type',
             'institution:id,institution_code,name,institution_type',
             'course:id,title,course_code',
             'taughtCourses:id,title,course_code',
@@ -1002,9 +1054,9 @@ class SuperAdminController extends Controller
         $isStudent = $request->input('role') === Role::STUDENT;
         $data = $request->validate([
             'company_id' => ['nullable', 'integer', 'exists:companies,id'],
-            'management_type' => ['sometimes', Rule::in(['vendor', 'super_admin_managed', 'institution'])],
+            'management_type' => ['sometimes', Rule::in(['organization', 'super_admin_managed', 'institution'])],
             'institution_id' => ['nullable', 'integer', 'exists:institutions,id'],
-            'role' => ['required', Rule::in([Role::TRAINER, Role::STUDENT, Role::VENDOR])],
+            'role' => ['required', Rule::in([Role::TRAINER, Role::STUDENT, Role::ORGANIZATION])],
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             ...User::studentFieldValidationRules($isStudent, true),
@@ -1023,19 +1075,19 @@ class SuperAdminController extends Controller
         $documentAttrs = $this->extractUploadedTrainerDocuments($request);
 
         $managementType = $data['management_type']
-            ?? (! empty($data['institution_id']) ? 'institution' : (! empty($data['company_id']) ? 'vendor' : 'super_admin_managed'));
+            ?? (! empty($data['institution_id']) ? 'institution' : (! empty($data['company_id']) ? 'organization' : 'super_admin_managed'));
 
         $company = ! empty($data['company_id'])
             ? Company::findOrFail($data['company_id'])
             : Company::where('company_type', 'owner')->firstOrFail();
 
-        if ($company->isOwner() && $managementType === 'vendor') {
+        if ($company->isOwner() && $managementType === 'organization') {
             $managementType = ! empty($data['institution_id']) ? 'institution' : 'super_admin_managed';
         }
 
         $role = Role::where('name', $data['role'])->firstOrFail();
         $plainPassword = ! empty($data['password']) ? $data['password'] : CodeGeneratorService::properPassword($data['name']);
-        $prefix = $company->company_type === 'owner' ? 'PCS' : ($company->vendor_code ?? 'VND');
+        $prefix = $company->company_type === 'owner' ? 'PCS' : ($company->organization_code ?? $company->vendor_code ?? 'ORG');
 
         $isTrainerCreate = $data['role'] === Role::TRAINER;
         $requiresPasswordSetup = ! in_array($data['role'], [Role::TRAINER, Role::STUDENT], true);
@@ -1129,7 +1181,7 @@ class SuperAdminController extends Controller
         $idLabel = match ($data['role']) {
             Role::TRAINER => 'Trainer ID',
             Role::STUDENT => 'Student ID',
-            default => 'Vendor ID',
+            default => 'Organization ID',
         };
         $eventType = match ($data['role']) {
             Role::TRAINER => 'trainer_created',
@@ -1427,15 +1479,15 @@ class SuperAdminController extends Controller
     {
         $user->load(['role', 'company']);
         $isStudent = $user->role?->name === Role::STUDENT;
-        $isVendorStudent = $isStudent && TenantAccessService::isVendorCompany($user->company, $user->company_id);
+        $isOrgStudent = $isStudent && TenantAccessService::isOrganizationCompany($user->company, $user->company_id);
 
         $rules = [
             'name' => ['required', 'string', 'max:255'],
-            'email' => [$isVendorStudent ? 'sometimes' : 'required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
+            'email' => [$isOrgStudent ? 'sometimes' : 'required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
             'company_id' => ['sometimes', 'integer', 'exists:companies,id'],
-            'management_type' => ['sometimes', Rule::in(['vendor', 'super_admin_managed', 'institution'])],
+            'management_type' => ['sometimes', Rule::in(['organization', 'super_admin_managed', 'institution'])],
             'institution_id' => ['nullable', 'integer', 'exists:institutions,id'],
-            ...User::studentFieldValidationRules($isStudent && ! $isVendorStudent, false),
+            ...User::studentFieldValidationRules($isStudent && ! $isOrgStudent, false),
             'job_title' => ['nullable', 'string', 'max:120'],
             'employment_type' => ['nullable', Rule::in(['full_time', 'part_time'])],
             ...$this->trainerDocumentValidationRules(),
@@ -1445,7 +1497,7 @@ class SuperAdminController extends Controller
             'eligible_course_ids' => ['nullable', 'array'],
             'eligible_course_ids.*' => ['integer', 'exists:courses,id'],
         ];
-        if ($isVendorStudent) {
+        if ($isOrgStudent) {
             $rules['college_name'] = ['required', 'string', 'max:255'];
             $rules['degree'] = ['required', 'string', 'max:120'];
             $rules['purpose_of_joining'] = ['required', Rule::in(User::PURPOSES_OF_JOINING)];
@@ -1458,11 +1510,11 @@ class SuperAdminController extends Controller
 
         $user->update([
             'name' => $data['name'],
-            'email' => ! $isVendorStudent && array_key_exists('email', $data) ? strtolower(trim($data['email'])) : $user->email,
+            'email' => ! $isOrgStudent && array_key_exists('email', $data) ? strtolower(trim($data['email'])) : $user->email,
             'company_id' => $data['company_id'] ?? $user->company_id,
             'management_type' => $data['management_type'] ?? $user->management_type,
             'institution_id' => array_key_exists('institution_id', $data) ? $data['institution_id'] : $user->institution_id,
-            'phone' => ! $isVendorStudent && array_key_exists('phone', $data) ? ($data['phone'] ?? $user->phone) : $user->phone,
+            'phone' => ! $isOrgStudent && array_key_exists('phone', $data) ? ($data['phone'] ?? $user->phone) : $user->phone,
             'college_name' => array_key_exists('college_name', $data) ? $data['college_name'] : $user->college_name,
             'degree' => array_key_exists('degree', $data) ? $data['degree'] : $user->degree,
             'purpose_of_joining' => array_key_exists('purpose_of_joining', $data) ? $data['purpose_of_joining'] : $user->purpose_of_joining,
@@ -1822,7 +1874,7 @@ class SuperAdminController extends Controller
             fputcsv($out, ['Organization ID', 'Organization Name', 'Type', 'Status', 'Students', 'Trainers', 'Batches', 'Courses', 'Enrollments']);
             foreach ($companies as $c) {
                 fputcsv($out, [
-                    $c->vendor_code ?? ('COMP-' . $c->id),
+                    $c->organization_code ?? $c->vendor_code ?? ('ORG-' . $c->id),
                     $c->company_name,
                     $c->company_type,
                     $c->status,
@@ -1933,7 +1985,7 @@ class SuperAdminController extends Controller
         $companyId = $request->integer('company_id') ?: null;
         $eventType = $request->string('event_type')->toString();
 
-        $logs = EmailLog::with(['company:id,company_name,vendor_code,company_type', 'recipient:id,user_code,name,email,role_id,company_id', 'recipient.role:id,name'])
+        $logs = EmailLog::with(['company:id,company_name,organization_number,organization_code,vendor_code,company_type', 'recipient:id,user_code,name,email,role_id,company_id', 'recipient.role:id,name'])
             ->when($status, fn ($q) => $q->where('status', $status))
             ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
             ->when($eventType, fn ($q) => $q->where('event_type', $eventType))
@@ -1942,11 +1994,11 @@ class SuperAdminController extends Controller
             ->get()
             ->map(function (EmailLog $log) {
                 $arr = $log->toArray();
-                $isVendorStudent = $log->recipient
+                $isOrganizationStudent = $log->recipient
                     && $log->recipient->role?->name === Role::STUDENT
-                    && $log->company?->company_type === 'vendor';
-                if ($isVendorStudent) {
-                    $arr['recipient_email'] = '***@vendor-protected';
+                    && $log->company?->company_type === 'organization';
+                if ($isOrganizationStudent) {
+                    $arr['recipient_email'] = '***@organization-protected';
                     if (isset($arr['recipient']['email'])) {
                         unset($arr['recipient']['email']);
                     }

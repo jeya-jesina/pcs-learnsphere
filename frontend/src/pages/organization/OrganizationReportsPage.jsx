@@ -15,7 +15,7 @@ import api from '../../services/api';
 import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
-export function VendorReportsPage() {
+export function OrganizationReportsPage() {
   const [reports, setReports] = useState(null);
   const [certificates, setCertificates] = useState([]);
   const [templateEnabled, setTemplateEnabled] = useState(false);
@@ -31,9 +31,9 @@ export function VendorReportsPage() {
     setLoading(true);
     setError(null);
     Promise.all([
-      api.get('/vendor/reports'),
+      api.get('/organization/reports'),
       api.get('/certificates'),
-      api.get('/vendor/certificate-template'),
+      api.get('/organization/certificate-template'),
     ])
       .then(([rRes, cRes, tRes]) => {
         setReports(rRes.data);
@@ -57,7 +57,7 @@ export function VendorReportsPage() {
   const handleShareCertificate = async (cert) => {
     setSharingId(cert.id);
     try {
-      const { data } = await api.post(`/vendor/certificates/${cert.id}/share`);
+      const { data } = await api.post(`/organization/certificates/${cert.id}/share`);
       toast.success(data.message);
       loadData();
     } catch (err) {
@@ -85,11 +85,11 @@ export function VendorReportsPage() {
 
   const exportCsv = async () => {
     try {
-      const res = await api.get('/vendor/reports/export', { responseType: 'blob' });
+      const res = await api.get('/organization/reports/export', { responseType: 'blob' });
       const url = URL.createObjectURL(res.data);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'company-enrollments-report.csv';
+      a.download = 'organization-enrollments-report.csv';
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -139,12 +139,12 @@ export function VendorReportsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Dashboard', to: '/vendor/dashboard' }, { label: 'Reports & Certificates' }]}
+        breadcrumbs={[{ label: 'Dashboard', to: '/organization/dashboard' }, { label: 'Reports & Certificates' }]}
         title="Organization Progress, Attendance & Certificates"
         subtitle="Track your students' attendance, course completion, and deliver generated certificates directly to your students."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Link to="/vendor/certificates/customize">
+            <Link to="/organization/certificates/customize">
               <Button variant="secondary">
                 <Palette className="h-4 w-4" />
                 Customize Certificate (Optional)
@@ -219,11 +219,11 @@ export function VendorReportsPage() {
               {!templateEnabled
                 ? 'Standard PCS Design'
                 : templateMode === 'custom'
-                ? 'Custom Company Certificate'
+                ? 'Custom Organization Certificate'
                 : 'Edited Template Active'}
             </Badge>
           </div>
-          <Link to="/vendor/certificates/customize">
+          <Link to="/organization/certificates/customize">
             <Button size="sm" variant="outline">
               <Palette className="h-3.5 w-3.5" />
               {templateEnabled ? 'Edit Certificate Design' : 'Customize (Optional)'}
@@ -298,7 +298,7 @@ export function VendorReportsPage() {
             <thead className="bg-[#F6F8FC] text-xs font-bold uppercase text-slate-500">
               <tr>
                 <th className="px-4 py-3">Course</th>
-                <th className="px-4 py-3">Company Learners</th>
+                <th className="px-4 py-3">Organization Learners</th>
                 <th className="px-4 py-3 w-48">Avg Progress</th>
                 <th className="px-4 py-3">Status</th>
               </tr>

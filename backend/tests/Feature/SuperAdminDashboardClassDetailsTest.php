@@ -72,13 +72,13 @@ class SuperAdminDashboardClassDetailsTest extends TestCase
             $this->assertArrayHasKey('batch', $firstSession);
         }
 
-        $vendorCompany = Company::where('company_type', 'vendor')->first();
-        if ($vendorCompany) {
-            $filtered = $this->getJson("/api/super-admin/dashboard?company_id={$vendorCompany->id}")
+        $organizationCompany = Company::where('company_type', 'organization')->first();
+        if ($organizationCompany) {
+            $filtered = $this->getJson("/api/super-admin/dashboard?company_id={$organizationCompany->id}")
                 ->assertOk();
 
-            $expectedBatches = Batch::where('owner_company_id', $vendorCompany->id)
-                ->orWhereHas('participatingCompanies', fn ($q) => $q->where('companies.id', $vendorCompany->id))
+            $expectedBatches = Batch::where('owner_company_id', $organizationCompany->id)
+                ->orWhereHas('participatingCompanies', fn ($q) => $q->where('companies.id', $organizationCompany->id))
                 ->count();
 
             $this->assertSame($expectedBatches, $filtered->json('class_details.summary.total_batches_count'));

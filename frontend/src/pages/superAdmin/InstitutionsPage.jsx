@@ -251,8 +251,14 @@ export function InstitutionsPage() {
                             </div>
                           )}
                           <div className="min-w-0">
-                            <p className="font-bold text-[#11156B]">{title}</p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="font-bold text-[#11156B]">{title}</p>
+                              {item.organization_label && (
+                                <Badge tone="green">{item.organization_label}</Badge>
+                              )}
+                            </div>
                             <p className="font-mono text-[11px] text-[#2638A8]">
+                              {item.organization_code ? `${item.organization_code} · ` : ''}
                               {item.user_code ? `User ID: ${item.user_code}` : item.institution_code}
                             </p>
                           </div>
@@ -336,7 +342,10 @@ export function InstitutionsPage() {
                       {isCollege ? 'College Management' : 'Institution'}
                     </Badge>
                     <p className="mt-1 font-mono text-[11px] text-[#2638A8]">
-                      {detailItem.vendor_code ? `Organization ID: ${detailItem.vendor_code}` : detailItem.institution_code}
+                      {detailItem.organization_label ? `${detailItem.organization_label} · ` : ''}
+                      {(detailItem.organization_code || detailItem.vendor_code)
+                        ? `Organization ID: ${detailItem.organization_code || detailItem.vendor_code}`
+                        : detailItem.institution_code}
                     </p>
                   </div>
                 </div>

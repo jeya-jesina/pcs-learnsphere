@@ -61,8 +61,8 @@ export function getHomePathForUser(user) {
   if (!user) return '/login';
   if (requiresPasswordSetup(user)) return '/profile?force_password_change=1';
   if (user.role === 'super_admin') return '/super-admin/dashboard';
-  if (user.role === 'vendor') {
-    return '/vendor/dashboard';
+  if (user.role === 'organization') {
+    return '/organization/dashboard';
   }
   if (user.role === 'trainer') return '/trainer/dashboard';
   return '/student/dashboard';

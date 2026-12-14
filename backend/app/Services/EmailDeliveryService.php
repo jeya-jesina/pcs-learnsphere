@@ -129,7 +129,7 @@ class EmailDeliveryService
      */
     public static function resend(EmailLog $log, ?User $actor = null): array
     {
-        $credentialEvents = ['vendor_created', 'trainer_created', 'trainer_allocated', 'student_created', 'user_created', 'institution_created', 'college_management_created'];
+        $credentialEvents = ['organization_created', 'vendor_created', 'trainer_created', 'trainer_allocated', 'student_created', 'user_created', 'institution_created', 'college_management_created'];
         $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
 
         if (in_array($log->event_type, $credentialEvents, true) && $log->recipient_user_id) {
@@ -150,15 +150,15 @@ class EmailDeliveryService
                 'must_change_password' => $requiresPasswordSetup,
             ]);
 
-            $isVendor = $targetUser->role?->name === Role::VENDOR;
+            $isOrganization = $targetUser->role?->name === Role::ORGANIZATION;
             $loginIdLabel = match ($targetUser->role?->name) {
-                Role::VENDOR => 'Vendor ID',
+                Role::ORGANIZATION => 'Organization ID',
                 Role::TRAINER => 'Trainer ID',
                 Role::STUDENT => 'Student ID',
                 default => 'User ID',
             };
-            $loginIdValue = $isVendor
-                ? ($targetUser->company?->vendor_code ?? $targetUser->user_code)
+            $loginIdValue = $isOrganization
+                ? ($targetUser->company?->organization_code ?? $targetUser->company?->vendor_code ?? $targetUser->user_code)
                 : $targetUser->user_code;
 
             if ($requiresPasswordSetup) {

@@ -69,19 +69,19 @@ class EnrollmentPaymentController extends Controller
             ]
         );
 
-        // Notify Company Vendor Admin(s) and PCS Super Admin
-        $vendorAdmins = User::where('company_id', $student->company_id)
-            ->whereHas('role', fn ($q) => $q->where('name', Role::VENDOR))
+        // Notify Company Organization Admin(s) and PCS Super Admin
+        $orgAdmins = User::where('company_id', $student->company_id)
+            ->whereHas('role', fn ($q) => $q->where('name', Role::ORGANIZATION))
             ->where('status', 'active')
             ->get();
 
-        foreach ($vendorAdmins as $vAdmin) {
+        foreach ($orgAdmins as $orgAdmin) {
             TenantAccessService::notify(
-                $vAdmin->id,
+                $orgAdmin->id,
                 'New Enrollment Request',
                 "{$student->name} ({$student->user_code}) submitted an enrollment request for {$course->title}. Open Enrollment Requests to allocate a qualified Trainer & Batch.",
                 'enrollment_requested',
-                '/vendor/enrollments',
+                '/organization/enrollments',
                 $student->company_id,
                 true
             );
@@ -97,7 +97,7 @@ class EnrollmentPaymentController extends Controller
         AuditLogService::record('enrollment.requested', "Student {$student->user_code} requested enrollment in {$course->title}.", $student->id, $student->company_id, Enrollment::class, $enrollment->id, [], $request);
 
         return response()->json([
-            'message' => 'Enrollment request submitted. Waiting for Vendor/Admin Trainer & Batch allocation.',
+            'message' => 'Enrollment request submitted. Waiting for Organization/Super Admin Trainer & Batch allocation.',
             'enrollment' => $enrollment->load(['course:id,title,price,duration', 'batch:id,name,batch_code']),
         ], 201);
     }
@@ -144,8 +144,8 @@ class EnrollmentPaymentController extends Controller
             ], 422);
         }
 
-        if (empty($data['batch_id']) && $admin->isVendor()) {
-            if ($quotaError = TenantAccessService::checkVendorQuota($admin->company, 'batch')) {
+        if (empty($data['batch_id']) && $admin->isOrganization()) {
+            if ($quotaError = TenantAccessService::checkOrganizationQuota($admin->company, 'batch')) {
                 return response()->json(['message' => $quotaError], 422);
             }
         }
@@ -387,14 +387,14 @@ class EnrollmentPaymentController extends Controller
         $query = Enrollment::with([
             'user.role:id,name',
             'user.company:id,company_name,company_type',
-            'company:id,company_name,vendor_code',
+            'company:id,company_name,organization_number,organization_code,vendor_code',
             'course:id,title,course_code,price,duration,company_id',
             'batch:id,name,batch_code,start_date,schedule_summary,platform,meeting_url',
             'batch.trainers:id,user_code,name,email',
             'reviewer:id,name',
         ]);
 
-        if ($user->isVendor()) {
+        if ($user->isOrganization()) {
             $query->where('company_id', $user->company_id);
         } elseif ($user->isStudent()) {
             $query->where('user_id', $user->id);
@@ -426,7 +426,7 @@ class EnrollmentPaymentController extends Controller
         $enrollment->load(['course', 'user']);
 
         $isAuthorized = $admin->isSuperAdmin()
-            || ($admin->isVendor() && ((int) $enrollment->company_id === (int) $admin->company_id || (int) $enrollment->course->company_id === (int) $admin->company_id));
+            || ($admin->isOrganization() && ((int) $enrollment->company_id === (int) $admin->company_id || (int) $enrollment->course->company_id === (int) $admin->company_id));
 
         if (! $isAuthorized) {
             return response()->json(['message' => 'Forbidden.'], 403);

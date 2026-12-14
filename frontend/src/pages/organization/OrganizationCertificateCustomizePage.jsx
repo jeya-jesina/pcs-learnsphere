@@ -88,7 +88,7 @@ const ACCENT_PRESETS = [
   { color: '#92400E', label: 'Bronze Gold' },
 ];
 
-export function VendorCertificateCustomizePage() {
+export function OrganizationCertificateCustomizePage() {
   const navigate = useNavigate();
   const [template, setTemplate] = useState(DEFAULT_TEMPLATE);
   const [companyName, setCompanyName] = useState('');
@@ -108,7 +108,7 @@ export function VendorCertificateCustomizePage() {
     setLoading(true);
     setError(null);
     api
-      .get('/vendor/certificate-template')
+      .get('/organization/certificate-template')
       .then(({ data }) => {
         const loaded = { ...DEFAULT_TEMPLATE, ...(data?.certificate_template || {}) };
         setTemplate(loaded);
@@ -168,9 +168,9 @@ export function VendorCertificateCustomizePage() {
       if (bgFile) fd.append('custom_background', bgFile);
       if (logoFile) fd.append('custom_logo', logoFile);
 
-      const { data } = await api.post('/vendor/certificate-template', fd);
+      const { data } = await api.post('/organization/certificate-template', fd);
       toast.success(data.message || 'Certificate customization saved.');
-      navigate('/vendor/reports');
+      navigate('/organization/reports');
     } catch (err) {
       toast.error(getApiErrorMessage(err));
     } finally {
@@ -181,7 +181,7 @@ export function VendorCertificateCustomizePage() {
   const handleReset = async () => {
     setSaving(true);
     try {
-      const { data } = await api.delete('/vendor/certificate-template');
+      const { data } = await api.delete('/organization/certificate-template');
       setTemplate(DEFAULT_TEMPLATE);
       setBgFile(null);
       setBgPreview(null);
@@ -208,14 +208,14 @@ export function VendorCertificateCustomizePage() {
     <div className="space-y-6">
       <PageHeader
         breadcrumbs={[
-          { label: 'Dashboard', to: '/vendor/dashboard' },
-          { label: 'Reports & Certificates', to: '/vendor/reports' },
+          { label: 'Dashboard', to: '/organization/dashboard' },
+          { label: 'Reports & Certificates', to: '/organization/reports' },
           { label: 'Customize Certificate' },
         ]}
         title="Certificate Customization (Optional)"
-        subtitle="Choose a built-in certificate template and edit it, or build a custom company certificate design. Customization is optional — the standard PCS template applies automatically if left disabled."
+        subtitle="Choose a built-in certificate template and edit it, or build a custom organization certificate design. Customization is optional — the standard PCS template applies automatically if left disabled."
         actions={
-          <Link to="/vendor/reports">
+          <Link to="/organization/reports">
             <Button variant="outline">
               <ArrowLeft className="h-4 w-4" /> Back to Reports & Certificates
             </Button>
@@ -224,7 +224,6 @@ export function VendorCertificateCustomizePage() {
       />
 
       <form onSubmit={handleSave} className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Left 7 Cols: Mode Selection & Editor */}
         <div className="xl:col-span-7 space-y-5">
           <Card className="p-5 space-y-4">
             <label className="flex items-start justify-between gap-4 rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] p-4 cursor-pointer">
@@ -278,9 +277,9 @@ export function VendorCertificateCustomizePage() {
                 >
                   <Building2 className="h-5 w-5 text-[#2638A8] shrink-0 mt-0.5" />
                   <div>
-                    <p className="font-display text-sm font-bold text-[#11156B]">Custom Company Certificate</p>
+                    <p className="font-display text-sm font-bold text-[#11156B]">Custom Organization Certificate</p>
                     <p className="mt-0.5 text-xs text-slate-500">
-                      Customize with your own company background artwork, company logo, branding, and custom text.
+                      Customize with your own organization background artwork, logo, branding, and custom text.
                     </p>
                   </div>
                 </button>
@@ -329,7 +328,7 @@ export function VendorCertificateCustomizePage() {
               <div className="flex items-center gap-2">
                 <ImageIcon className="h-4 w-4 text-[#2638A8]" />
                 <h2 className="font-display text-sm font-bold text-[#11156B]">
-                  Company Certificate Design & Assets (Optional)
+                  Organization Certificate Design & Assets (Optional)
                 </h2>
               </div>
 
@@ -373,7 +372,7 @@ export function VendorCertificateCustomizePage() {
                 </div>
 
                 <div className="rounded-xl border border-dashed border-[#CBD5F5] bg-[#F8FAFF] p-3.5 space-y-2 text-xs">
-                  <p className="font-semibold text-[#11156B]">Company Seal / Certificate Logo</p>
+                  <p className="font-semibold text-[#11156B]">Organization Seal / Certificate Logo</p>
                   <p className="text-[11px] text-slate-500">PNG, JPG, WEBP, or SVG up to 2 MB.</p>
                   <div className="flex flex-wrap items-center gap-2">
                     <label className="inline-flex items-center gap-1.5 rounded-lg border border-[#d8dff8] bg-white px-3 py-1.5 font-semibold text-[#11156B] cursor-pointer hover:bg-[#EEF2FF]">
@@ -519,7 +518,6 @@ export function VendorCertificateCustomizePage() {
           </Card>
         </div>
 
-        {/* Right 5 Cols: Live Full Certificate Preview */}
         <div className="xl:col-span-5 xl:sticky xl:top-6 space-y-4">
           <Card className="p-5 space-y-4">
             <div className="flex items-center justify-between">
@@ -528,7 +526,7 @@ export function VendorCertificateCustomizePage() {
                 {!template.enabled
                   ? 'Standard PCS Default'
                   : template.mode === 'custom'
-                  ? 'Custom Company Design'
+                  ? 'Custom Organization Design'
                   : 'Edited Template'}
               </Badge>
             </div>

@@ -62,11 +62,47 @@ class CodeGeneratorService
         return $base . '@' . random_int(1000, 9999);
     }
 
-    public static function vendorCode(): string
+    /**
+     * Atomically allocate the next unique sequential organization number and code.
+     * Should be called inside a DB transaction when provisioning or approving an organization.
+     *
+     * @return array{organization_number: int, organization_code: string, organization_label: string}
+     */
+    public static function allocateNextOrganizationIdentity(): array
+    {
+        $maxNumber = (int) Company::whereNotNull('organization_number')
+            ->lockForUpdate()
+            ->max('organization_number');
+
+        $nextNumber = $maxNumber + 1;
+        while (Company::where('organization_number', $nextNumber)->exists()) {
+            $nextNumber++;
+        }
+
+        $code = 'ORG-' . str_pad((string) $nextNumber, 3, '0', STR_PAD_LEFT);
+        while (
+            Company::where('organization_code', $code)->exists()
+            || Company::where('vendor_code', $code)->exists()
+        ) {
+            $nextNumber++;
+            $code = 'ORG-' . str_pad((string) $nextNumber, 3, '0', STR_PAD_LEFT);
+        }
+
+        return [
+            'organization_number' => $nextNumber,
+            'organization_code' => $code,
+            'organization_label' => "Organization {$nextNumber}",
+        ];
+    }
+
+    public static function organizationCode(): string
     {
         do {
-            $code = 'VND-' . date('Y') . '-' . strtoupper(Str::random(5));
-        } while (Company::where('vendor_code', $code)->exists());
+            $code = 'ORG-' . date('Y') . '-' . strtoupper(Str::random(5));
+        } while (
+            Company::where('organization_code', $code)->exists()
+            || Company::where('vendor_code', $code)->exists()
+        );
 
         return $code;
     }

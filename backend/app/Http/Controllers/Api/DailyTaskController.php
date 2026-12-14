@@ -33,7 +33,7 @@ class DailyTaskController extends Controller
             'submissions.student:id,user_code,name,company_id',
         ]);
 
-        if ($user->isVendor()) {
+        if ($user->isOrganization()) {
             $batchIds = Batch::where('owner_company_id', $user->company_id)
                 ->orWhereHas('participatingCompanies', fn ($q) => $q->where('companies.id', $user->company_id))
                 ->pluck('id');
@@ -78,7 +78,7 @@ class DailyTaskController extends Controller
                 if ($user->isStudent()) {
                     $mySubmission = $task->submissions->firstWhere('student_id', $user->id);
                     $task->unsetRelation('submissions');
-                } elseif ($user->isVendor()) {
+                } elseif ($user->isOrganization()) {
                     $filteredSubs = $task->submissions->filter(fn ($s) => (int) $s->company_id === (int) $user->company_id)->values();
                     $task->setRelation('submissions', $filteredSubs);
                 }

@@ -19,10 +19,10 @@ import { useDashboardCards } from '../hooks/useDashboardCards';
 import api from '../services/api';
 import { formatDate, getApiErrorMessage } from '../utils/formatters';
 
-const VENDOR_DASHBOARD_CARDS = [
+const ORGANIZATION_DASHBOARD_CARDS = [
   {
-    id: 'vendor_students',
-    label: 'Vendor Students',
+    id: 'organization_students',
+    label: 'Organization Students',
     description: 'Total students, active batch seats, and completed enrollments.',
     group: 'Required Summary Cards (Default Active)',
     defaultActive: true,
@@ -54,14 +54,14 @@ const VENDOR_DASHBOARD_CARDS = [
   },
   {
     id: 'enrollment_chart',
-    label: 'Company Learners by Platform Course',
+    label: 'Organization Learners by Platform Course',
     description: 'Customizable chart of enrolled learners across platform courses, enrollments, and attendance.',
     group: 'Additional Organization Cards',
     defaultActive: false,
   },
   {
     id: 'governance',
-    label: 'Vendor Delivery & Governance',
+    label: 'Organization Delivery & Governance',
     description: 'Authorized batch & trainer allocation overview and certificate quick actions.',
     group: 'Additional Organization Cards',
     defaultActive: false,
@@ -82,14 +82,14 @@ const VENDOR_DASHBOARD_CARDS = [
   },
   {
     id: 'recent_students',
-    label: 'Recent Company Students',
+    label: 'Recent Organization Students',
     description: 'Recently onboarded learners in your organization.',
     group: 'Additional Organization Cards',
     defaultActive: false,
   },
 ];
 
-export function VendorDashboard() {
+export function OrganizationDashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -102,13 +102,13 @@ export function VendorDashboard() {
     saveSelection,
     activeCount,
     totalCount,
-  } = useDashboardCards('vendor', VENDOR_DASHBOARD_CARDS);
+  } = useDashboardCards('organization', ORGANIZATION_DASHBOARD_CARDS);
 
   const loadData = () => {
     setLoading(true);
     setError(null);
     api
-      .get('/vendor/dashboard')
+      .get('/organization/dashboard')
       .then((res) => setData(res.data))
       .catch((err) => {
         const msg = getApiErrorMessage(err);
@@ -121,7 +121,7 @@ export function VendorDashboard() {
   useEffect(() => {
     let active = true;
     api
-      .get('/vendor/dashboard')
+      .get('/organization/dashboard')
       .then((res) => {
         if (active) setData(res.data);
       })
@@ -152,7 +152,7 @@ export function VendorDashboard() {
     recent_students = [],
   } = data;
   const showKpiRow =
-    isActive('vendor_students') ||
+    isActive('organization_students') ||
     isActive('assigned_batches') ||
     isActive('catalog_progress') ||
     isActive('attendance_certificates');
@@ -162,9 +162,9 @@ export function VendorDashboard() {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Vendor Dashboard' }]}
-        title={`${company?.company_name || 'Vendor'} — Learning Workspace`}
-        subtitle="Manage your Vendor Students, view Super Admin assigned Batches, track attendance and progress, and deliver certificates."
+        breadcrumbs={[{ label: 'Organization Dashboard' }]}
+        title={`${company?.company_name || 'Organization'}${company?.organization_label ? ` (${company.organization_label})` : ''} — Learning Workspace`}
+        subtitle="Manage your Organization Students, view Super Admin assigned Batches, track attendance and progress, and deliver certificates."
         actions={
           <div className="flex flex-wrap gap-2">
             <CustomizeCardsButton
@@ -172,16 +172,16 @@ export function VendorDashboard() {
               totalCount={totalCount}
               onClick={() => setCustomizeOpen(true)}
             />
-            <Link to="/vendor/batches">
+            <Link to="/organization/batches">
               <Button size="sm" variant="outline">
                 <Layers className="h-4 w-4" />
                 View Batches
               </Button>
             </Link>
-            <Link to="/vendor/students">
+            <Link to="/organization/students">
               <Button size="sm">
                 <Users className="h-4 w-4" />
-                Manage Vendor Students
+                Manage Organization Students
               </Button>
             </Link>
           </div>
@@ -194,13 +194,13 @@ export function VendorDashboard() {
 
       {showKpiRow && (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          {isActive('vendor_students') && (
+          {isActive('organization_students') && (
             <StatCard
-              title="Vendor Students"
+              title="Organization Students"
               value={stats.total_students ?? 0}
               subtitle={`${stats.total_enrollments ?? 0} active batch seats · ${stats.completed_enrollments ?? 0} completed`}
               icon={GraduationCap}
-              to="/vendor/students"
+              to="/organization/students"
             />
           )}
           {isActive('assigned_batches') && (
@@ -209,7 +209,7 @@ export function VendorDashboard() {
               value={stats.active_batches ?? 0}
               subtitle={`${stats.total_batches ?? 0} total cohorts managed by PCS`}
               icon={Layers}
-              to="/vendor/batches"
+              to="/organization/batches"
             />
           )}
           {isActive('catalog_progress') && (
@@ -219,7 +219,7 @@ export function VendorDashboard() {
               suffix="%"
               subtitle={`${stats.active_courses ?? 0} platform courses available`}
               icon={BookOpen}
-              to="/vendor/courses"
+              to="/organization/courses"
             />
           )}
           {isActive('attendance_certificates') && (
@@ -229,7 +229,7 @@ export function VendorDashboard() {
               suffix="%"
               subtitle={`${stats.tasks_completed ?? 0} tasks done · ${stats.certificates_issued ?? 0} certs`}
               icon={Award}
-              to="/vendor/reports"
+              to="/organization/reports"
             />
           )}
         </div>
@@ -239,11 +239,11 @@ export function VendorDashboard() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {isActive('enrollment_chart') && (
             <DashboardChartCard
-              storageKey="learnsphere_chart_vendor_enrollment"
-              title="Company Learners by Platform Course"
-              linkTo="/vendor/courses"
+              storageKey="learnsphere_chart_organization_enrollment"
+              title="Organization Learners by Platform Course"
+              linkTo="/organization/courses"
               linkLabel="Browse Catalog →"
-              cardTo="/vendor/courses"
+              cardTo="/organization/courses"
               className={isActive('governance') ? 'lg:col-span-2' : 'lg:col-span-3'}
               heightClass="h-64"
               datasets={[
@@ -274,13 +274,13 @@ export function VendorDashboard() {
 
           {isActive('governance') && (
             <Card
-              to="/vendor/reports"
+              to="/organization/reports"
               className={`p-6 flex flex-col justify-between ${isActive('enrollment_chart') ? '' : 'lg:col-span-3'}`}
             >
               <div>
                 <div className="mb-4 flex items-center justify-between">
-                  <h2 className="font-display text-base font-bold text-[#11156B]">Vendor Delivery & Governance</h2>
-                  <Link to="/vendor/reports" className="text-xs font-semibold text-[#2638A8] hover:underline">
+                  <h2 className="font-display text-base font-bold text-[#11156B]">Organization Delivery & Governance</h2>
+                  <Link to="/organization/reports" className="text-xs font-semibold text-[#2638A8] hover:underline">
                     Reports & Certs →
                   </Link>
                 </div>
@@ -290,7 +290,7 @@ export function VendorDashboard() {
                     <p className="mt-1 text-slate-600">Courses, Batches, and PCS Trainers are managed centrally by PCS Super Admin. Enrolled student batches and live schedules appear automatically.</p>
                   </div>
                   <Link
-                    to="/vendor/reports"
+                    to="/organization/reports"
                     className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3 flex items-center justify-between transition hover:border-[#4F6BED]"
                   >
                     <span className="font-semibold text-[#11156B]">Certificates Ready / Issued</span>
@@ -299,8 +299,8 @@ export function VendorDashboard() {
                 </div>
               </div>
               <div className="mt-4 flex gap-2">
-                <Link to="/vendor/reports" className="flex-1"><Button size="sm" variant="secondary" className="w-full">View Certificates</Button></Link>
-                <Link to="/vendor/students" className="flex-1"><Button size="sm" variant="outline" className="w-full">Student IDs</Button></Link>
+                <Link to="/organization/reports" className="flex-1"><Button size="sm" variant="secondary" className="w-full">View Certificates</Button></Link>
+                <Link to="/organization/students" className="flex-1"><Button size="sm" variant="outline" className="w-full">Student IDs</Button></Link>
               </div>
             </Card>
           )}
@@ -314,21 +314,21 @@ export function VendorDashboard() {
           } gap-6`}
         >
           {isActive('available_courses') && (
-            <Card to="/vendor/courses" className="p-6">
+            <Card to="/organization/courses" className="p-6">
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="font-display text-base font-bold text-[#11156B]">Available Super Admin Course Catalog</h2>
-                <Link to="/vendor/courses" className="text-xs font-semibold text-[#2638A8] hover:underline">
+                <Link to="/organization/courses" className="text-xs font-semibold text-[#2638A8] hover:underline">
                   View All →
                 </Link>
               </div>
               {available_courses.length === 0 ? (
-                <p className="text-xs text-slate-500">No courses published for your company yet.</p>
+                <p className="text-xs text-slate-500">No courses published for your organization yet.</p>
               ) : (
                 <div className="space-y-2.5">
                   {available_courses.slice(0, 5).map((course) => (
                     <Link
                       key={course.id}
-                      to={`/vendor/courses/${course.id}`}
+                      to={`/organization/courses/${course.id}`}
                       className="flex items-center justify-between rounded-xl border border-[#EDF1FE] p-3 hover:bg-[#F8FAFF]"
                     >
                       <div>
@@ -344,10 +344,10 @@ export function VendorDashboard() {
           )}
 
           {isActive('upcoming_classes') && (
-            <Card to="/vendor/batches" className="p-6">
+            <Card to="/organization/batches" className="p-6">
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="font-display text-base font-bold text-[#11156B]">Upcoming Batch Schedules</h2>
-                <Link to="/vendor/batches" className="text-xs font-semibold text-[#2638A8] hover:underline">
+                <Link to="/organization/batches" className="text-xs font-semibold text-[#2638A8] hover:underline">
                   Batches →
                 </Link>
               </div>
@@ -358,7 +358,7 @@ export function VendorDashboard() {
                   {upcoming_classes.map((lc) => (
                     <Link
                       key={lc.id}
-                      to={lc.batch_id ? `/vendor/batches/${lc.batch_id}` : '/vendor/batches'}
+                      to={lc.batch_id ? `/organization/batches/${lc.batch_id}` : '/organization/batches'}
                       className="flex items-center justify-between rounded-xl border border-[#EDF1FE] p-3 transition hover:border-[#4F6BED] hover:bg-[#F8FAFF]"
                     >
                       <div>
@@ -379,10 +379,10 @@ export function VendorDashboard() {
       )}
 
       {isActive('recent_students') && (
-        <Card to="/vendor/students" className="p-6">
+        <Card to="/organization/students" className="p-6">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-display text-base font-bold text-[#11156B]">Recent Company Students</h2>
-            <Link to="/vendor/students" className="text-xs font-semibold text-[#2638A8] hover:underline">
+            <h2 className="font-display text-base font-bold text-[#11156B]">Recent Organization Students</h2>
+            <Link to="/organization/students" className="text-xs font-semibold text-[#2638A8] hover:underline">
               Manage Students →
             </Link>
           </div>
@@ -393,7 +393,7 @@ export function VendorDashboard() {
               {recent_students.map((st) => (
                 <Link
                   key={st.id}
-                  to={`/vendor/students/${st.id}`}
+                  to={`/organization/students/${st.id}`}
                   className="flex items-center justify-between rounded-xl border border-[#EDF1FE] p-3.5 transition hover:border-[#4F6BED] hover:bg-[#F8FAFF]"
                 >
                   <div className="min-w-0">
@@ -412,7 +412,7 @@ export function VendorDashboard() {
       <CustomizeCardsModal
         open={customizeOpen}
         onClose={() => setCustomizeOpen(false)}
-        cards={VENDOR_DASHBOARD_CARDS}
+        cards={ORGANIZATION_DASHBOARD_CARDS}
         activeMap={activeMap}
         defaultMap={defaultMap}
         onSave={saveSelection}
