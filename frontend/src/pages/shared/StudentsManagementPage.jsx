@@ -18,6 +18,33 @@ import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { getApiErrorMessage } from '../../utils/formatters';
 
+function getStudentCompanyLabel(s) {
+  return s.institution?.company_name || s.company?.company_name || s.institution?.college_name || s.institution?.name || '';
+}
+
+function getStudentTypeLabel(s) {
+  if (s.institution?.institution_type === 'college_management' || s.company?.organization_type === 'College') {
+    return 'College Management';
+  }
+  if (s.institution?.institution_type === 'institution' || s.management_type === 'institution') {
+    return 'Institution';
+  }
+  if (s.management_type === 'super_admin_managed') {
+    return 'Super Admin Managed';
+  }
+  return s.management_type ? s.management_type.replace(/_/g, ' ') : '';
+}
+
+function matchesOwnershipFilter(s, ownershipFilter) {
+  if (!ownershipFilter) return true;
+  const isCollege = s.institution?.institution_type === 'college_management' || s.company?.organization_type === 'College';
+  if (ownershipFilter === 'college_management') return isCollege;
+  if (ownershipFilter === 'institution') {
+    return !isCollege && (s.institution?.institution_type === 'institution' || s.management_type === 'institution');
+  }
+  return (s.management_type || 'organization') === ownershipFilter;
+}
+
 export function StudentsManagementPage({ initialMode = 'list' }) {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -129,10 +156,10 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
       if (isSuperAdmin && studentTab === 'pcs' && isOrgStud) return false;
       if (isSuperAdmin && studentTab === 'organization' && !isOrgStud) return false;
       if (isSuperAdmin && companyFilter && String(s.company_id) !== String(companyFilter)) return false;
-      if (isSuperAdmin && ownershipFilter && (s.management_type || 'organization') !== ownershipFilter) return false;
+      if (isSuperAdmin && !matchesOwnershipFilter(s, ownershipFilter)) return false;
       if (
         q &&
-        !`${s.name} ${s.email || ''} ${s.user_code || ''} ${s.college_name || ''} ${s.degree || ''} ${s.course?.title || ''} ${s.purpose_of_joining || ''} ${s.institution?.name || ''}`
+        !`${s.name} ${s.email || ''} ${s.user_code || ''} ${s.college_name || ''} ${s.degree || ''} ${s.course?.title || ''} ${s.purpose_of_joining || ''} ${getStudentCompanyLabel(s)} ${getStudentTypeLabel(s)}`
           .toLowerCase()
           .includes(q)
       ) {
@@ -349,8 +376,8 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
 
     const rows = filtered.map((s, index) => {
       const isOrgStud = s.company?.company_type === 'organization';
-      const companyLabel = s.company?.company_name || s.institution?.name || '';
-      const studentTypeLabel = s.management_type ? s.management_type.replace(/_/g, ' ') : '';
+      const companyLabel = getStudentCompanyLabel(s);
+      const studentTypeLabel = getStudentTypeLabel(s);
       const emailValue = isSuperAdmin && isOrgStud ? 'Not Shared' : (s.email || '');
       const phoneValue = isSuperAdmin && isOrgStud ? 'Not Shared' : (s.phone || '');
 
@@ -477,8 +504,9 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
                 </Select>
                 <Select label="Ownership" value={ownershipFilter} onChange={(e) => { setOwnershipFilter(e.target.value); setPage(1); }}>
                   <option value="">All Student Types</option>
-                  <option value="organization">Organization Students</option>
-                  <option value="institution">College / Internship Students</option>
+                  {/* <option value="organization">Organization Students</option> */}
+                  <option value="institution">Institution Students</option>
+                  <option value="college_management">College Management Students</option>
                   <option value="super_admin_managed">Direct Super Admin Students</option>
                 </Select>
               </>
@@ -516,9 +544,9 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
                       </td>
                       {isSuperAdmin && (
                         <td className="px-4 py-3 text-slate-700">
-                          <p className="font-medium">{s.institution?.name || s.company?.company_name}</p>
-                          {s.management_type && s.management_type !== 'organization' && (
-                            <Badge tone="blue" className="mt-0.5 capitalize">{s.management_type.replace('_', ' ')}</Badge>
+                          <p className="font-medium">{getStudentCompanyLabel(s) || '—'}</p>
+                          {getStudentTypeLabel(s) && (s.management_type !== 'organization' || s.institution?.institution_type) && (
+                            <Badge tone="blue" className="mt-0.5">{getStudentTypeLabel(s)}</Badge>
                           )}
                         </td>
                       )}

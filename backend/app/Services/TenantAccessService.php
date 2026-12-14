@@ -307,7 +307,7 @@ class TenantAccessService
      */
     public static function sanitizeStudentForViewer(User $student, User $viewer): array
     {
-        $student->loadMissing(['company:id,vendor_code,organization_number,organization_code,company_name,company_type', 'course:id,title,course_code', 'role:id,name,display_name', 'institution:id,institution_code,name,institution_type']);
+        $student->loadMissing(['company:id,vendor_code,organization_number,organization_code,company_name,company_type,organization_type', 'course:id,title,course_code', 'role:id,name,display_name', 'institution:id,institution_code,name,company_name,college_name,institution_type']);
 
         if ($viewer->isTrainer()) {
             return [

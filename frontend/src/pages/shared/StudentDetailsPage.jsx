@@ -102,8 +102,15 @@ export function StudentDetailsPage() {
               </div>
               <div><span className="text-slate-500">Status:</span> <Badge status={student.status}>{student.status}</Badge></div>
               <div><span className="text-slate-500">Organization:</span> <span className="font-semibold">{student.company?.company_name}</span></div>
-              {student.institution?.name && (
-                <div><span className="text-slate-500">Institution:</span> <span className="font-semibold">{student.institution.name}</span></div>
+              {(student.institution?.company_name || student.institution?.college_name || student.institution?.name) && (
+                <div>
+                  <span className="text-slate-500">
+                    {student.institution?.institution_type === 'college_management' ? 'College Management:' : 'Institution:'}
+                  </span>{' '}
+                  <span className="font-semibold">
+                    {student.institution.company_name || student.institution.college_name || student.institution.name}
+                  </span>
+                </div>
               )}
             </div>
           </Card>

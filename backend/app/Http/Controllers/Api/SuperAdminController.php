@@ -1020,8 +1020,8 @@ class SuperAdminController extends Controller
 
         $users = User::with([
             'role:id,name,display_name',
-            'company:id,vendor_code,organization_number,organization_code,company_name,company_type',
-            'institution:id,institution_code,name,institution_type',
+            'company:id,vendor_code,organization_number,organization_code,company_name,company_type,organization_type',
+            'institution:id,institution_code,name,company_name,college_name,institution_type',
             'course:id,title,course_code',
             'taughtCourses:id,title,course_code',
             'trainerBatches:id,name,batch_code,course_id',
@@ -1174,7 +1174,7 @@ class SuperAdminController extends Controller
                     'status' => 'deferred',
                     'message' => 'Trainer email/notification will be sent after allocation.',
                 ],
-                'user' => TenantAccessService::sanitizeStudentForViewer($user->load(['role', 'company', 'institution:id,institution_code,name,institution_type', 'course:id,title,course_code', 'taughtCourses:id,title,course_code']), $request->user()),
+                'user' => TenantAccessService::sanitizeStudentForViewer($user->load(['role', 'company', 'institution:id,institution_code,name,company_name,college_name,institution_type', 'course:id,title,course_code', 'taughtCourses:id,title,course_code']), $request->user()),
             ], 201);
         }
 
@@ -1251,7 +1251,7 @@ class SuperAdminController extends Controller
         return response()->json([
             'message' => $msg,
             'email_delivery' => $emailResult,
-            'user' => TenantAccessService::sanitizeStudentForViewer($user->load(['role', 'company', 'institution:id,institution_code,name,institution_type', 'course:id,title,course_code', 'taughtCourses:id,title,course_code']), $request->user()),
+            'user' => TenantAccessService::sanitizeStudentForViewer($user->load(['role', 'company', 'institution:id,institution_code,name,company_name,college_name,institution_type', 'course:id,title,course_code', 'taughtCourses:id,title,course_code']), $request->user()),
         ], 201);
     }
 
@@ -1543,7 +1543,7 @@ class SuperAdminController extends Controller
 
         return response()->json([
             'message' => 'User details updated.',
-            'user' => TenantAccessService::sanitizeStudentForViewer($user->fresh(['role', 'company', 'institution:id,institution_code,name,institution_type', 'course:id,title,course_code', 'taughtCourses:id,title,course_code']), $request->user()),
+            'user' => TenantAccessService::sanitizeStudentForViewer($user->fresh(['role', 'company', 'institution:id,institution_code,name,company_name,college_name,institution_type', 'course:id,title,course_code', 'taughtCourses:id,title,course_code']), $request->user()),
         ]);
     }
 
@@ -1575,7 +1575,7 @@ class SuperAdminController extends Controller
     public function userDetails(Request $request, User $user): JsonResponse
     {
         $viewer = $request->user()->load('role');
-        $user->load(['role', 'company', 'institution:id,institution_code,name,institution_type', 'course:id,title,course_code', 'taughtCourses:id,title,course_code,duration', 'trainerAvailabilities']);
+        $user->load(['role', 'company', 'institution:id,institution_code,name,company_name,college_name,institution_type', 'course:id,title,course_code', 'taughtCourses:id,title,course_code,duration', 'trainerAvailabilities']);
 
         $roleName = $user->role?->name;
         if ($roleName === Role::TRAINER) {
@@ -1670,7 +1670,7 @@ class SuperAdminController extends Controller
                     ? "Trainer allocated (ID: {$allocatedUser->user_code}) and credentials emailed."
                     : "Trainer allocated (ID: {$allocatedUser->user_code}), but email delivery needs attention: " . ($emailResult['message'] ?? 'Check Email Logs.'),
                 'email_delivery' => $emailResult,
-                'user' => TenantAccessService::sanitizeStudentForViewer($allocatedUser->load(['role', 'company', 'institution:id,institution_code,name,institution_type', 'course:id,title,course_code', 'taughtCourses:id,title,course_code']), $request->user()),
+                'user' => TenantAccessService::sanitizeStudentForViewer($allocatedUser->load(['role', 'company', 'institution:id,institution_code,name,company_name,college_name,institution_type', 'course:id,title,course_code', 'taughtCourses:id,title,course_code']), $request->user()),
             ]);
         }
 
@@ -1725,7 +1725,7 @@ class SuperAdminController extends Controller
             'message' => $msg,
             'email_delivery' => $emailResult,
             'user' => TenantAccessService::sanitizeStudentForViewer(
-                $allocatedUser->load(['role', 'company', 'institution:id,institution_code,name,institution_type', 'course:id,title,course_code', 'taughtCourses:id,title,course_code']),
+                $allocatedUser->load(['role', 'company', 'institution:id,institution_code,name,company_name,college_name,institution_type', 'course:id,title,course_code', 'taughtCourses:id,title,course_code']),
                 $request->user()
             ),
         ]);
