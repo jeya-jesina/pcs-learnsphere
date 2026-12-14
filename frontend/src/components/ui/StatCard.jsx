@@ -62,7 +62,7 @@ export function StatCard({ title, value, subtitle, icon: Icon, isCurrency = fals
     <Card
       hover
       delay={delay}
-      className={`p-5 ${
+      className={`h-full p-5 ${
         to
           ? 'cursor-pointer transition-colors hover:border-[#4F6BED]/60 hover:shadow-[0_10px_28px_-8px_rgba(38,56,168,0.16)]'
           : ''
@@ -91,7 +91,7 @@ export function StatCard({ title, value, subtitle, icon: Icon, isCurrency = fals
     return (
       <Link
         to={to}
-        className="group block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2638A8] focus-visible:ring-offset-2"
+        className="group block h-full rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2638A8] focus-visible:ring-offset-2"
       >
         {card}
       </Link>
