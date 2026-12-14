@@ -10,7 +10,6 @@ import {
   Layers,
   Share2,
   Users,
-  X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
@@ -60,11 +59,19 @@ const formatMonthLabel = (monthValue) => {
   return date.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 };
 
+const formatDateFilterLabel = (dateValue) => {
+  if (!dateValue || !/^\d{4}-\d{2}-\d{2}$/.test(dateValue)) return '';
+  const [year, month, day] = dateValue.split('-').map(Number);
+  const date = new Date(year, month - 1, day);
+  return date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+};
+
 export function SuperAdminDashboard() {
   const [data, setData] = useState(null);
   const [companies, setCompanies] = useState([]);
   const [companyFilter, setCompanyFilter] = useState('');
   const [monthFilter, setMonthFilter] = useState('');
+  const [dateFilter, setDateFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [customizeOpen, setCustomizeOpen] = useState(false);
@@ -81,19 +88,23 @@ export function SuperAdminDashboard() {
     totalCount,
   } = useDashboardCards('super_admin', SUPER_ADMIN_DASHBOARD_CARDS);
 
-  const buildDashboardParams = (cid = companyFilter, month = monthFilter) => {
+  const buildDashboardParams = (cid = companyFilter, month = monthFilter, date = dateFilter) => {
     const params = {};
     if (cid) params.company_id = cid;
-    if (month) params.month = month;
+    if (date) {
+      params.date = date;
+    } else if (month) {
+      params.month = month;
+    }
     return params;
   };
 
-  const loadDashboard = async (cid = companyFilter, month = monthFilter) => {
+  const loadDashboard = async (cid = companyFilter, month = monthFilter, date = dateFilter) => {
     setLoading(true);
     setError(null);
     try {
       const [dashRes, compRes] = await Promise.all([
-        api.get('/super-admin/dashboard', { params: buildDashboardParams(cid, month) }),
+        api.get('/super-admin/dashboard', { params: buildDashboardParams(cid, month, date) }),
         api.get('/super-admin/companies'),
       ]);
       setData(dashRes.data);
@@ -111,7 +122,11 @@ export function SuperAdminDashboard() {
     let active = true;
     const params = {};
     if (companyFilter) params.company_id = companyFilter;
-    if (monthFilter) params.month = monthFilter;
+    if (dateFilter) {
+      params.date = dateFilter;
+    } else if (monthFilter) {
+      params.month = monthFilter;
+    }
 
     Promise.all([
       api.get('/super-admin/dashboard', { params }),
@@ -134,7 +149,7 @@ export function SuperAdminDashboard() {
     return () => {
       active = false;
     };
-  }, [companyFilter, monthFilter]);
+  }, [companyFilter, monthFilter, dateFilter]);
 
   const orderedSummaryCards = useMemo(
     () => orderedCards.filter((card) => card.group === 'Summary Cards' && isActive(card.id)),
@@ -429,6 +444,7 @@ export function SuperAdminDashboard() {
   };
 
   const monthLabel = formatMonthLabel(monthFilter);
+  const dateLabel = formatDateFilterLabel(dateFilter);
 
   return (
     <div className="space-y-6">
@@ -443,30 +459,35 @@ export function SuperAdminDashboard() {
               totalCount={totalCount}
               onClick={() => setCustomizeOpen(true)}
             />
-            <div className="flex items-center gap-1.5 w-full sm:w-auto">
-              <div className="relative flex-1 sm:w-48">
-                <Calendar className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5c638a]" />
-                <input
-                  type="month"
-                  value={monthFilter}
-                  onChange={(e) => setMonthFilter(e.target.value)}
-                  aria-label="Filter dashboard by month"
-                  title="Filter dashboard by month"
-                  className="w-full rounded-xl border border-[#d8dff8] bg-white py-2.5 pl-9 pr-3 text-sm text-[#171A35] transition-all focus:border-[#4F6BED] focus:outline-none focus:ring-2 focus:ring-[#4F6BED]/20"
-                />
-              </div>
-              {monthFilter && (
-                <button
-                  type="button"
-                  onClick={() => setMonthFilter('')}
-                  title="Clear month filter (show all months)"
-                  aria-label="Clear month filter"
-                  className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-[#d8dff8] bg-white px-2.5 text-xs font-semibold text-slate-600 transition hover:border-[#4F6BED] hover:bg-[#EEF2FF] hover:text-[#11156B] cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                  All
-                </button>
-              )}
+            <div className="relative w-full sm:w-44">
+              <Calendar className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5c638a]" />
+              <input
+                type="month"
+                value={monthFilter}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setMonthFilter(val);
+                  if (val) setDateFilter('');
+                }}
+                aria-label="Filter dashboard by month"
+                title="Month-wise filter"
+                className="w-full rounded-xl border border-[#d8dff8] bg-white py-2.5 pl-9 pr-3 text-sm text-[#171A35] transition-all focus:border-[#4F6BED] focus:outline-none focus:ring-2 focus:ring-[#4F6BED]/20"
+              />
+            </div>
+            <div className="relative w-full sm:w-44">
+              <Calendar className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5c638a]" />
+              <input
+                type="date"
+                value={dateFilter}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setDateFilter(val);
+                  if (val) setMonthFilter('');
+                }}
+                aria-label="Filter dashboard by date"
+                title="Date-wise filter"
+                className="w-full rounded-xl border border-[#d8dff8] bg-white py-2.5 pl-9 pr-3 text-sm text-[#171A35] transition-all focus:border-[#4F6BED] focus:outline-none focus:ring-2 focus:ring-[#4F6BED]/20"
+              />
             </div>
             <div className="w-full sm:w-60">
               <Select
@@ -484,12 +505,20 @@ export function SuperAdminDashboard() {
         }
       />
 
-      {monthFilter && (
+      {(dateFilter || monthFilter) && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] px-4 py-2.5 text-xs">
           <div className="flex items-center gap-2 text-[#11156B]">
             <Calendar className="h-4 w-4 text-[#2638A8]" />
             <span>
-              Showing monthly analytics for <strong>{monthLabel || monthFilter}</strong>
+              {dateFilter ? (
+                <>
+                  Showing daily analytics for <strong>{dateLabel || dateFilter}</strong>
+                </>
+              ) : (
+                <>
+                  Showing monthly analytics for <strong>{monthLabel || monthFilter}</strong>
+                </>
+              )}
               {companyFilter
                 ? ` · ${companies.find((c) => String(c.id) === String(companyFilter))?.company_name || 'Selected Organization'}`
                 : ' · All Organizations'}
@@ -497,10 +526,13 @@ export function SuperAdminDashboard() {
           </div>
           <button
             type="button"
-            onClick={() => setMonthFilter('')}
+            onClick={() => {
+              setMonthFilter('');
+              setDateFilter('');
+            }}
             className="font-semibold text-[#2638A8] hover:underline cursor-pointer"
           >
-            Reset to All Months
+            Reset Filter
           </button>
         </div>
       )}

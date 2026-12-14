@@ -44,11 +44,25 @@ class DashboardController extends Controller
         $studentRoleId = Role::where('name', Role::STUDENT)->value('id');
 
         $companyId = $request->integer('company_id') ?: null;
+        $rawDate = trim((string) $request->query('date', ''));
         $rawMonth = trim((string) $request->query('month', ''));
+        $activeDate = null;
         $activeMonth = null;
         $monthStart = null;
         $monthEnd = null;
-        if (preg_match('/^\d{4}-\d{2}$/', $rawMonth)) {
+
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawDate)) {
+            try {
+                $parsedDate = Carbon::createFromFormat('Y-m-d', $rawDate);
+                if ($parsedDate->format('Y-m-d') === $rawDate) {
+                    $activeDate = $rawDate;
+                    $monthStart = $parsedDate->copy()->startOfDay();
+                    $monthEnd = $parsedDate->copy()->endOfDay();
+                }
+            } catch (\Throwable) {
+                $activeDate = null;
+            }
+        } elseif (preg_match('/^\d{4}-\d{2}$/', $rawMonth)) {
             try {
                 $parsedMonth = Carbon::createFromFormat('Y-m', $rawMonth)->startOfMonth();
                 if ($parsedMonth->format('Y-m') === $rawMonth) {
@@ -424,6 +438,7 @@ class DashboardController extends Controller
             'filters' => [
                 'company_id' => $companyId,
                 'month' => $activeMonth,
+                'date' => $activeDate,
             ],
             'stats' => [
                 'total_companies' => $totalCompanies,
