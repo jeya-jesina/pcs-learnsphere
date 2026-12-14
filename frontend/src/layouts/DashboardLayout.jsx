@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { PcsLogo } from '../components/ui/PcsLogo';
+import { GlobalHeaderSearch } from '../components/ui/GlobalHeaderSearch';
 import pcsIconImg from '../assets/pcs-icon.png';
 import { useAuth } from '../hooks/useAuth';
 import api from '../services/api';
@@ -111,6 +112,14 @@ function getProfileDisplay(user) {
       title: companyName,
       buttonSubtitle: 'Organization',
       dropdownSubtitle: 'Organization',
+    };
+  }
+  if (user?.role === 'trainer') {
+    return {
+      initials: 'PCS',
+      title: 'PCS Software Solutions',
+      buttonSubtitle: 'Trainer',
+      dropdownSubtitle: 'Trainer',
     };
   }
   return {
@@ -252,6 +261,11 @@ export function DashboardLayout() {
   const navItems = NAV_BY_ROLE[user?.role] || [];
   const profileDisplay = getProfileDisplay(user);
 
+  const closeHeaderMenus = useCallback(() => {
+    setNotifOpen(false);
+    setProfileOpen(false);
+  }, []);
+
   useEffect(() => {
     let active = true;
     if (notifOpen) {
@@ -343,8 +357,8 @@ export function DashboardLayout() {
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col h-screen overflow-hidden">
-        <header className="shrink-0 z-30 flex h-16 items-center justify-between border-b border-[#E2E7FB] bg-white/95 px-4 sm:px-6 backdrop-blur-md">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="shrink-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-[#E2E7FB] bg-white/95 px-4 sm:px-6 backdrop-blur-md">
+          <div className="flex flex-1 items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
@@ -354,7 +368,7 @@ export function DashboardLayout() {
               <Menu className="h-5 w-5" />
             </button>
             {user?.role !== 'super_admin' && user?.role !== 'vendor' && (
-              <div className="min-w-0">
+              <div className="hidden md:block shrink-0 min-w-0">
                 <p className="truncate text-[11px] font-bold uppercase tracking-wider text-[#4F6BED]">
                   {user?.company?.company_name || 'PCS LearnSphere'}
                 </p>
@@ -363,6 +377,11 @@ export function DashboardLayout() {
                 </p>
               </div>
             )}
+            <GlobalHeaderSearch
+              userRole={user?.role}
+              navItems={navItems}
+              onInteract={closeHeaderMenus}
+            />
           </div>
 
           <div className="flex items-center gap-2.5">

@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\DailyTaskController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\DiscussionController;
 use App\Http\Controllers\Api\EnrollmentPaymentController;
+use App\Http\Controllers\Api\GlobalSearchController;
 use App\Http\Controllers\Api\LearningActivityController;
 use App\Http\Controllers\Api\LeaveReplacementFeedbackController;
 use App\Http\Controllers\Api\MeetingScheduleController;
@@ -60,6 +61,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Active Company & Active User Protected Routes
     Route::middleware('active.company')->group(function () {
+        Route::get('/search', GlobalSearchController::class);
         // Super Admin (PCS Owner)
         Route::middleware('role:super_admin')->prefix('super-admin')->group(function () {
             Route::get('/dashboard', [DashboardController::class, 'superAdmin']);
