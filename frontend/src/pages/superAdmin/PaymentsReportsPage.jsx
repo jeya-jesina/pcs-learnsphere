@@ -172,7 +172,7 @@ export function PaymentsReportsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Dashboard', to: '/super-admin/dashboard' }, { label: 'Reports & Analytics' }]}
+        breadcrumbs={[{ label: 'Dashboard', to: '/super-admin/dashboard' }, { label: 'Reports' }]}
         title="Platform Learning Analytics & Reports"
         subtitle="Company, institution/internship, batch, attendance, task marks, leave, trainer replacement, certificate, email, and feedback reports."
         actions={
