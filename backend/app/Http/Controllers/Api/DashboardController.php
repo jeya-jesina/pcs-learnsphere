@@ -32,6 +32,7 @@ use App\Services\MeetingScheduleService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 
 class DashboardController extends Controller
 {
@@ -43,12 +44,49 @@ class DashboardController extends Controller
         $studentRoleId = Role::where('name', Role::STUDENT)->value('id');
 
         $companyId = $request->integer('company_id') ?: null;
+        $rawMonth = trim((string) $request->query('month', ''));
+        $activeMonth = null;
+        $monthStart = null;
+        $monthEnd = null;
+        if (preg_match('/^\d{4}-\d{2}$/', $rawMonth)) {
+            try {
+                $parsedMonth = Carbon::createFromFormat('Y-m', $rawMonth)->startOfMonth();
+                if ($parsedMonth->format('Y-m') === $rawMonth) {
+                    $activeMonth = $rawMonth;
+                    $monthStart = $parsedMonth->copy()->startOfMonth();
+                    $monthEnd = $parsedMonth->copy()->endOfMonth();
+                }
+            } catch (\Throwable) {
+                $activeMonth = null;
+            }
+        }
 
-        $coursesQuery = Course::query();
-        $usersQuery = User::query();
-        $enrollmentsQuery = Enrollment::query();
+        $applyMonth = function ($query, string $column = 'created_at') use ($monthStart, $monthEnd) {
+            if ($monthStart && $monthEnd) {
+                $query->whereBetween($column, [$monthStart, $monthEnd]);
+            }
+            return $query;
+        };
+
+        $coursesQuery = $applyMonth(Course::query());
+        $usersQuery = $applyMonth(User::query());
+        $enrollmentsQuery = $applyMonth(Enrollment::query());
         $batchesQuery = Batch::query();
-        $certificatesQuery = Certificate::where('status', 'valid');
+        $certificatesQuery = $applyMonth(Certificate::where('status', 'valid'));
+
+        if ($monthStart && $monthEnd) {
+            $batchesQuery->where(function ($q) use ($monthStart, $monthEnd) {
+                $q->whereBetween('created_at', [$monthStart, $monthEnd])
+                    ->orWhere(function ($sq) use ($monthStart, $monthEnd) {
+                        $sq->whereNotNull('start_date')
+                            ->whereDate('start_date', '<=', $monthEnd->toDateString())
+                            ->where(function ($eq) use ($monthStart) {
+                                $eq->whereNull('end_date')
+                                    ->orWhereDate('end_date', '>=', $monthStart->toDateString());
+                            });
+                    });
+            });
+        }
 
         if ($companyId) {
             $coursesQuery->where('company_id', $companyId);
@@ -69,26 +107,27 @@ class DashboardController extends Controller
                 });
         };
 
-        $totalCompanies = Company::where('company_type', 'vendor')->count();
-        $activeVendors = Company::where('company_type', 'vendor')->where('status', 'active')->count();
-        $pendingVendorApplications = Company::where('company_type', 'vendor')->where('status', 'pending')->count();
-        $suspendedVendors = Company::where('company_type', 'vendor')->where('status', 'suspended')->count();
+        $vendorCompaniesQuery = $applyMonth(Company::where('company_type', 'vendor'));
+        $totalCompanies = (clone $vendorCompaniesQuery)->count();
+        $activeVendors = (clone $vendorCompaniesQuery)->where('status', 'active')->count();
+        $pendingVendorApplications = (clone $vendorCompaniesQuery)->where('status', 'pending')->count();
+        $suspendedVendors = (clone $vendorCompaniesQuery)->where('status', 'suspended')->count();
 
         $totalTrainers = (clone $usersQuery)->where('role_id', $trainerRoleId)->count();
         $totalStudents = (clone $usersQuery)->where('role_id', $studentRoleId)->count();
-        $pcsStudentsCount = User::where('role_id', $studentRoleId)
-            ->whereHas('company', fn ($q) => $q->where('company_type', 'owner'))
+        $pcsStudentsCount = $applyMonth(User::where('role_id', $studentRoleId)
+            ->whereHas('company', fn ($q) => $q->where('company_type', 'owner')))
             ->count();
-        $vendorStudentsCount = User::where('role_id', $studentRoleId)
-            ->whereHas('company', fn ($q) => $q->where('company_type', 'vendor'))
+        $vendorStudentsCount = $applyMonth(User::where('role_id', $studentRoleId)
+            ->whereHas('company', fn ($q) => $q->where('company_type', 'vendor')))
             ->count();
-        $institutionStudents = User::where('role_id', $studentRoleId)
-            ->whereIn('management_type', ['institution', 'super_admin_managed'])
+        $institutionStudents = $applyMonth(User::where('role_id', $studentRoleId)
+            ->whereIn('management_type', ['institution', 'super_admin_managed']))
             ->count();
-        $institutionsCount = Institution::where('status', 'active')->count();
-        $pendingClassUpdates = ClassCompletionUpdate::where('review_status', 'submitted')->count();
-        $pendingReallocationRequests = StudentReallocationRequest::whereIn('status', ['pending', 'under_review'])->count();
-        $pendingTrainerLeaves = TrainerLeave::where('status', 'pending')->count();
+        $institutionsCount = $applyMonth(Institution::where('status', 'active'))->count();
+        $pendingClassUpdates = $applyMonth(ClassCompletionUpdate::where('review_status', 'submitted'))->count();
+        $pendingReallocationRequests = $applyMonth(StudentReallocationRequest::whereIn('status', ['pending', 'under_review']))->count();
+        $pendingTrainerLeaves = $applyMonth(TrainerLeave::where('status', 'pending'))->count();
 
         $totalCourses = (clone $coursesQuery)->count();
         $activeCourses = (clone $coursesQuery)->where('status', 'published')->count();
@@ -129,6 +168,7 @@ class DashboardController extends Controller
                 'attendanceRecords as present_attendance_count' => fn ($q) => $q->whereIn('status', ['present', 'late']),
             ])
             ->when($companyId, $liveClassCompanyScope)
+            ->when($monthStart && $monthEnd, fn ($q) => $q->whereBetween('scheduled_at', [$monthStart, $monthEnd]))
             ->whereIn('status', ['scheduled', 'rescheduled', 'live'])
             ->where('scheduled_at', '>=', now()->subHours(2))
             ->orderBy('scheduled_at');
@@ -142,6 +182,7 @@ class DashboardController extends Controller
                 'attendanceRecords as present_attendance_count' => fn ($q) => $q->whereIn('status', ['present', 'late']),
             ])
             ->when($companyId, $liveClassCompanyScope)
+            ->when($monthStart && $monthEnd, fn ($q) => $q->whereBetween('scheduled_at', [$monthStart, $monthEnd]))
             ->whereNotIn('id', $upcomingModels->pluck('id'))
             ->orderByDesc('scheduled_at')
             ->take(6)
@@ -171,9 +212,17 @@ class DashboardController extends Controller
         $upcomingSchedules = $upcomingModels->take(6)->map($attachBatchStudentCount)->values();
         $classDetailSessions = $upcomingModels->concat($recentPastModels)->take(12)->map($attachBatchStudentCount)->values();
 
-        $totalSessionsCount = LiveClass::when($companyId, $liveClassCompanyScope)->count();
-        $activeClasses = LiveClass::when($companyId, $liveClassCompanyScope)->whereIn('status', ['scheduled', 'rescheduled', 'live'])->count();
-        $completedSessionsCount = LiveClass::when($companyId, $liveClassCompanyScope)->where('status', 'completed')->count();
+        $totalSessionsCount = LiveClass::when($companyId, $liveClassCompanyScope)
+            ->when($monthStart && $monthEnd, fn ($q) => $q->whereBetween('scheduled_at', [$monthStart, $monthEnd]))
+            ->count();
+        $activeClasses = LiveClass::when($companyId, $liveClassCompanyScope)
+            ->when($monthStart && $monthEnd, fn ($q) => $q->whereBetween('scheduled_at', [$monthStart, $monthEnd]))
+            ->whereIn('status', ['scheduled', 'rescheduled', 'live'])
+            ->count();
+        $completedSessionsCount = LiveClass::when($companyId, $liveClassCompanyScope)
+            ->when($monthStart && $monthEnd, fn ($q) => $q->whereBetween('scheduled_at', [$monthStart, $monthEnd]))
+            ->where('status', 'completed')
+            ->count();
         $liveNowCount = $upcomingModels->filter(function (LiveClass $lc) {
             $access = $lc->accessState();
             return $lc->status === 'live' || ($access['meeting_status'] ?? null) === LiveClass::MEETING_STATUS_ACTIVE;
@@ -287,12 +336,12 @@ class DashboardController extends Controller
             ];
         })->values();
 
-        $recentClassUpdates = ClassCompletionUpdate::with([
+        $recentClassUpdates = $applyMonth(ClassCompletionUpdate::with([
             'batch:id,name,batch_code',
             'course:id,title',
             'trainer:id,name,user_code',
             'confirmer:id,name',
-        ])
+        ]))
             ->when($companyId, function ($q) use ($companyId) {
                 $q->where('company_id', $companyId)
                     ->orWhereHas('batch', function ($bq) use ($companyId) {
@@ -313,7 +362,7 @@ class DashboardController extends Controller
         $overallProgress = (int) round((clone $enrollmentsQuery)->avg('progress_percent') ?? 0);
         $completionRate = $totalEnrollments > 0 ? (int) round(($completedStudents / $totalEnrollments) * 100) : 0;
 
-        $attQuery = Attendance::when($companyId, fn ($q) => $q->where('company_id', $companyId));
+        $attQuery = $applyMonth(Attendance::when($companyId, fn ($q) => $q->where('company_id', $companyId)));
         $attTotal = (clone $attQuery)->count();
         $attPresent = (clone $attQuery)->whereIn('status', ['present', 'late'])->count();
         $attendanceRate = $attTotal > 0 ? (int) round(($attPresent / $attTotal) * 100) : 0;
@@ -323,36 +372,36 @@ class DashboardController extends Controller
             ->pluck('total', 'status')
             ->all();
 
-        $totalTasks = DailyTask::count();
-        $completedTaskSubs = DailyTaskSubmission::whereIn('status', ['submitted', 'completed', 'graded', 'reviewed'])->count();
-        $avgTaskMarks = round((float) (DailyTaskSubmission::whereNotNull('marks')->avg('marks') ?? 0), 1);
+        $totalTasks = $applyMonth(DailyTask::query())->count();
+        $completedTaskSubs = $applyMonth(DailyTaskSubmission::whereIn('status', ['submitted', 'completed', 'graded', 'reviewed']))->count();
+        $avgTaskMarks = round((float) ($applyMonth(DailyTaskSubmission::whereNotNull('marks'))->avg('marks') ?? 0), 1);
         $certificatesIssued = $certificatesQuery->count();
 
-        $feedbackSubmitted = CourseFeedback::whereNotNull('submitted_at')->count();
-        $avgCourseRating = round((float) (CourseFeedback::whereNotNull('submitted_at')->avg('course_rating') ?? 0), 2);
+        $feedbackSubmitted = $applyMonth(CourseFeedback::whereNotNull('submitted_at'), 'submitted_at')->count();
+        $avgCourseRating = round((float) ($applyMonth(CourseFeedback::whereNotNull('submitted_at'), 'submitted_at')->avg('course_rating') ?? 0), 2);
 
-        $recentRegistrations = Company::where('company_type', 'vendor')
+        $recentRegistrations = $applyMonth(Company::where('company_type', 'vendor'))
             ->latest()
             ->take(6)
             ->get(['id', 'vendor_code', 'company_name', 'company_email', 'status', 'contact_person', 'created_at']);
 
         $trainerRequestStats = [
-            'pending' => TrainerRequest::where('status', 'pending')->count(),
-            'approved' => TrainerRequest::where('status', 'approved')->count(),
-            'assigned' => TrainerRequest::where('status', 'assigned')->count(),
-            'rejected' => TrainerRequest::where('status', 'rejected')->count(),
+            'pending' => $applyMonth(TrainerRequest::where('status', 'pending'))->count(),
+            'approved' => $applyMonth(TrainerRequest::where('status', 'approved'))->count(),
+            'assigned' => $applyMonth(TrainerRequest::where('status', 'assigned'))->count(),
+            'rejected' => $applyMonth(TrainerRequest::where('status', 'rejected'))->count(),
         ];
 
-        $recentTrainerRequests = TrainerRequest::with(['company:id,company_name', 'course:id,title', 'assignment.trainer:id,name'])
+        $recentTrainerRequests = $applyMonth(TrainerRequest::with(['company:id,company_name', 'course:id,title', 'assignment.trainer:id,name']))
             ->latest()
             ->take(6)
             ->get();
 
         $companyLearningChart = Company::query()
             ->where('company_type', 'vendor')
-            ->withCount(['enrollments as active_learners_count' => fn ($q) => $q->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)])
-            ->withCount(['enrollments as completed_enrollments_count' => fn ($q) => $q->where('status', 'completed')])
-            ->withCount('batches')
+            ->withCount(['enrollments as active_learners_count' => fn ($q) => $applyMonth($q->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES))])
+            ->withCount(['enrollments as completed_enrollments_count' => fn ($q) => $applyMonth($q->where('status', 'completed'))])
+            ->withCount(['batches' => fn ($q) => $applyMonth($q)])
             ->get()
             ->map(fn (Company $c) => [
                 'name' => strlen($c->company_name) > 18 ? substr($c->company_name, 0, 18) . '...' : $c->company_name,
@@ -361,17 +410,21 @@ class DashboardController extends Controller
                 'completed' => $c->completed_enrollments_count,
             ]);
 
-        $courseEnrollmentChart = Course::withCount('enrollments')
+        $courseEnrollmentChart = Course::withCount(['enrollments' => fn ($q) => $applyMonth($q)])
             ->latest()
             ->take(8)
             ->get()
             ->map(fn (Course $c) => [
                 'name' => strlen($c->title) > 18 ? substr($c->title, 0, 18) . '...' : $c->title,
                 'enrollments' => $c->enrollments_count,
-                'avg_progress' => (int) round(Enrollment::where('course_id', $c->id)->avg('progress_percent') ?? 0),
+                'avg_progress' => (int) round($applyMonth(Enrollment::where('course_id', $c->id))->avg('progress_percent') ?? 0),
             ]);
 
         return response()->json([
+            'filters' => [
+                'company_id' => $companyId,
+                'month' => $activeMonth,
+            ],
             'stats' => [
                 'total_companies' => $totalCompanies,
                 'active_vendors' => $activeVendors,

@@ -2,7 +2,15 @@ import { useEffect } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { X } from 'lucide-react';
 
-export function Modal({ open, onClose, title, subtitle, children, maxWidth = 'max-w-xl' }) {
+export function Modal({
+  open,
+  onClose,
+  title,
+  subtitle,
+  children,
+  maxWidth = 'max-w-xl',
+  scrollBody = true,
+}) {
   const reduced = useReducedMotion();
 
   useEffect(() => {
@@ -35,23 +43,25 @@ export function Modal({ open, onClose, title, subtitle, children, maxWidth = 'ma
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={reduced ? undefined : { opacity: 0, scale: 0.97, y: 10 }}
             transition={{ duration: 0.18 }}
-            className={`relative z-10 w-full ${maxWidth} max-h-[90vh] overflow-y-auto rounded-2xl border border-[#E2E7FB] bg-white p-6 shadow-2xl`}
+            className={`relative z-10 flex w-full ${maxWidth} max-h-[90vh] flex-col overflow-hidden rounded-2xl border border-[#E2E7FB] bg-white p-6 shadow-2xl`}
           >
-            <div className="mb-5 flex items-start justify-between gap-4 border-b border-[#EDF1FE] pb-4">
-              <div>
+            <div className="mb-4 flex shrink-0 items-start justify-between gap-4 border-b border-[#EDF1FE] pb-4">
+              <div className="min-w-0">
                 <h3 className="font-display text-lg font-bold text-[#11156B]">{title}</h3>
                 {subtitle && <p className="mt-0.5 text-sm text-slate-500">{subtitle}</p>}
               </div>
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-lg p-1.5 text-slate-500 transition hover:bg-[#EEF2FF] hover:text-[#11156B] cursor-pointer"
+                className="shrink-0 rounded-lg p-1.5 text-slate-500 transition hover:bg-[#EEF2FF] hover:text-[#11156B] cursor-pointer"
                 aria-label="Close modal"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
-            {children}
+            <div className={scrollBody ? 'flex-1 min-h-0 overflow-y-auto pr-1' : 'flex-1 min-h-0 flex flex-col overflow-hidden'}>
+              {children}
+            </div>
           </motion.div>
         </div>
       )}

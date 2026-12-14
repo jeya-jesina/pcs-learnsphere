@@ -1,5 +1,15 @@
 import { useMemo, useState } from 'react';
-import { Check, Eye, EyeOff, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  EyeOff,
+  GripVertical,
+  RotateCcw,
+  Shuffle,
+  SlidersHorizontal,
+} from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -40,8 +50,38 @@ export function DisabledCardsEmptyState({ onOpenCustomize }) {
   );
 }
 
-function CustomizeCardsBody({ cards, activeMap, defaultMap, onSave, onClose }) {
+function shuffleIds(ids) {
+  if (ids.length < 2) return ids;
+  const copy = [...ids];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  // Ensure at least one item moved when 2+ items exist
+  if (copy.every((id, idx) => id === ids[idx])) {
+    [copy[0], copy[1]] = [copy[1], copy[0]];
+  }
+  return copy;
+}
+
+function CustomizeCardsBody({
+  cards,
+  activeMap,
+  defaultMap,
+  order,
+  defaultOrder,
+  onSave,
+  onClose,
+}) {
+  const fallbackOrder = useMemo(() => cards.map((c) => c.id), [cards]);
   const [draft, setDraft] = useState(() => ({ ...activeMap }));
+  const [draftOrder, setDraftOrder] = useState(() =>
+    Array.isArray(order) && order.length > 0 ? [...order] : fallbackOrder
+  );
+  const [draggedId, setDraggedId] = useState(null);
+  const [dragOverId, setDragOverId] = useState(null);
+
+  const cardById = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
 
   const groupedCards = useMemo(() => {
     const groups = [];
@@ -53,10 +93,25 @@ function CustomizeCardsBody({ cards, activeMap, defaultMap, onSave, onClose }) {
         seen.set(groupName, entry);
         groups.push(entry);
       }
-      seen.get(groupName).items.push(card);
     }
+
+    for (const id of draftOrder) {
+      const card = cardById.get(id);
+      if (!card) continue;
+      const groupName = card.group || 'Dashboard Cards';
+      seen.get(groupName)?.items.push(card);
+    }
+
+    // Safety fallback for any card missing from draftOrder
+    for (const card of cards) {
+      if (!draftOrder.includes(card.id)) {
+        const groupName = card.group || 'Dashboard Cards';
+        seen.get(groupName)?.items.push(card);
+      }
+    }
+
     return groups;
-  }, [cards]);
+  }, [cards, cardById, draftOrder]);
 
   const draftActiveCount = cards.filter((c) => Boolean(draft[c.id])).length;
 
@@ -73,24 +128,77 @@ function CustomizeCardsBody({ cards, activeMap, defaultMap, onSave, onClose }) {
     );
   };
 
+  const moveWithinGroup = (groupItems, cardId, direction) => {
+    const idx = groupItems.findIndex((c) => c.id === cardId);
+    const targetIdx = idx + direction;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= groupItems.length) return;
+
+    const targetId = groupItems[targetIdx].id;
+    setDraftOrder((prev) => {
+      const next = [...prev];
+      const posA = next.indexOf(cardId);
+      const posB = next.indexOf(targetId);
+      if (posA === -1 || posB === -1) return prev;
+      [next[posA], next[posB]] = [next[posB], next[posA]];
+      return next;
+    });
+  };
+
+  const reorderByDrop = (sourceId, targetId) => {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    const sourceCard = cardById.get(sourceId);
+    const targetCard = cardById.get(targetId);
+    if (!sourceCard || !targetCard) return;
+    if ((sourceCard.group || 'Dashboard Cards') !== (targetCard.group || 'Dashboard Cards')) {
+      return;
+    }
+
+    setDraftOrder((prev) => {
+      const next = [...prev];
+      const fromIdx = next.indexOf(sourceId);
+      const toIdx = next.indexOf(targetId);
+      if (fromIdx === -1 || toIdx === -1) return prev;
+      next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, sourceId);
+      return next;
+    });
+  };
+
+  const handleShuffle = () => {
+    const nextIds = [];
+    for (const group of groupedCards) {
+      const ids = group.items.map((c) => c.id);
+      nextIds.push(...shuffleIds(ids));
+    }
+    setDraftOrder(nextIds);
+    toast.success('Card order shuffled. Click Save Selection to apply.');
+  };
+
   const handleResetDraft = () => {
     setDraft({ ...defaultMap });
+    setDraftOrder(
+      Array.isArray(defaultOrder) && defaultOrder.length > 0 ? [...defaultOrder] : fallbackOrder
+    );
   };
 
   const handleSave = () => {
-    onSave(draft);
+    onSave(draft, draftOrder);
     toast.success('Dashboard cards updated.');
     onClose();
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E7FB] bg-[#F6F8FC] px-4 py-3">
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#E2E7FB] bg-[#F6F8FC] px-4 py-3">
         <div className="text-xs">
           <span className="font-bold text-[#11156B]">{draftActiveCount}</span>{' '}
           <span className="text-slate-600">of {cards.length} cards active</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={handleShuffle}>
+            <Shuffle className="h-3.5 w-3.5 text-[#2638A8]" />
+            Shuffle
+          </Button>
           <Button type="button" size="sm" variant="outline" onClick={() => setAll(true)}>
             <Eye className="h-3.5 w-3.5" />
             Activate All
@@ -106,55 +214,131 @@ function CustomizeCardsBody({ cards, activeMap, defaultMap, onSave, onClose }) {
         </div>
       </div>
 
-      <div className="space-y-5 max-h-[52vh] overflow-y-auto pr-1">
+      <div className="flex-1 min-h-0 space-y-5 overflow-y-auto pr-1.5">
         {groupedCards.map((group) => (
           <div key={group.name} className="space-y-2.5">
-            <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              {group.name}
-            </p>
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                {group.name}
+              </p>
+              <span className="text-[11px] text-slate-400">
+                Drag or use arrows to reorder
+              </span>
+            </div>
             <div className="space-y-2">
-              {group.items.map((card) => {
+              {group.items.map((card, idx) => {
                 const active = Boolean(draft[card.id]);
+                const isDragged = draggedId === card.id;
+                const isDropTarget = dragOverId === card.id && draggedId && draggedId !== card.id;
+
                 return (
-                  <button
+                  <div
                     key={card.id}
-                    type="button"
-                    role="switch"
-                    aria-checked={active}
-                    onClick={() => toggleCard(card.id)}
-                    className={`flex w-full items-center justify-between gap-4 rounded-xl border p-3.5 text-left transition cursor-pointer ${
-                      active
-                        ? 'border-[#4F6BED]/50 bg-[#F8FAFF]'
-                        : 'border-[#E2E7FB] bg-white opacity-80 hover:opacity-100'
-                    }`}
+                    draggable
+                    onDragStart={(e) => {
+                      setDraggedId(card.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', card.id);
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      if (dragOverId !== card.id) setDragOverId(card.id);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverId === card.id) setDragOverId(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const sourceId = draggedId || e.dataTransfer.getData('text/plain');
+                      reorderByDrop(sourceId, card.id);
+                      setDraggedId(null);
+                      setDragOverId(null);
+                    }}
+                    onDragEnd={() => {
+                      setDraggedId(null);
+                      setDragOverId(null);
+                    }}
+                    className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 transition ${
+                      isDropTarget
+                        ? 'border-[#2638A8] bg-[#EEF2FF]/70 ring-2 ring-[#2638A8]/20'
+                        : active
+                          ? 'border-[#4F6BED]/50 bg-[#F8FAFF]'
+                          : 'border-[#E2E7FB] bg-white opacity-80 hover:opacity-100'
+                    } ${isDragged ? 'opacity-50' : ''}`}
                   >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-bold text-[#11156B]">{card.label}</span>
-                        {card.requiredDefault && (
-                          <Badge tone="blue">Required Default</Badge>
-                        )}
-                        <Badge tone={active ? 'success' : 'slate'}>
-                          {active ? 'Active' : 'Inactive'}
-                        </Badge>
-                      </div>
-                      {card.description && (
-                        <p className="mt-1 text-xs text-slate-500">{card.description}</p>
-                      )}
-                    </div>
-                    <span
-                      aria-hidden="true"
-                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                        active ? 'bg-[#2638A8]' : 'bg-slate-300'
-                      }`}
-                    >
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
                       <span
-                        className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow transition-transform ${
-                          active ? 'translate-x-5.5' : 'translate-x-1'
+                        title="Drag to reorder"
+                        className="flex h-8 w-6 shrink-0 cursor-grab items-center justify-center rounded-md text-slate-400 hover:bg-[#EEF2FF] hover:text-[#2638A8] active:cursor-grabbing"
+                      >
+                        <GripVertical className="h-4 w-4" />
+                      </span>
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#EEF2FF] text-[11px] font-bold text-[#2638A8]">
+                        {idx + 1}
+                      </span>
+                      <div
+                        onClick={() => toggleCard(card.id)}
+                        className="min-w-0 flex-1 cursor-pointer"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-[#11156B]">{card.label}</span>
+                          {card.requiredDefault && (
+                            <Badge tone="blue">Required Default</Badge>
+                          )}
+                          <Badge tone={active ? 'success' : 'slate'}>
+                            {active ? 'Active' : 'Inactive'}
+                          </Badge>
+                        </div>
+                        {card.description && (
+                          <p className="mt-0.5 text-xs text-slate-500 line-clamp-2">
+                            {card.description}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      <div className="flex items-center gap-1 rounded-lg border border-[#E2E7FB] bg-white p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => moveWithinGroup(group.items, card.id, -1)}
+                          disabled={idx === 0}
+                          aria-label={`Move ${card.label} up`}
+                          title="Move up"
+                          className="rounded-md p-1 text-slate-500 transition hover:bg-[#EEF2FF] hover:text-[#2638A8] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                        >
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveWithinGroup(group.items, card.id, 1)}
+                          disabled={idx === group.items.length - 1}
+                          aria-label={`Move ${card.label} down`}
+                          title="Move down"
+                          className="rounded-md p-1 text-slate-500 transition hover:bg-[#EEF2FF] hover:text-[#2638A8] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                        >
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={active}
+                        aria-label={`Toggle ${card.label}`}
+                        onClick={() => toggleCard(card.id)}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                          active ? 'bg-[#2638A8]' : 'bg-slate-300'
                         }`}
-                      />
-                    </span>
-                  </button>
+                      >
+                        <span
+                          className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow transition-transform ${
+                            active ? 'translate-x-5.5' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
                 );
               })}
             </div>
@@ -162,7 +346,7 @@ function CustomizeCardsBody({ cards, activeMap, defaultMap, onSave, onClose }) {
         ))}
       </div>
 
-      <div className="flex items-center justify-end gap-2.5 border-t border-[#EDF1FE] pt-4">
+      <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-[#EDF1FE] pt-4">
         <Button type="button" variant="outline" onClick={onClose}>
           Cancel
         </Button>
@@ -181,8 +365,10 @@ export function CustomizeCardsModal({
   cards,
   activeMap,
   defaultMap,
+  order,
+  defaultOrder,
   onSave,
-  subtitle = 'Choose which cards are active or inactive on your dashboard.',
+  subtitle = 'Choose which cards are active and drag or use arrows to reorder them.',
 }) {
   return (
     <Modal
@@ -191,11 +377,14 @@ export function CustomizeCardsModal({
       title="Customize Dashboard Cards"
       subtitle={subtitle}
       maxWidth="max-w-2xl"
+      scrollBody={false}
     >
       <CustomizeCardsBody
         cards={cards}
         activeMap={activeMap}
         defaultMap={defaultMap}
+        order={order}
+        defaultOrder={defaultOrder}
         onSave={onSave}
         onClose={onClose}
       />
