@@ -50,7 +50,7 @@ const NAV_BY_ROLE = {
     { label: 'Class Updates', to: '/super-admin/class-updates', icon: CheckCheck },
     { label: 'Reallocation Requests', to: '/super-admin/reallocation-requests', icon: CalendarClock },
     { label: 'Batch Discussions', to: '/super-admin/discussions', icon: MessageSquare },
-    { label: 'Reports & Analytics', to: '/super-admin/reports', icon: BarChart3 },
+    { label: 'Reports', to: '/super-admin/reports', icon: BarChart3 },
     { label: 'Email Delivery Logs', to: '/super-admin/emails', icon: Mail },
     { label: 'Audit Logs', to: '/super-admin/audit-logs', icon: ShieldCheck },
   ],
