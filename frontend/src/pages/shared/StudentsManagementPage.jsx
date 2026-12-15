@@ -505,7 +505,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
                 <Select label="Ownership" value={ownershipFilter} onChange={(e) => { setOwnershipFilter(e.target.value); setPage(1); }}>
                   <option value="">All Student Types</option>
                   {/* <option value="organization">Organization Students</option> */}
-                  <option value="institution">Institution Students</option>
+                  <option value="institution">Institution Students</option>6                                                                                                                                   
                   <option value="college_management">College Management Students</option>
                   <option value="super_admin_managed">Direct Super Admin Students</option>
                 </Select>
