@@ -84,4 +84,36 @@ class SuperAdminDashboardClassDetailsTest extends TestCase
             $this->assertSame($expectedBatches, $filtered->json('class_details.summary.total_batches_count'));
         }
     }
+
+    public function test_super_admin_dashboard_supports_date_range_filters(): void
+    {
+        $superAdmin = User::whereHas('role', fn ($q) => $q->where('name', 'super_admin'))->firstOrFail();
+        Sanctum::actingAs($superAdmin);
+
+        $today = now()->toDateString();
+        $weekAgo = now()->subDays(6)->toDateString();
+
+        $rangeResponse = $this->getJson("/api/super-admin/dashboard?date_from={$weekAgo}&date_to={$today}")
+            ->assertOk()
+            ->assertJsonPath('filters.date_from', $weekAgo)
+            ->assertJsonPath('filters.date_to', $today);
+
+        $this->assertIsInt($rangeResponse->json('stats.total_courses'));
+
+        // Reversed range should normalize cleanly
+        $this->getJson("/api/super-admin/dashboard?date_from={$today}&date_to={$weekAgo}")
+            ->assertOk()
+            ->assertJsonPath('filters.date_from', $weekAgo)
+            ->assertJsonPath('filters.date_to', $today);
+
+        // Single-sided bound & future empty range
+        $futureDate = now()->addYears(5)->toDateString();
+        $emptyFuture = $this->getJson("/api/super-admin/dashboard?date_from={$futureDate}&date_to={$futureDate}")
+            ->assertOk()
+            ->assertJsonPath('filters.date_from', $futureDate)
+            ->assertJsonPath('filters.date_to', $futureDate);
+
+        $this->assertSame(0, $emptyFuture->json('stats.total_courses'));
+        $this->assertSame(0, $emptyFuture->json('stats.total_students'));
+    }
 }
