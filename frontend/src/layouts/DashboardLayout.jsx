@@ -173,7 +173,7 @@ function SidebarContent({ user, navItems, collapsed, isMobile, onToggleCollapse,
           )}
         </div>
 
-        {(!collapsed || isMobile) && user?.company && user?.role !== 'super_admin' && user?.role !== 'organization' && (
+        {(!collapsed || isMobile) && user?.company && user?.role !== 'super_admin' && user?.role !== 'organization' && user?.role !== 'trainer' && (
           <div className="mx-3 mt-4 rounded-xl border border-[#E2E7FB] bg-[#F6F8FC] p-3">
             <div className="flex items-center gap-2.5">
               {user.company.company_logo_url ? (
@@ -367,7 +367,7 @@ export function DashboardLayout() {
             >
               <Menu className="h-5 w-5" />
             </button>
-            {user?.role !== 'super_admin' && user?.role !== 'organization' && (
+            {user?.role !== 'super_admin' && user?.role !== 'organization' && user?.role !== 'trainer' && (
               <div className="hidden md:block shrink-0 min-w-0">
                 <p className="truncate text-[11px] font-bold uppercase tracking-wider text-[#4F6BED]">
                   {user?.company?.company_name || 'PCS LearnSphere'}
