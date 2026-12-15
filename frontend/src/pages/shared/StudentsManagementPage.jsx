@@ -487,8 +487,8 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
         )}
 
         <Card className="p-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className={isSuperAdmin ? 'md:col-span-2' : 'md:col-span-3'}>
+          <div className={`grid grid-cols-1 ${isSuperAdmin ? 'md:grid-cols-4' : ''} gap-3 items-center`}>
+            <div className={isSuperAdmin ? 'md:col-span-2' : ''}>
               <Input
                 icon={Search}
                 placeholder="Search student name, Student ID (STD-...), email, college, or degree..."
@@ -502,10 +502,9 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
                   <option value="">All Companies</option>
                   {companies.map((c) => <option key={c.id} value={c.id}>{c.company_name}</option>)}
                 </Select>
-                <Select label="Ownership" value={ownershipFilter} onChange={(e) => { setOwnershipFilter(e.target.value); setPage(1); }}>
+                <Select aria-label="All Student Types" value={ownershipFilter} onChange={(e) => { setOwnershipFilter(e.target.value); setPage(1); }}>
                   <option value="">All Student Types</option>
-                  {/* <option value="organization">Organization Students</option> */}
-                  <option value="institution">Institution Students</option>6                                                                                                                                   
+                  <option value="institution">Institution Students</option>
                   <option value="college_management">College Management Students</option>
                   <option value="super_admin_managed">Direct Super Admin Students</option>
                 </Select>
@@ -523,55 +522,31 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
                 <thead className="bg-[#F6F8FC] text-[#5c638a] border-b border-[#E2E7FB]">
                   <tr>
                     <th className="px-4 py-3 font-semibold">Student & ID</th>
-                    {isSuperAdmin && <th className="px-4 py-3 font-semibold">Company / Institution</th>}
-                    <th className="px-4 py-3 font-semibold">College & Degree</th>
-                    <th className="px-4 py-3 font-semibold">Course & Purpose</th>
-                    <th className="px-4 py-3 font-semibold">Contact</th>
-                    <th className="px-4 py-3 font-semibold">Batches</th>
+                    {isSuperAdmin && <th className="px-4 py-3 font-semibold">Organization / Institution</th>}
+                    <th className="px-4 py-3 font-semibold">Course</th>
                     <th className="px-4 py-3 font-semibold">Status</th>
                     <th className="px-4 py-3 font-semibold text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EDF1FE]">
-                  {paged.map((s) => {
-                    const isOrgStud = s.company?.company_type === 'organization';
-                    return (
+                  {paged.map((s) => (
                     <tr key={s.id} className="hover:bg-[#F8FAFF]">
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-3.5">
                         <p className="font-bold text-[#11156B]">{s.name}</p>
                         <p className="font-mono text-[11px] text-[#2638A8]">{s.user_code}</p>
-                        {s.email && <p className="text-[11px] text-slate-500">{s.email}</p>}
                       </td>
                       {isSuperAdmin && (
-                        <td className="px-4 py-3 text-slate-700">
-                          <p className="font-medium">{getStudentCompanyLabel(s) || '—'}</p>
-                          {getStudentTypeLabel(s) && (s.management_type !== 'organization' || s.institution?.institution_type) && (
-                            <Badge tone="blue" className="mt-0.5">{getStudentTypeLabel(s)}</Badge>
-                          )}
+                        <td className="px-4 py-3.5 text-slate-700">
+                          <p className="font-medium text-[#171A35]">{getStudentCompanyLabel(s) || '—'}</p>
                         </td>
                       )}
-                      <td className="px-4 py-3 text-slate-700">
-                        <p className="font-medium text-[#171A35]">{s.college_name || '—'}</p>
-                        <p className="text-[11px] text-slate-500">{s.degree || '—'}</p>
+                      <td className="px-4 py-3.5">
+                        <p className="font-medium text-[#171A35]">{s.course?.title || '—'}</p>
                       </td>
-                      <td className="px-4 py-3">
-                        <p className="font-semibold text-[#11156B] text-[11px]">{s.course?.title || '—'}</p>
-                        {s.purpose_of_joining ? (
-                          <Badge tone={s.purpose_of_joining === 'Internship' ? 'blue' : s.purpose_of_joining === 'Course' ? 'green' : 'navy'}>{s.purpose_of_joining}</Badge>
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <Badge status={s.status}>{s.status}</Badge>
                       </td>
-                      <td className="px-4 py-3 text-slate-600">
-                        {isSuperAdmin && isOrgStud ? (
-                          <span className="text-[11px] italic text-slate-400">Not Shared</span>
-                        ) : (
-                          s.phone || '—'
-                        )}
-                      </td>
-                      <td className="px-4 py-3 font-semibold text-[#11156B]">{s.enrollments_count ?? 0}</td>
-                      <td className="px-4 py-3"><Badge status={s.status}>{s.status}</Badge></td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
                           <Link to={`${basePath}/students/${s.id}`}>
                             <Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> Details</Button>
@@ -585,8 +560,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
                         </div>
                       </td>
                     </tr>
-                    );
-                  })}
+                  ))}
                 </tbody>
               </table>
             </div>
