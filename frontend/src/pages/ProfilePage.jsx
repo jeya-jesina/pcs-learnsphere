@@ -99,7 +99,7 @@ export function ProfilePage() {
         }
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card className={`p-6 ${isOrganization ? 'lg:col-span-3' : 'lg:col-span-2'}`}>
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
@@ -162,7 +162,7 @@ export function ProfilePage() {
           </form>
         </Card>
 
-        {!isOrganization && (
+        {/* {!isOrganization && (
           <Card className="p-6 space-y-3 h-fit">
             <div className="flex items-center gap-2 text-[#11156B]">
               <KeyRound className="h-5 w-5 text-[#2638A8]" />
@@ -180,7 +180,7 @@ export function ProfilePage() {
               </Button>
             </Link>
           </Card>
-        )}
+        )} */}
       </div>
 
       {isSuperAdmin && (

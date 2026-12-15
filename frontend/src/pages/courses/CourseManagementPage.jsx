@@ -197,7 +197,7 @@ export function CourseManagementPage() {
         }
       />
 
-      {user?.role !== 'super_admin' && (
+      {/* {user?.role !== 'super_admin' && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
             title="Total Courses"
@@ -228,7 +228,7 @@ export function CourseManagementPage() {
             delay={0.15}
           />
         </div>
-      )}
+      )} */}
 
       <Card className="p-4 border-[#E2E7FB] bg-gradient-to-b from-white to-[#F8FAFF]/60">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-center">
