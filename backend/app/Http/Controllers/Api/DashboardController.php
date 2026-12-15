@@ -36,14 +36,17 @@ use Illuminate\Support\Carbon;
 
 class DashboardController extends Controller
 {
-    public function superAdmin(Request $request): JsonResponse
+    /**
+     * Resolve optional date, date_from/date_to, or month filter parameters into Carbon bounds.
+     *
+     * @return array{
+     *   start: Carbon|null,
+     *   end: Carbon|null,
+     *   filters: array{month: string|null, date: string|null, date_from: string|null, date_to: string|null}
+     * }
+     */
+    private function resolveDateRange(Request $request): array
     {
-        MeetingScheduleService::reconcileIfDue();
-
-        $trainerRoleId = Role::where('name', Role::TRAINER)->value('id');
-        $studentRoleId = Role::where('name', Role::STUDENT)->value('id');
-
-        $companyId = $request->integer('company_id') ?: null;
         $rawDate = trim((string) $request->query('date', ''));
         $rawDateFrom = trim((string) $request->query('date_from', ''));
         $rawDateTo = trim((string) $request->query('date_to', ''));
@@ -105,40 +108,76 @@ class DashboardController extends Controller
             }
         }
 
-        $applyDateRange = function ($query, string $column = 'created_at') use ($rangeStart, $rangeEnd) {
-            if ($rangeStart && $rangeEnd) {
-                $query->whereBetween($column, [$rangeStart, $rangeEnd]);
-            } elseif ($rangeStart) {
-                $query->where($column, '>=', $rangeStart);
-            } elseif ($rangeEnd) {
-                $query->where($column, '<=', $rangeEnd);
-            }
+        return [
+            'start' => $rangeStart,
+            'end' => $rangeEnd,
+            'filters' => [
+                'month' => $activeMonth,
+                'date' => $activeDate,
+                'date_from' => $activeDateFrom,
+                'date_to' => $activeDateTo,
+            ],
+        ];
+    }
+
+    private function applyDateRange($query, ?Carbon $rangeStart, ?Carbon $rangeEnd, string $column = 'created_at')
+    {
+        if ($rangeStart && $rangeEnd) {
+            $query->whereBetween($column, [$rangeStart, $rangeEnd]);
+        } elseif ($rangeStart) {
+            $query->where($column, '>=', $rangeStart);
+        } elseif ($rangeEnd) {
+            $query->where($column, '<=', $rangeEnd);
+        }
+        return $query;
+    }
+
+    private function applyBatchDateRange($query, ?Carbon $rangeStart, ?Carbon $rangeEnd)
+    {
+        if (! $rangeStart && ! $rangeEnd) {
             return $query;
-        };
+        }
+
+        return $query->where(function ($q) use ($rangeStart, $rangeEnd) {
+            $q->where(fn ($cq) => $this->applyDateRange($cq, $rangeStart, $rangeEnd, 'created_at'))
+                ->orWhere(function ($sq) use ($rangeStart, $rangeEnd) {
+                    $sq->whereNotNull('start_date');
+                    if ($rangeEnd) {
+                        $sq->whereDate('start_date', '<=', $rangeEnd->toDateString());
+                    }
+                    if ($rangeStart) {
+                        $sq->where(function ($eq) use ($rangeStart) {
+                            $eq->whereNull('end_date')
+                                ->orWhereDate('end_date', '>=', $rangeStart->toDateString());
+                        });
+                    }
+                });
+        });
+    }
+
+    public function superAdmin(Request $request): JsonResponse
+    {
+        MeetingScheduleService::reconcileIfDue();
+
+        $trainerRoleId = Role::where('name', Role::TRAINER)->value('id');
+        $studentRoleId = Role::where('name', Role::STUDENT)->value('id');
+
+        $companyId = $request->integer('company_id') ?: null;
+        $resolvedRange = $this->resolveDateRange($request);
+        $rangeStart = $resolvedRange['start'];
+        $rangeEnd = $resolvedRange['end'];
+        $activeMonth = $resolvedRange['filters']['month'];
+        $activeDate = $resolvedRange['filters']['date'];
+        $activeDateFrom = $resolvedRange['filters']['date_from'];
+        $activeDateTo = $resolvedRange['filters']['date_to'];
+
+        $applyDateRange = fn ($query, string $column = 'created_at') => $this->applyDateRange($query, $rangeStart, $rangeEnd, $column);
 
         $coursesQuery = $applyDateRange(Course::query());
         $usersQuery = $applyDateRange(User::query());
         $enrollmentsQuery = $applyDateRange(Enrollment::query());
-        $batchesQuery = Batch::query();
+        $batchesQuery = $this->applyBatchDateRange(Batch::query(), $rangeStart, $rangeEnd);
         $certificatesQuery = $applyDateRange(Certificate::where('status', 'valid'));
-
-        if ($rangeStart || $rangeEnd) {
-            $batchesQuery->where(function ($q) use ($rangeStart, $rangeEnd, $applyDateRange) {
-                $q->where(fn ($cq) => $applyDateRange($cq, 'created_at'))
-                    ->orWhere(function ($sq) use ($rangeStart, $rangeEnd) {
-                        $sq->whereNotNull('start_date');
-                        if ($rangeEnd) {
-                            $sq->whereDate('start_date', '<=', $rangeEnd->toDateString());
-                        }
-                        if ($rangeStart) {
-                            $sq->where(function ($eq) use ($rangeStart) {
-                                $eq->whereNull('end_date')
-                                    ->orWhereDate('end_date', '>=', $rangeStart->toDateString());
-                            });
-                        }
-                    });
-            });
-        }
 
         if ($companyId) {
             $coursesQuery->where('company_id', $companyId);
@@ -553,13 +592,17 @@ class DashboardController extends Controller
     {
         $user = $request->user()->load('company');
         $companyId = $user->company_id;
+        $resolvedRange = $this->resolveDateRange($request);
+        $rangeStart = $resolvedRange['start'];
+        $rangeEnd = $resolvedRange['end'];
+        $applyDateRange = fn ($query, string $column = 'created_at') => $this->applyDateRange($query, $rangeStart, $rangeEnd, $column);
 
         $trainerRoleId = Role::where('name', Role::TRAINER)->value('id');
         $studentRoleId = Role::where('name', Role::STUDENT)->value('id');
 
-        $totalTrainers = User::where('company_id', $companyId)->where('role_id', $trainerRoleId)->count();
-        $sharedTrainers = TrainerAssignment::where('company_id', $companyId)->whereIn('status', ['assigned', 'active'])->count();
-        $totalStudents = User::where('company_id', $companyId)->where('role_id', $studentRoleId)->count();
+        $totalTrainers = $applyDateRange(User::where('company_id', $companyId)->where('role_id', $trainerRoleId))->count();
+        $sharedTrainers = $applyDateRange(TrainerAssignment::where('company_id', $companyId)->whereIn('status', ['assigned', 'active']))->count();
+        $totalStudents = $applyDateRange(User::where('company_id', $companyId)->where('role_id', $studentRoleId))->count();
 
         $offeredIds = CompanyCourseOffering::where('company_id', $companyId)->where('is_enabled', true)->pluck('course_id');
         $availableCourses = Course::with(['category:id,name', 'trainers:id,name'])
@@ -573,49 +616,62 @@ class DashboardController extends Controller
             ->where(fn ($q) => $q->where('is_public', true)->orWhereIn('id', $offeredIds)->orWhere('company_id', $companyId))
             ->count();
 
-        $companyBatchIds = Batch::where('owner_company_id', $companyId)
-            ->orWhereHas('participatingCompanies', fn ($sub) => $sub->where('companies.id', $companyId))
-            ->pluck('id');
-        $activeBatches = Batch::whereIn('id', $companyBatchIds)->where('status', 'active')->count();
+        $companyBatchQuery = $this->applyBatchDateRange(
+            Batch::where(function ($q) use ($companyId) {
+                $q->where('owner_company_id', $companyId)
+                    ->orWhereHas('participatingCompanies', fn ($sub) => $sub->where('companies.id', $companyId));
+            }),
+            $rangeStart,
+            $rangeEnd
+        );
+        $companyBatchIds = (clone $companyBatchQuery)->pluck('id');
+        $activeBatches = (clone $companyBatchQuery)->where('status', 'active')->count();
 
-        $totalEnrollments = Enrollment::where('company_id', $companyId)->count();
-        $pendingEnrollmentRequests = Enrollment::where('company_id', $companyId)->whereIn('status', ['pending', 'under_review', 'trainer_required'])->count();
-        $completedEnrollments = Enrollment::where('company_id', $companyId)->where('status', 'completed')->count();
-        $inProgressEnrollments = Enrollment::where('company_id', $companyId)
+        $enrollmentsBase = $applyDateRange(Enrollment::where('company_id', $companyId));
+        $totalEnrollments = (clone $enrollmentsBase)->count();
+        $pendingEnrollmentRequests = (clone $enrollmentsBase)->whereIn('status', ['pending', 'under_review', 'trainer_required'])->count();
+        $completedEnrollments = (clone $enrollmentsBase)->where('status', 'completed')->count();
+        $inProgressEnrollments = (clone $enrollmentsBase)
             ->whereIn('status', ['active', 'enrolled', 'in_progress', 'payment_successful'])
             ->count();
-        $avgCompletion = (int) round(Enrollment::where('company_id', $companyId)->avg('progress_percent') ?? 0);
+        $avgCompletion = (int) round((clone $enrollmentsBase)->avg('progress_percent') ?? 0);
 
-        $companyAttTotal = Attendance::where('company_id', $companyId)->count();
-        $companyAttPresent = Attendance::where('company_id', $companyId)->whereIn('status', ['present', 'late'])->count();
+        $companyAttQuery = $applyDateRange(Attendance::where('company_id', $companyId));
+        $companyAttTotal = (clone $companyAttQuery)->count();
+        $companyAttPresent = (clone $companyAttQuery)->whereIn('status', ['present', 'late'])->count();
         $attendanceRate = $companyAttTotal > 0 ? (int) round(($companyAttPresent / $companyAttTotal) * 100) : 0;
-        $organizationAttBreakdown = Attendance::where('company_id', $companyId)
+        $organizationAttBreakdown = (clone $companyAttQuery)
             ->selectRaw('status, count(*) as total')
             ->groupBy('status')
             ->pluck('total', 'status')
             ->all();
 
-        $tasksCompleted = DailyTaskSubmission::where('company_id', $companyId)
-            ->whereIn('status', ['submitted', 'completed', 'graded', 'reviewed'])
+        $tasksCompleted = $applyDateRange(DailyTaskSubmission::where('company_id', $companyId)
+            ->whereIn('status', ['submitted', 'completed', 'graded', 'reviewed']))
             ->count();
-        $avgTaskMarks = round((float) (DailyTaskSubmission::where('company_id', $companyId)->whereNotNull('marks')->avg('marks') ?? 0), 1);
+        $avgTaskMarks = round((float) ($applyDateRange(DailyTaskSubmission::where('company_id', $companyId)->whereNotNull('marks'))->avg('marks') ?? 0), 1);
 
-        $upcomingClasses = LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'trainer:id,name'])
-            ->whereIn('batch_id', $companyBatchIds)
-            ->whereIn('status', ['scheduled', 'rescheduled', 'live'])
-            ->where('scheduled_at', '>=', now()->subHours(2))
-            ->orderBy('scheduled_at')
+        $upcomingClasses = $applyDateRange(
+            LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'trainer:id,name'])
+                ->whereIn('batch_id', $companyBatchIds)
+                ->whereIn('status', ['scheduled', 'rescheduled', 'live'])
+                ->where('scheduled_at', '>=', now()->subHours(2))
+                ->orderBy('scheduled_at'),
+            'scheduled_at'
+        )
             ->take(6)
             ->get();
 
-        $trainerRequests = TrainerRequest::with(['course:id,title', 'batch:id,name,batch_code', 'assignment.trainer:id,name'])
-            ->where(fn ($q) => $q->where('company_id', $companyId)->orWhere('provider_company_id', $companyId))
+        $trainerRequests = $applyDateRange(
+            TrainerRequest::with(['course:id,title', 'batch:id,name,batch_code', 'assignment.trainer:id,name'])
+                ->where(fn ($q) => $q->where('company_id', $companyId)->orWhere('provider_company_id', $companyId))
+        )
             ->latest()
             ->take(6)
             ->get();
 
-        $enrollmentChart = $availableCourses->map(function (Course $course) use ($companyId) {
-            $courseEnrollments = Enrollment::where('course_id', $course->id)->where('company_id', $companyId);
+        $enrollmentChart = $availableCourses->map(function (Course $course) use ($companyId, $applyDateRange) {
+            $courseEnrollments = $applyDateRange(Enrollment::where('course_id', $course->id)->where('company_id', $companyId));
             return [
                 'name' => strlen($course->title) > 20 ? substr($course->title, 0, 20) . '...' : $course->title,
                 'enrollments' => (clone $courseEnrollments)->count(),
@@ -628,8 +684,8 @@ class DashboardController extends Controller
             ->latest()
             ->take(8)
             ->get()
-            ->map(function (Batch $batch) use ($companyId) {
-                $batchEnrollments = Enrollment::where('batch_id', $batch->id)->where('company_id', $companyId);
+            ->map(function (Batch $batch) use ($companyId, $applyDateRange) {
+                $batchEnrollments = $applyDateRange(Enrollment::where('batch_id', $batch->id)->where('company_id', $companyId));
                 return [
                     'name' => strlen($batch->name) > 20 ? substr($batch->name, 0, 20) . '...' : $batch->name,
                     'students' => (clone $batchEnrollments)->count(),
@@ -660,13 +716,15 @@ class DashboardController extends Controller
             ];
         })->values();
 
-        $recentStudents = User::where('company_id', $companyId)
-            ->where('role_id', $studentRoleId)
+        $recentStudents = $applyDateRange(
+            User::where('company_id', $companyId)->where('role_id', $studentRoleId)
+        )
             ->latest()
             ->take(5)
             ->get(['id', 'user_code', 'name', 'email', 'status', 'created_at']);
 
         return response()->json([
+            'filters' => $resolvedRange['filters'],
             'company' => $user->company,
             'stats' => [
                 'total_trainers' => $totalTrainers,
@@ -683,7 +741,7 @@ class DashboardController extends Controller
                 'attendance_rate' => $attendanceRate,
                 'tasks_completed' => $tasksCompleted,
                 'avg_task_marks' => $avgTaskMarks,
-                'certificates_issued' => Certificate::where('company_id', $companyId)->where('status', 'valid')->count(),
+                'certificates_issued' => $applyDateRange(Certificate::where('company_id', $companyId)->where('status', 'valid'))->count(),
             ],
             'available_courses' => $availableCourses,
             'upcoming_classes' => $upcomingClasses,
@@ -707,6 +765,10 @@ class DashboardController extends Controller
     {
         $trainer = $request->user();
         $companyId = $request->integer('company_id') ?: null;
+        $resolvedRange = $this->resolveDateRange($request);
+        $rangeStart = $resolvedRange['start'];
+        $rangeEnd = $resolvedRange['end'];
+        $applyDateRange = fn ($query, string $column = 'created_at') => $this->applyDateRange($query, $rangeStart, $rangeEnd, $column);
 
         $courseIds = TenantAccessService::trainerCourseIds($trainer);
         $batchIds = TenantAccessService::trainerBatchIds($trainer);
@@ -756,24 +818,41 @@ class DashboardController extends Controller
             })
             ->values();
 
-        $batches = Batch::with(['course:id,title,category_id', 'course.category:id,name', 'ownerCompany:id,company_name', 'institution:id,name'])
-            ->whereIn('id', $batchIds)
-            ->withCount(['enrollments' => fn ($q) => $q->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)])
+        $batches = $this->applyBatchDateRange(
+            Batch::with(['course:id,title,category_id', 'course.category:id,name', 'ownerCompany:id,company_name', 'institution:id,name'])
+                ->whereIn('id', $batchIds)
+                ->when($companyId, function ($q) use ($companyId) {
+                    $q->where(function ($sub) use ($companyId) {
+                        $sub->where('owner_company_id', $companyId)
+                            ->orWhereHas('participatingCompanies', fn ($p) => $p->where('companies.id', $companyId));
+                    });
+                })
+                ->withCount(['enrollments' => fn ($q) => $applyDateRange($q->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES))]),
+            $rangeStart,
+            $rangeEnd
+        )
             ->latest()
             ->get();
 
-        $totalStudents = Enrollment::whereIn('batch_id', $batchIds)
-            ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+        $filteredBatchIds = $batches->pluck('id');
+
+        $totalStudents = $applyDateRange(
+            Enrollment::whereIn('batch_id', $filteredBatchIds)
+                ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+        )
             ->distinct('user_id')
             ->count('user_id');
 
         MeetingScheduleService::reconcileIfDue();
 
-        $upcomingClasses = LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'company:id,company_name'])
-            ->where(fn ($q) => $q->where('trainer_id', $trainer->id)->orWhere('replacement_trainer_id', $trainer->id)->orWhereIn('batch_id', $batchIds))
-            ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
-            ->where('scheduled_at', '>=', now()->subHours(2))
-            ->orderBy('scheduled_at')
+        $upcomingClasses = $applyDateRange(
+            LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'company:id,company_name'])
+                ->where(fn ($q) => $q->where('trainer_id', $trainer->id)->orWhere('replacement_trainer_id', $trainer->id)->orWhereIn('batch_id', $batchIds))
+                ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
+                ->where('scheduled_at', '>=', now()->subHours(2))
+                ->orderBy('scheduled_at'),
+            'scheduled_at'
+        )
             ->take(6)
             ->get()
             ->map(function (LiveClass $lc) {
@@ -787,20 +866,23 @@ class DashboardController extends Controller
                 return $arr;
             });
 
-        $pendingSubmissions = AssignmentSubmission::with(['assignment:id,title,course_id,max_score', 'student:id,user_code,name'])
-            ->whereIn('student_id', Enrollment::whereIn('batch_id', $batchIds)->pluck('user_id'))
-            ->where('status', 'submitted')
+        $pendingSubmissions = $applyDateRange(
+            AssignmentSubmission::with(['assignment:id,title,course_id,max_score', 'student:id,user_code,name'])
+                ->whereIn('student_id', Enrollment::whereIn('batch_id', $filteredBatchIds)->pluck('user_id'))
+                ->where('status', 'submitted')
+        )
             ->latest()
             ->take(8)
             ->get();
 
-        $pendingTaskSubmissions = DailyTaskSubmission::whereHas('task', fn ($q) => $q->whereIn('batch_id', $batchIds))
-            ->whereIn('status', ['submitted', 'late'])
-            ->count();
+        $pendingTaskSubmissions = $applyDateRange(
+            DailyTaskSubmission::whereHas('task', fn ($q) => $q->whereIn('batch_id', $filteredBatchIds))
+                ->whereIn('status', ['submitted', 'late'])
+        )->count();
 
-        $recentNotesCount = BatchNote::whereIn('batch_id', $batchIds)->count();
+        $recentNotesCount = $applyDateRange(BatchNote::whereIn('batch_id', $filteredBatchIds))->count();
 
-        $attendanceSummary = Attendance::whereIn('batch_id', $batchIds)
+        $attendanceSummary = $applyDateRange(Attendance::whereIn('batch_id', $filteredBatchIds))
             ->selectRaw('status, count(*) as total')
             ->groupBy('status')
             ->pluck('total', 'status');
@@ -810,8 +892,8 @@ class DashboardController extends Controller
             ->whereIn('status', ['assigned', 'active', 'completed'])
             ->get();
 
-        $batchProgressChart = $batches->map(function (Batch $batch) {
-            $avgProgress = (int) round(Enrollment::where('batch_id', $batch->id)->avg('progress_percent') ?? 0);
+        $batchProgressChart = $batches->map(function (Batch $batch) use ($applyDateRange) {
+            $avgProgress = (int) round($applyDateRange(Enrollment::where('batch_id', $batch->id))->avg('progress_percent') ?? 0);
             return [
                 'name' => strlen($batch->name) > 18 ? substr($batch->name, 0, 18) . '...' : $batch->name,
                 'progress' => $avgProgress,
@@ -820,6 +902,10 @@ class DashboardController extends Controller
         });
 
         return response()->json([
+            'filters' => [
+                ...$resolvedRange['filters'],
+                'company_id' => $companyId,
+            ],
             'stats' => [
                 'assigned_courses' => $courses->count(),
                 'assigned_batches' => $batches->count(),
@@ -848,6 +934,10 @@ class DashboardController extends Controller
     public function student(Request $request): JsonResponse
     {
         $student = $request->user()->load(['company', 'institution:id,institution_code,name,institution_type']);
+        $resolvedRange = $this->resolveDateRange($request);
+        $rangeStart = $resolvedRange['start'];
+        $rangeEnd = $resolvedRange['end'];
+        $applyDateRange = fn ($query, string $column = 'created_at') => $this->applyDateRange($query, $rangeStart, $rangeEnd, $column);
 
         $allEnrollments = Enrollment::with([
             'course.category:id,name',
@@ -951,10 +1041,13 @@ class DashboardController extends Controller
 
         MeetingScheduleService::reconcileIfDue();
 
-        $upcomingClasses = LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'trainer:id,name', 'replacementTrainer:id,name'])
-            ->whereIn('batch_id', $enrolledBatchIds)
-            ->where('scheduled_at', '>=', now()->subHours(2))
-            ->orderBy('scheduled_at')
+        $upcomingClasses = $applyDateRange(
+            LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'trainer:id,name', 'replacementTrainer:id,name'])
+                ->whereIn('batch_id', $enrolledBatchIds)
+                ->where('scheduled_at', '>=', now()->subHours(2))
+                ->orderBy('scheduled_at'),
+            'scheduled_at'
+        )
             ->take(6)
             ->get()
             ->map(function (LiveClass $lc) {
@@ -968,28 +1061,34 @@ class DashboardController extends Controller
             });
 
         $submittedIds = AssignmentSubmission::where('student_id', $student->id)->pluck('assignment_id');
-        $pendingAssignments = Assignment::with('course:id,title')
-            ->whereIn('course_id', $enrolledCourseIds)
-            ->whereNotIn('id', $submittedIds)
-            ->orderBy('due_date')
+        $pendingAssignments = $applyDateRange(
+            Assignment::with('course:id,title')
+                ->whereIn('course_id', $enrolledCourseIds)
+                ->whereNotIn('id', $submittedIds)
+                ->orderBy('due_date'),
+            'due_date'
+        )
             ->take(5)
             ->get();
 
         $submittedTaskIds = DailyTaskSubmission::where('student_id', $student->id)
             ->whereIn('status', ['submitted', 'late', 'completed', 'graded', 'reviewed'])
             ->pluck('task_id');
-        $pendingTasksCount = DailyTask::whereIn('batch_id', $enrolledBatchIds)
-            ->where('status', 'published')
-            ->whereNotIn('id', $submittedTaskIds)
-            ->count();
+        $pendingTasksCount = $applyDateRange(
+            DailyTask::whereIn('batch_id', $enrolledBatchIds)
+                ->where('status', 'published')
+                ->whereNotIn('id', $submittedTaskIds)
+        )->count();
 
-        $notesCount = BatchNote::whereIn('batch_id', $enrolledBatchIds)->count();
+        $notesCount = $applyDateRange(BatchNote::whereIn('batch_id', $enrolledBatchIds))->count();
 
-        $attTotal = Attendance::where('student_id', $student->id)->whereIn('batch_id', $enrolledBatchIds)->count();
-        $attPresent = Attendance::where('student_id', $student->id)->whereIn('batch_id', $enrolledBatchIds)->whereIn('status', ['present', 'late'])->count();
+        $attQuery = $applyDateRange(
+            Attendance::where('student_id', $student->id)->whereIn('batch_id', $enrolledBatchIds)
+        );
+        $attTotal = (clone $attQuery)->count();
+        $attPresent = (clone $attQuery)->whereIn('status', ['present', 'late'])->count();
         $attendanceRate = $attTotal > 0 ? (int) round(($attPresent / $attTotal) * 100) : 0;
-        $studentAttBreakdown = Attendance::where('student_id', $student->id)
-            ->whereIn('batch_id', $enrolledBatchIds)
+        $studentAttBreakdown = (clone $attQuery)
             ->selectRaw('status, count(*) as total')
             ->groupBy('status')
             ->pluck('total', 'status')
@@ -999,36 +1098,50 @@ class DashboardController extends Controller
             'progress' => (int) ($c['progress_percent'] ?? 0),
         ])->values();
 
-        $certificates = Certificate::with('course:id,title')
-            ->where('user_id', $student->id)
-            ->where('status', 'valid')
-            ->where('released_to_student', true)
+        $certificates = $applyDateRange(
+            Certificate::with('course:id,title')
+                ->where('user_id', $student->id)
+                ->where('status', 'valid')
+                ->where('released_to_student', true),
+            'issued_at'
+        )
             ->latest('issued_at')
             ->get();
 
-        $quizAttempts = QuizAttempt::with('quiz:id,title,course_id')
-            ->where('student_id', $student->id)
+        $quizAttempts = $applyDateRange(
+            QuizAttempt::with('quiz:id,title,course_id')
+                ->where('student_id', $student->id)
+        )
             ->latest()
             ->take(5)
             ->get();
 
-        $recentMarks = DailyTaskSubmission::with('task:id,title,max_marks,batch_id')
-            ->where('student_id', $student->id)
-            ->whereNotNull('marks')
+        $recentMarks = $applyDateRange(
+            DailyTaskSubmission::with('task:id,title,max_marks,batch_id')
+                ->where('student_id', $student->id)
+                ->whereNotNull('marks')
+        )
             ->latest()
             ->take(5)
             ->get();
 
         $avgProgress = (int) round($enrollments->avg('progress_percent') ?? 0);
-        $learningMinutes = (int) LessonProgress::where('user_id', $student->id)->sum('time_spent_minutes');
+        $learningMinutes = (int) $applyDateRange(
+            LessonProgress::where('user_id', $student->id),
+            'updated_at'
+        )->sum('time_spent_minutes');
 
-        $recentLessons = LessonProgress::with(['lesson:id,title,lesson_type,duration_minutes,module_id', 'lesson.module:id,title', 'lesson.course:id,title'])
-            ->where('user_id', $student->id)
+        $recentLessons = $applyDateRange(
+            LessonProgress::with(['lesson:id,title,lesson_type,duration_minutes,module_id', 'lesson.module:id,title', 'lesson.course:id,title'])
+                ->where('user_id', $student->id),
+            'updated_at'
+        )
             ->latest('updated_at')
             ->take(5)
             ->get();
 
         return response()->json([
+            'filters' => $resolvedRange['filters'],
             'stats' => [
                 'enrolled_courses' => $enrolledCourseIds->count(),
                 'my_batches' => $enrolledBatchIds->count(),

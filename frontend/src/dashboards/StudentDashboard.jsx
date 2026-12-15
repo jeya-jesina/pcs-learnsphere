@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Award,
@@ -23,6 +23,8 @@ import {
   DisabledCardsEmptyState,
 } from '../components/dashboard/DashboardCardCustomizer';
 import { DashboardChartCard } from '../components/dashboard/DashboardChartCard';
+import { DashboardDateFilter } from '../components/dashboard/DashboardDateFilter';
+import { useDashboardDateFilter } from '../hooks/useDashboardDateFilter';
 import { Badge } from '../components/ui/Badge';
 import { Breadcrumbs } from '../components/ui/Breadcrumbs';
 import { Button } from '../components/ui/Button';
@@ -61,8 +63,25 @@ export function StudentDashboard() {
   const [recommended, setRecommended] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadedKey, setLoadedKey] = useState(null);
   const [error, setError] = useState(null);
   const [customizeOpen, setCustomizeOpen] = useState(false);
+
+  const {
+    datePreset,
+    dateFrom,
+    dateTo,
+    dateParams,
+    activeRangeSummary,
+    hasActiveFilters,
+    handlePresetSelect,
+    handleDateFromChange,
+    handleDateToChange,
+    handleResetFilters,
+  } = useDashboardDateFilter();
+
+  const currentParamsKey = useMemo(() => JSON.stringify(dateParams), [dateParams]);
+  const refreshing = loadedKey !== null && loadedKey !== currentParamsKey;
 
   const {
     activeMap,
@@ -73,19 +92,15 @@ export function StudentDashboard() {
     totalCount,
   } = useDashboardCards('student', STUDENT_DASHBOARD_CARDS);
 
-  const loadDashboard = async () => {
-    setLoading(true);
+  const loadDashboard = useCallback(async () => {
     setError(null);
+    if (loadedKey === null) {
+      setLoading(true);
+    }
     try {
-      const [dashRes, catalogRes, notifRes] = await Promise.all([
-        api.get('/student/dashboard'),
-        api.get('/courses', { params: { catalog: 1 } }),
-        api.get('/notifications'),
-      ]);
+      const dashRes = await api.get('/student/dashboard', { params: dateParams });
       setData(dashRes.data);
-      const unEnrolled = (catalogRes.data.courses || []).filter((c) => !c.is_enrolled).slice(0, 3);
-      setRecommended(unEnrolled);
-      setNotifications((notifRes.data.notifications || []).slice(0, 4));
+      setLoadedKey(currentParamsKey);
     } catch (err) {
       const msg = getApiErrorMessage(err);
       setError(msg);
@@ -93,20 +108,36 @@ export function StudentDashboard() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [currentParamsKey, dateParams, loadedKey]);
 
   useEffect(() => {
     let active = true;
     Promise.all([
-      api.get('/student/dashboard'),
       api.get('/courses', { params: { catalog: 1 } }),
       api.get('/notifications'),
     ])
-      .then(([dashRes, catalogRes, notifRes]) => {
+      .then(([catalogRes, notifRes]) => {
         if (!active) return;
-        setData(dashRes.data);
         setRecommended((catalogRes.data.courses || []).filter((c) => !c.is_enrolled).slice(0, 3));
         setNotifications((notifRes.data.notifications || []).slice(0, 4));
+      })
+      .catch(() => {
+        // Supplemental catalog/notifications failure should not block student dashboard
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .get('/student/dashboard', { params: dateParams })
+      .then((dashRes) => {
+        if (!active) return;
+        setData(dashRes.data);
+        setError(null);
+        setLoadedKey(currentParamsKey);
       })
       .catch((err) => {
         if (!active) return;
@@ -120,7 +151,7 @@ export function StudentDashboard() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [currentParamsKey, dateParams]);
 
   if (loading) return <PageLoader />;
   if (error || !data) return <ErrorState message={error} onRetry={loadDashboard} />;
@@ -190,9 +221,24 @@ export function StudentDashboard() {
         />
       </div>
 
+      <DashboardDateFilter
+        datePreset={datePreset}
+        dateFrom={dateFrom}
+        dateTo={dateTo}
+        onPresetSelect={handlePresetSelect}
+        onDateFromChange={handleDateFromChange}
+        onDateToChange={handleDateToChange}
+        onReset={handleResetFilters}
+        hasActiveFilters={hasActiveFilters}
+        activeRangeSummary={activeRangeSummary}
+        refreshing={refreshing}
+      />
+
       {activeCount === 0 && (
         <DisabledCardsEmptyState onOpenCustomize={() => setCustomizeOpen(true)} />
       )}
+
+      <div className={`space-y-6 transition-opacity duration-150 ${refreshing ? 'opacity-65 pointer-events-none' : ''}`}>
 
       {/* Personalized Welcome + Profile Snapshot */}
       {showHeroRow && (
@@ -671,6 +717,8 @@ export function StudentDashboard() {
           )}
         </div>
       )}
+
+      </div>
 
       <CustomizeCardsModal
         open={customizeOpen}

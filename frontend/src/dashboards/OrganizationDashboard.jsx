@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Award, BookOpen, Calendar, CheckCircle2, GraduationCap, Layers, TrendingUp, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -8,6 +8,8 @@ import {
   DisabledCardsEmptyState,
 } from '../components/dashboard/DashboardCardCustomizer';
 import { DashboardChartCard } from '../components/dashboard/DashboardChartCard';
+import { DashboardDateFilter } from '../components/dashboard/DashboardDateFilter';
+import { useDashboardDateFilter } from '../hooks/useDashboardDateFilter';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -106,8 +108,25 @@ const ORGANIZATION_DASHBOARD_CARDS = [
 export function OrganizationDashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadedKey, setLoadedKey] = useState(null);
   const [error, setError] = useState(null);
   const [customizeOpen, setCustomizeOpen] = useState(false);
+
+  const {
+    datePreset,
+    dateFrom,
+    dateTo,
+    dateParams,
+    activeRangeSummary,
+    hasActiveFilters,
+    handlePresetSelect,
+    handleDateFromChange,
+    handleDateToChange,
+    handleResetFilters,
+  } = useDashboardDateFilter();
+
+  const currentParamsKey = useMemo(() => JSON.stringify(dateParams), [dateParams]);
+  const refreshing = loadedKey !== null && loadedKey !== currentParamsKey;
 
   const {
     activeMap,
@@ -121,26 +140,34 @@ export function OrganizationDashboard() {
     totalCount,
   } = useDashboardCards('organization_v2', ORGANIZATION_DASHBOARD_CARDS);
 
-  const loadData = () => {
-    setLoading(true);
+  const loadData = useCallback(() => {
     setError(null);
+    if (loadedKey === null) {
+      setLoading(true);
+    }
     api
-      .get('/organization/dashboard')
-      .then((res) => setData(res.data))
+      .get('/organization/dashboard', { params: dateParams })
+      .then((res) => {
+        setData(res.data);
+        setLoadedKey(currentParamsKey);
+      })
       .catch((err) => {
         const msg = getApiErrorMessage(err);
         setError(msg);
         toast.error(msg);
       })
       .finally(() => setLoading(false));
-  };
+  }, [currentParamsKey, dateParams, loadedKey]);
 
   useEffect(() => {
     let active = true;
     api
-      .get('/organization/dashboard')
+      .get('/organization/dashboard', { params: dateParams })
       .then((res) => {
-        if (active) setData(res.data);
+        if (!active) return;
+        setData(res.data);
+        setError(null);
+        setLoadedKey(currentParamsKey);
       })
       .catch((err) => {
         if (!active) return;
@@ -154,7 +181,7 @@ export function OrganizationDashboard() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [currentParamsKey, dateParams]);
 
   const orderedSummaryCards = useMemo(
     () => orderedCards.filter((card) => card.group === 'Summary Cards' && isActive(card.id)),
@@ -508,21 +535,36 @@ export function OrganizationDashboard() {
         }
       />
 
+      <DashboardDateFilter
+        datePreset={datePreset}
+        dateFrom={dateFrom}
+        dateTo={dateTo}
+        onPresetSelect={handlePresetSelect}
+        onDateFromChange={handleDateFromChange}
+        onDateToChange={handleDateToChange}
+        onReset={handleResetFilters}
+        hasActiveFilters={hasActiveFilters}
+        activeRangeSummary={activeRangeSummary}
+        refreshing={refreshing}
+      />
+
       {activeCount === 0 && (
         <DisabledCardsEmptyState onOpenCustomize={() => setCustomizeOpen(true)} />
       )}
 
-      {orderedSummaryCards.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          {orderedSummaryCards.map((card, idx) => summaryCardRenderers[card.id]?.(idx))}
-        </div>
-      )}
+      <div className={`space-y-6 transition-opacity duration-150 ${refreshing ? 'opacity-65 pointer-events-none' : ''}`}>
+        {orderedSummaryCards.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            {orderedSummaryCards.map((card, idx) => summaryCardRenderers[card.id]?.(idx))}
+          </div>
+        )}
 
-      {orderedDetailSections.length > 0 && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {orderedDetailSections.map((card) => detailSectionRenderers[card.id]?.())}
-        </div>
-      )}
+        {orderedDetailSections.length > 0 && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {orderedDetailSections.map((card) => detailSectionRenderers[card.id]?.())}
+          </div>
+        )}
+      </div>
 
       <CustomizeCardsModal
         open={customizeOpen}

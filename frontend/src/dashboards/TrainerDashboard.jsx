@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BookOpen, Building2, ClipboardCheck, GraduationCap, Layers } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -8,6 +8,8 @@ import {
   DisabledCardsEmptyState,
 } from '../components/dashboard/DashboardCardCustomizer';
 import { DashboardChartCard } from '../components/dashboard/DashboardChartCard';
+import { DashboardDateFilter } from '../components/dashboard/DashboardDateFilter';
+import { useDashboardDateFilter } from '../hooks/useDashboardDateFilter';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -36,8 +38,35 @@ export function TrainerDashboard() {
   const [data, setData] = useState(null);
   const [companyFilter, setCompanyFilter] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadedKey, setLoadedKey] = useState(null);
   const [error, setError] = useState(null);
   const [customizeOpen, setCustomizeOpen] = useState(false);
+
+  const resetCompany = useCallback(() => setCompanyFilter(''), []);
+  const {
+    datePreset,
+    dateFrom,
+    dateTo,
+    dateParams,
+    activeRangeSummary,
+    hasActiveFilters,
+    handlePresetSelect,
+    handleDateFromChange,
+    handleDateToChange,
+    handleResetFilters,
+  } = useDashboardDateFilter({
+    extraActive: Boolean(companyFilter),
+    onResetExtra: resetCompany,
+  });
+
+  const dashboardParams = useMemo(() => {
+    const params = { ...dateParams };
+    if (companyFilter) params.company_id = companyFilter;
+    return params;
+  }, [companyFilter, dateParams]);
+
+  const currentParamsKey = useMemo(() => JSON.stringify(dashboardParams), [dashboardParams]);
+  const refreshing = loadedKey !== null && loadedKey !== currentParamsKey;
 
   const {
     activeMap,
@@ -48,26 +77,34 @@ export function TrainerDashboard() {
     totalCount,
   } = useDashboardCards('trainer', TRAINER_DASHBOARD_CARDS);
 
-  const loadDashboard = (cid = companyFilter) => {
-    setLoading(true);
+  const loadDashboard = useCallback(() => {
     setError(null);
+    if (loadedKey === null) {
+      setLoading(true);
+    }
     api
-      .get('/trainer/dashboard', { params: cid ? { company_id: cid } : {} })
-      .then((res) => setData(res.data))
+      .get('/trainer/dashboard', { params: dashboardParams })
+      .then((res) => {
+        setData(res.data);
+        setLoadedKey(currentParamsKey);
+      })
       .catch((err) => {
         const msg = getApiErrorMessage(err);
         setError(msg);
         toast.error(msg);
       })
       .finally(() => setLoading(false));
-  };
+  }, [currentParamsKey, dashboardParams, loadedKey]);
 
   useEffect(() => {
     let active = true;
     api
-      .get('/trainer/dashboard', { params: companyFilter ? { company_id: companyFilter } : {} })
+      .get('/trainer/dashboard', { params: dashboardParams })
       .then((res) => {
-        if (active) setData(res.data);
+        if (!active) return;
+        setData(res.data);
+        setError(null);
+        setLoadedKey(currentParamsKey);
       })
       .catch((err) => {
         if (!active) return;
@@ -81,7 +118,7 @@ export function TrainerDashboard() {
     return () => {
       active = false;
     };
-  }, [companyFilter]);
+  }, [currentParamsKey, dashboardParams]);
 
   if (loading) return <PageLoader />;
   if (error || !data) return <ErrorState message={error} onRetry={() => loadDashboard()} />;
@@ -107,6 +144,8 @@ export function TrainerDashboard() {
   const showChartRow = isActive('progress_chart') || isActive('attendance_summary');
   const showBottomRow = isActive('upcoming_classes') || isActive('pending_evaluations_list');
 
+  const selectedCompanyName = uniqueCompanies.find((c) => String(c.id) === String(companyFilter))?.company_name || '';
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -114,25 +153,44 @@ export function TrainerDashboard() {
         title="Trainer Workspace"
         subtitle="Manage assigned courses, cross-company cohorts, live sessions, and student evaluations."
         actions={
-          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
-            <CustomizeCardsButton
-              activeCount={activeCount}
-              totalCount={totalCount}
-              onClick={() => setCustomizeOpen(true)}
-            />
-            <div className="w-full sm:w-64">
-              <Select value={companyFilter} onChange={(e) => setCompanyFilter(e.target.value)} aria-label="Assigned company selector">
-                <option value="">All Assigned Companies</option>
-                {uniqueCompanies.map((c) => <option key={c.id} value={c.id}>{c.company_name}</option>)}
-              </Select>
-            </div>
-          </div>
+          <CustomizeCardsButton
+            activeCount={activeCount}
+            totalCount={totalCount}
+            onClick={() => setCustomizeOpen(true)}
+          />
+        }
+      />
+
+      <DashboardDateFilter
+        datePreset={datePreset}
+        dateFrom={dateFrom}
+        dateTo={dateTo}
+        onPresetSelect={handlePresetSelect}
+        onDateFromChange={handleDateFromChange}
+        onDateToChange={handleDateToChange}
+        onReset={handleResetFilters}
+        hasActiveFilters={hasActiveFilters}
+        activeRangeSummary={activeRangeSummary}
+        activeScopeTitle={`${activeRangeSummary}${selectedCompanyName ? ` · ${selectedCompanyName}` : ''}`}
+        refreshing={refreshing}
+        extraSelect={
+          <Select
+            label="Company"
+            value={companyFilter}
+            onChange={(e) => setCompanyFilter(e.target.value)}
+            aria-label="Assigned company selector"
+          >
+            <option value="">All Assigned Companies</option>
+            {uniqueCompanies.map((c) => <option key={c.id} value={c.id}>{c.company_name}</option>)}
+          </Select>
         }
       />
 
       {activeCount === 0 && (
         <DisabledCardsEmptyState onOpenCustomize={() => setCustomizeOpen(true)} />
       )}
+
+      <div className={`space-y-6 transition-opacity duration-150 ${refreshing ? 'opacity-65 pointer-events-none' : ''}`}>
 
       {showKpiRow && (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -341,6 +399,8 @@ export function TrainerDashboard() {
           )}
         </div>
       )}
+
+      </div>
 
       <CustomizeCardsModal
         open={customizeOpen}

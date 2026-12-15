@@ -116,4 +116,44 @@ class SuperAdminDashboardClassDetailsTest extends TestCase
         $this->assertSame(0, $emptyFuture->json('stats.total_courses'));
         $this->assertSame(0, $emptyFuture->json('stats.total_students'));
     }
+
+    public function test_role_dashboards_support_date_range_filters(): void
+    {
+        $today = now()->toDateString();
+        $weekAgo = now()->subDays(6)->toDateString();
+        $futureDate = now()->addYears(5)->toDateString();
+
+        $orgUser = User::whereHas('role', fn ($q) => $q->where('name', 'organization'))->firstOrFail();
+        Sanctum::actingAs($orgUser);
+        $this->getJson("/api/organization/dashboard?date_from={$weekAgo}&date_to={$today}")
+            ->assertOk()
+            ->assertJsonPath('filters.date_from', $weekAgo)
+            ->assertJsonPath('filters.date_to', $today);
+        $orgEmpty = $this->getJson("/api/organization/dashboard?date_from={$futureDate}&date_to={$futureDate}")
+            ->assertOk()
+            ->assertJsonPath('filters.date_from', $futureDate);
+        $this->assertSame(0, $orgEmpty->json('stats.total_students'));
+
+        $trainerUser = User::whereHas('role', fn ($q) => $q->where('name', 'trainer'))->firstOrFail();
+        Sanctum::actingAs($trainerUser);
+        $this->getJson("/api/trainer/dashboard?date_from={$weekAgo}&date_to={$today}")
+            ->assertOk()
+            ->assertJsonPath('filters.date_from', $weekAgo)
+            ->assertJsonPath('filters.date_to', $today);
+        $trainerEmpty = $this->getJson("/api/trainer/dashboard?date_from={$futureDate}&date_to={$futureDate}")
+            ->assertOk()
+            ->assertJsonPath('filters.date_from', $futureDate);
+        $this->assertSame(0, $trainerEmpty->json('stats.total_students'));
+
+        $studentUser = User::whereHas('role', fn ($q) => $q->where('name', 'student'))->firstOrFail();
+        Sanctum::actingAs($studentUser);
+        $this->getJson("/api/student/dashboard?date_from={$weekAgo}&date_to={$today}")
+            ->assertOk()
+            ->assertJsonPath('filters.date_from', $weekAgo)
+            ->assertJsonPath('filters.date_to', $today);
+        $studentEmpty = $this->getJson("/api/student/dashboard?date_from={$futureDate}&date_to={$futureDate}")
+            ->assertOk()
+            ->assertJsonPath('filters.date_from', $futureDate);
+        $this->assertSame(0, $studentEmpty->json('stats.upcoming_classes'));
+    }
 }

@@ -5,12 +5,9 @@ import {
   BookOpen,
   Building2,
   Calendar,
-  CalendarRange,
   CheckCircle2,
   GraduationCap,
   Layers,
-  Loader2,
-  RotateCcw,
   Share2,
   Users,
 } from 'lucide-react';
@@ -21,11 +18,13 @@ import {
   DisabledCardsEmptyState,
 } from '../components/dashboard/DashboardCardCustomizer';
 import { DashboardChartCard } from '../components/dashboard/DashboardChartCard';
+import { DashboardDateFilter } from '../components/dashboard/DashboardDateFilter';
+import { useDashboardDateFilter } from '../hooks/useDashboardDateFilter';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { ErrorState } from '../components/ui/ErrorState';
-import { Input, Select } from '../components/ui/Input';
+import { Select } from '../components/ui/Input';
 import { PageHeader } from '../components/ui/PageHeader';
 import { PageLoader } from '../components/ui/Skeleton';
 import { StatCard } from '../components/ui/StatCard';
@@ -48,65 +47,6 @@ const SUPER_ADMIN_DASHBOARD_CARDS = [
   { id: 'upcoming_schedules', label: 'Upcoming Class Schedules', description: 'Next scheduled live sessions across batches.', group: 'Detailed Sections', defaultActive: true },
 ];
 
-const DATE_PRESETS = [
-  { id: 'all', label: 'All Time' },
-  { id: 'today', label: 'Today' },
-  { id: 'yesterday', label: 'Yesterday' },
-  { id: 'last_7', label: 'Last 7 Days' },
-  { id: 'last_30', label: 'Last 30 Days' },
-  { id: 'this_month', label: 'This Month' },
-];
-
-const toLocalIsoDate = (dateObj) => {
-  const year = dateObj.getFullYear();
-  const month = String(dateObj.getMonth() + 1).padStart(2, '0');
-  const day = String(dateObj.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
-
-const getPresetDateRange = (presetId) => {
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const todayIso = toLocalIsoDate(today);
-
-  if (presetId === 'today') {
-    return { from: todayIso, to: todayIso };
-  }
-  if (presetId === 'yesterday') {
-    const yesterday = new Date(today);
-    yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayIso = toLocalIsoDate(yesterday);
-    return { from: yesterdayIso, to: yesterdayIso };
-  }
-  if (presetId === 'last_7') {
-    const start = new Date(today);
-    start.setDate(start.getDate() - 6);
-    return { from: toLocalIsoDate(start), to: todayIso };
-  }
-  if (presetId === 'last_30') {
-    const start = new Date(today);
-    start.setDate(start.getDate() - 29);
-    return { from: toLocalIsoDate(start), to: todayIso };
-  }
-  if (presetId === 'this_month') {
-    const start = new Date(today.getFullYear(), today.getMonth(), 1);
-    return { from: toLocalIsoDate(start), to: todayIso };
-  }
-  return { from: '', to: '' };
-};
-
-const formatFilterDateLabel = (isoDate) => {
-  if (!isoDate) return '';
-  const parts = String(isoDate).split('-').map(Number);
-  if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate;
-  const localDate = new Date(parts[0], parts[1] - 1, parts[2]);
-  return localDate.toLocaleDateString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
-};
-
 const formatPlatformLabel = (platform) => {
   if (!platform) return 'Online Class';
   if (platform === 'google_meet') return 'Google Meet';
@@ -118,13 +58,27 @@ export function SuperAdminDashboard() {
   const [data, setData] = useState(null);
   const [companies, setCompanies] = useState([]);
   const [companyFilter, setCompanyFilter] = useState('');
-  const [datePreset, setDatePreset] = useState('all');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadedKey, setLoadedKey] = useState(null);
   const [error, setError] = useState(null);
   const [customizeOpen, setCustomizeOpen] = useState(false);
+
+  const resetCompany = useCallback(() => setCompanyFilter(''), []);
+  const {
+    datePreset,
+    dateFrom,
+    dateTo,
+    dateParams,
+    activeRangeSummary,
+    hasActiveFilters,
+    handlePresetSelect,
+    handleDateFromChange,
+    handleDateToChange,
+    handleResetFilters,
+  } = useDashboardDateFilter({
+    extraActive: Boolean(companyFilter),
+    onResetExtra: resetCompany,
+  });
 
   const {
     activeMap,
@@ -139,12 +93,10 @@ export function SuperAdminDashboard() {
   } = useDashboardCards('super_admin', SUPER_ADMIN_DASHBOARD_CARDS);
 
   const dashboardParams = useMemo(() => {
-    const params = {};
+    const params = { ...dateParams };
     if (companyFilter) params.company_id = companyFilter;
-    if (dateFrom) params.date_from = dateFrom;
-    if (dateTo) params.date_to = dateTo;
     return params;
-  }, [companyFilter, dateFrom, dateTo]);
+  }, [companyFilter, dateParams]);
 
   const currentParamsKey = useMemo(() => JSON.stringify(dashboardParams), [dashboardParams]);
   const refreshing = loadedKey !== null && loadedKey !== currentParamsKey;
@@ -208,50 +160,6 @@ export function SuperAdminDashboard() {
       active = false;
     };
   }, [currentParamsKey, dashboardParams]);
-
-  const handlePresetSelect = (presetId) => {
-    const { from, to } = getPresetDateRange(presetId);
-    setDatePreset(presetId);
-    setDateFrom(from);
-    setDateTo(to);
-  };
-
-  const handleDateFromChange = (value) => {
-    setDatePreset(value || dateTo ? 'custom' : 'all');
-    setDateFrom(value);
-    if (value && dateTo && value > dateTo) {
-      setDateTo(value);
-    }
-  };
-
-  const handleDateToChange = (value) => {
-    setDatePreset(dateFrom || value ? 'custom' : 'all');
-    setDateTo(value);
-    if (value && dateFrom && value < dateFrom) {
-      setDateFrom(value);
-    }
-  };
-
-  const handleResetFilters = () => {
-    setDatePreset('all');
-    setDateFrom('');
-    setDateTo('');
-    setCompanyFilter('');
-  };
-
-  const hasActiveFilters = Boolean(dateFrom || dateTo || companyFilter);
-
-  const activeRangeSummary = useMemo(() => {
-    if (!dateFrom && !dateTo) return 'All Time';
-    if (dateFrom && dateTo) {
-      if (dateFrom === dateTo) {
-        return formatFilterDateLabel(dateFrom);
-      }
-      return `${formatFilterDateLabel(dateFrom)} – ${formatFilterDateLabel(dateTo)}`;
-    }
-    if (dateFrom) return `From ${formatFilterDateLabel(dateFrom)}`;
-    return `Until ${formatFilterDateLabel(dateTo)}`;
-  }, [dateFrom, dateTo]);
 
   const selectedCompanyName = useMemo(() => {
     if (!companyFilter) return '';
@@ -568,101 +476,32 @@ export function SuperAdminDashboard() {
         }
       />
 
-      <Card className="p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#5c638a] mr-1">
-              <CalendarRange className="h-4 w-4 text-[#2638A8]" />
-              Date Filter
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Quick date presets">
-              {DATE_PRESETS.map((preset) => {
-                const isSelected = datePreset === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => handlePresetSelect(preset.id)}
-                    aria-pressed={isSelected}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#2638A8] text-white shadow-sm shadow-[#2638A8]/20'
-                        : 'bg-[#F5F7FF] text-[#171A35] border border-[#E2E7FB] hover:border-[#4F6BED] hover:bg-[#E9EDFF]/70'
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {refreshing && (
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#2638A8]">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Updating...
-              </span>
-            )}
-            {hasActiveFilters && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={handleResetFilters}
-                className="text-xs"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Reset Filters
-              </Button>
-            )}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-          <div className="lg:col-span-3">
-            <Input
-              type="date"
-              label="From Date"
-              value={dateFrom}
-              max={dateTo || undefined}
-              onChange={(e) => handleDateFromChange(e.target.value)}
-              aria-label="Filter dashboard from date"
-            />
-          </div>
-          <div className="lg:col-span-3">
-            <Input
-              type="date"
-              label="To Date"
-              value={dateTo}
-              min={dateFrom || undefined}
-              onChange={(e) => handleDateToChange(e.target.value)}
-              aria-label="Filter dashboard to date"
-            />
-          </div>
-          <div className="sm:col-span-2 lg:col-span-4">
-            <Select
-              label="Organization"
-              value={companyFilter}
-              onChange={(e) => setCompanyFilter(e.target.value)}
-              aria-label="Filter dashboard by company"
-            >
-              <option value="">All Companies (Platform View)</option>
-              {companies.map((c) => (
-                <option key={c.id} value={c.id}>{c.company_name}</option>
-              ))}
-            </Select>
-          </div>
-          <div className="sm:col-span-2 lg:col-span-2 flex items-center lg:justify-end">
-            <div className="w-full rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] px-3 py-2 text-xs">
-              <p className="text-[11px] font-medium text-[#5c638a]">Active Scope</p>
-              <p className="truncate font-semibold text-[#11156B]" title={`${activeRangeSummary}${selectedCompanyName ? ` · ${selectedCompanyName}` : ''}`}>
-                {activeRangeSummary}
-              </p>
-            </div>
-          </div>
-        </div>
-      </Card>
+      <DashboardDateFilter
+        datePreset={datePreset}
+        dateFrom={dateFrom}
+        dateTo={dateTo}
+        onPresetSelect={handlePresetSelect}
+        onDateFromChange={handleDateFromChange}
+        onDateToChange={handleDateToChange}
+        onReset={handleResetFilters}
+        hasActiveFilters={hasActiveFilters}
+        activeRangeSummary={activeRangeSummary}
+        activeScopeTitle={`${activeRangeSummary}${selectedCompanyName ? ` · ${selectedCompanyName}` : ''}`}
+        refreshing={refreshing}
+        extraSelect={
+          <Select
+            label="Organization"
+            value={companyFilter}
+            onChange={(e) => setCompanyFilter(e.target.value)}
+            aria-label="Filter dashboard by company"
+          >
+            <option value="">All Companies (Platform View)</option>
+            {companies.map((c) => (
+              <option key={c.id} value={c.id}>{c.company_name}</option>
+            ))}
+          </Select>
+        }
+      />
 
       {activeCount === 0 && (
         <DisabledCardsEmptyState onOpenCustomize={() => setCustomizeOpen(true)} />
