@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Edit3, Eye, FileText, MailWarning, Plus, RefreshCw, Search, UserCheck } from 'lucide-react';
+import { Download, Edit3, Eye, FileText, Loader2, MailWarning, Plus, RefreshCw, Search, UserCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { AllocateTrainerModal } from '../../components/trainers/AllocateTrainerModal';
 import { Badge } from '../../components/ui/Badge';
@@ -17,6 +17,13 @@ import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { getApiErrorMessage } from '../../utils/formatters';
 import { TRAINER_DOCUMENT_FIELDS } from '../../utils/trainerDocuments';
+
+const SHORT_DOC_LABELS = {
+  resume: 'Resume',
+  aadhaar_card: 'Aadhaar',
+  pan_card: 'PAN',
+  course_certificate: 'Certificate',
+};
 
 function formatEmploymentType(type) {
   if (type === 'part_time') return 'Part-Time';
@@ -38,7 +45,8 @@ export function TrainersManagementPage() {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [resumeViewer, setResumeViewer] = useState(null);
+  const [docViewer, setDocViewer] = useState(null);
+  const docUrlRef = useRef(null);
   const [allocateTarget, setAllocateTarget] = useState(null);
   const [emailAlert, setEmailAlert] = useState(() => location.state?.emailAlert || null);
   const [resending, setResending] = useState(false);
@@ -94,35 +102,66 @@ export function TrainersManagementPage() {
     }
   };
 
+  const revokeDocUrl = useCallback(() => {
+    if (docUrlRef.current) {
+      URL.revokeObjectURL(docUrlRef.current);
+      docUrlRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => revokeDocUrl(), [revokeDocUrl]);
+
   const openDocument = async (trainer, docField) => {
+    const fileName = trainer[docField.nameKey] || docField.label;
+    setDocViewer({
+      trainer,
+      activeDoc: docField,
+      fileName,
+      url: null,
+      mime: '',
+      isPreviewable: false,
+      loading: true,
+    });
+
     try {
       const res = await api.get(`/super-admin/users/${trainer.id}/documents/${docField.key}`, { responseType: 'blob' });
       const mime = res.headers?.['content-type'] || res.data?.type || 'application/pdf';
-      const fileName = trainer[docField.nameKey] || docField.label;
       const url = URL.createObjectURL(res.data);
-      if (mime.startsWith('image/') || mime === 'application/pdf') {
-        setResumeViewer({
+      revokeDocUrl();
+      docUrlRef.current = url;
+      const isPreviewable = mime.startsWith('image/') || mime === 'application/pdf';
+
+      setDocViewer((prev) => {
+        if (!prev || prev.trainer.id !== trainer.id || prev.activeDoc.key !== docField.key) {
+          return prev;
+        }
+        return {
+          ...prev,
           url,
           mime,
-          title: `${trainer.name} — ${docField.label} (${fileName})`,
-        });
-      } else {
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = fileName || `${trainer.user_code || 'trainer'}-${docField.key}`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-      }
+          isPreviewable,
+          loading: false,
+        };
+      });
     } catch (err) {
       toast.error(getApiErrorMessage(err, `Unable to open trainer ${docField.label.toLowerCase()}.`));
+      setDocViewer((prev) => (prev ? { ...prev, loading: false } : null));
     }
   };
 
-  const closeResumeViewer = () => {
-    if (resumeViewer?.url) URL.revokeObjectURL(resumeViewer.url);
-    setResumeViewer(null);
+  const downloadActiveDocument = () => {
+    if (!docViewer?.url) return;
+    const a = document.createElement('a');
+    a.href = docViewer.url;
+    a.download = docViewer.fileName || `${docViewer.trainer.user_code || 'trainer'}-${docViewer.activeDoc.key}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  const closeDocViewer = () => {
+    revokeDocUrl();
+    setDocViewer(null);
   };
 
   const toggleStatus = async (t) => {
@@ -232,22 +271,51 @@ export function TrainersManagementPage() {
                       <p className="font-medium text-[#171A35]">{t.expertise || 'General Faculty'}</p>
                     </td>
                     <td className="px-4 py-3">
-                      {TRAINER_DOCUMENT_FIELDS.some((doc) => t[doc.hasKey]) ? (
-                        <div className="flex flex-wrap gap-1.5">
-                          {TRAINER_DOCUMENT_FIELDS.filter((doc) => t[doc.hasKey]).map((doc) => (
-                            <Button
-                              key={doc.key}
-                              size="sm"
-                              variant="outline"
-                              onClick={() => openDocument(t, doc)}
-                            >
-                              <FileText className="h-3.5 w-3.5" /> {doc.label}
-                            </Button>
-                          ))}
-                        </div>
-                      ) : (
-                        <span className="text-slate-400">Not uploaded</span>
-                      )}
+                      {(() => {
+                        const uploadedDocs = TRAINER_DOCUMENT_FIELDS.filter((doc) => t[doc.hasKey]);
+                        if (uploadedDocs.length === 0) {
+                          return <span className="text-slate-400">Not uploaded</span>;
+                        }
+                        const countLabel = `${uploadedDocs.length} / ${TRAINER_DOCUMENT_FIELDS.length} Docs`;
+                        return (
+                          <div className="min-w-[165px]">
+                            {isSuperAdmin ? (
+                              <button
+                                type="button"
+                                onClick={() => openDocument(t, uploadedDocs[0])}
+                                className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-semibold text-[#2638A8] transition-colors hover:bg-[#DFE6FF] cursor-pointer"
+                              >
+                                <FileText className="h-3 w-3 shrink-0" />
+                                <span>{countLabel}</span>
+                              </button>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-semibold text-[#2638A8]">
+                                <FileText className="h-3 w-3 shrink-0" />
+                                <span>{countLabel}</span>
+                              </span>
+                            )}
+                            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500">
+                              {uploadedDocs.map((doc, idx) => (
+                                <span key={doc.key} className="inline-flex items-center gap-1.5">
+                                  {idx > 0 && <span className="text-slate-300" aria-hidden="true">·</span>}
+                                  {isSuperAdmin ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => openDocument(t, doc)}
+                                      title={`View ${doc.label}${t[doc.nameKey] ? ` (${t[doc.nameKey]})` : ''}`}
+                                      className="font-medium text-slate-600 transition-colors hover:text-[#2638A8] hover:underline cursor-pointer"
+                                    >
+                                      {SHORT_DOC_LABELS[doc.key] || doc.label}
+                                    </button>
+                                  ) : (
+                                    <span>{SHORT_DOC_LABELS[doc.key] || doc.label}</span>
+                                  )}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="px-4 py-3">
                       {isPendingAllocation(t) ? (
@@ -294,20 +362,82 @@ export function TrainersManagementPage() {
       />
 
       <Modal
-        open={Boolean(resumeViewer)}
-        onClose={closeResumeViewer}
-        title={resumeViewer?.title || 'Trainer Resume'}
+        open={Boolean(docViewer)}
+        onClose={closeDocViewer}
+        title={docViewer ? `${docViewer.trainer.name} — Documents` : 'Trainer Documents'}
+        subtitle={docViewer ? `${docViewer.activeDoc.label} · ${docViewer.fileName}` : undefined}
         maxWidth="max-w-4xl"
       >
-        {resumeViewer && (
-          <div className="space-y-3">
-            {resumeViewer.mime?.startsWith('image/') ? (
-              <img src={resumeViewer.url} alt={resumeViewer.title} className="max-h-[70vh] mx-auto rounded-xl border border-[#E2E7FB]" />
+        {docViewer && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-[#EDF1FE] pb-3">
+              {TRAINER_DOCUMENT_FIELDS.filter((doc) => docViewer.trainer[doc.hasKey]).map((doc) => {
+                const isActiveDoc = docViewer.activeDoc.key === doc.key;
+                return (
+                  <button
+                    key={doc.key}
+                    type="button"
+                    onClick={() => openDocument(docViewer.trainer, doc)}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                      isActiveDoc
+                        ? 'bg-[#2638A8] text-white shadow-sm'
+                        : 'bg-[#F5F7FF] text-[#171A35] hover:bg-[#E9EDFF]'
+                    }`}
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    {doc.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {docViewer.loading ? (
+              <div className="flex h-[55vh] flex-col items-center justify-center gap-2 rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] text-xs text-slate-500">
+                <Loader2 className="h-6 w-6 animate-spin text-[#2638A8]" />
+                <span>Loading {docViewer.activeDoc.label}...</span>
+              </div>
+            ) : docViewer.url && docViewer.isPreviewable ? (
+              docViewer.mime?.startsWith('image/') ? (
+                <div className="flex justify-center rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] p-3">
+                  <img
+                    src={docViewer.url}
+                    alt={`${docViewer.trainer.name} — ${docViewer.activeDoc.label}`}
+                    className="max-h-[62vh] rounded-lg object-contain"
+                  />
+                </div>
+              ) : (
+                <iframe
+                  title={`${docViewer.trainer.name} — ${docViewer.activeDoc.label}`}
+                  src={docViewer.url}
+                  className="h-[64vh] w-full rounded-xl border border-[#E2E7FB]"
+                />
+              )
+            ) : docViewer.url ? (
+              <div className="flex h-[40vh] flex-col items-center justify-center gap-3 rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] p-6 text-center">
+                <FileText className="h-10 w-10 text-[#2638A8]" />
+                <div>
+                  <p className="text-sm font-bold text-[#11156B]">{docViewer.fileName}</p>
+                  <p className="mt-1 text-xs text-slate-500">Preview is not supported for this file format. Download it to view.</p>
+                </div>
+                <Button size="sm" onClick={downloadActiveDocument}>
+                  <Download className="h-3.5 w-3.5" /> Download File
+                </Button>
+              </div>
             ) : (
-              <iframe title={resumeViewer.title} src={resumeViewer.url} className="h-[70vh] w-full rounded-xl border border-[#E2E7FB]" />
+              <div className="flex h-[32vh] items-center justify-center rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] text-xs text-slate-500">
+                Unable to load document preview.
+              </div>
             )}
-            <div className="flex justify-end">
-              <Button variant="outline" onClick={closeResumeViewer}>Close Preview</Button>
+
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {docViewer.url && (
+                <Button variant="secondary" size="sm" onClick={downloadActiveDocument}>
+                  <Download className="h-3.5 w-3.5" /> Download
+                </Button>
+              )}
+              <Button variant="outline" size="sm" onClick={closeDocViewer}>
+                Close Preview
+              </Button>
             </div>
           </div>
         )}

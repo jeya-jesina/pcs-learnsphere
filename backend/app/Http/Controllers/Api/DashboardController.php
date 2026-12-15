@@ -614,10 +614,51 @@ class DashboardController extends Controller
             ->take(6)
             ->get();
 
-        $enrollmentChart = $availableCourses->map(fn (Course $course) => [
-            'name' => strlen($course->title) > 20 ? substr($course->title, 0, 20) . '...' : $course->title,
-            'enrollments' => Enrollment::where('course_id', $course->id)->where('company_id', $companyId)->count(),
-        ]);
+        $enrollmentChart = $availableCourses->map(function (Course $course) use ($companyId) {
+            $courseEnrollments = Enrollment::where('course_id', $course->id)->where('company_id', $companyId);
+            return [
+                'name' => strlen($course->title) > 20 ? substr($course->title, 0, 20) . '...' : $course->title,
+                'enrollments' => (clone $courseEnrollments)->count(),
+                'completed' => (clone $courseEnrollments)->where('status', 'completed')->count(),
+                'avg_progress' => (int) round((clone $courseEnrollments)->avg('progress_percent') ?? 0),
+            ];
+        });
+
+        $batchChart = Batch::whereIn('id', $companyBatchIds)
+            ->latest()
+            ->take(8)
+            ->get()
+            ->map(function (Batch $batch) use ($companyId) {
+                $batchEnrollments = Enrollment::where('batch_id', $batch->id)->where('company_id', $companyId);
+                return [
+                    'name' => strlen($batch->name) > 20 ? substr($batch->name, 0, 20) . '...' : $batch->name,
+                    'students' => (clone $batchEnrollments)->count(),
+                    'completed' => (clone $batchEnrollments)->where('status', 'completed')->count(),
+                    'avg_progress' => (int) round((clone $batchEnrollments)->avg('progress_percent') ?? 0),
+                ];
+            })
+            ->values();
+
+        $monthlyTrendChart = collect(range(5, 0))->map(function (int $monthsAgo) use ($companyId) {
+            $month = now()->subMonths($monthsAgo);
+            $start = $month->copy()->startOfMonth();
+            $end = $month->copy()->endOfMonth();
+
+            return [
+                'name' => $month->format('M Y'),
+                'enrollments' => Enrollment::where('company_id', $companyId)
+                    ->whereBetween('created_at', [$start, $end])
+                    ->count(),
+                'completed' => Enrollment::where('company_id', $companyId)
+                    ->where('status', 'completed')
+                    ->whereBetween('updated_at', [$start, $end])
+                    ->count(),
+                'attendance' => Attendance::where('company_id', $companyId)
+                    ->whereIn('status', ['present', 'late'])
+                    ->whereBetween('created_at', [$start, $end])
+                    ->count(),
+            ];
+        })->values();
 
         $recentStudents = User::where('company_id', $companyId)
             ->where('role_id', $studentRoleId)
@@ -648,6 +689,8 @@ class DashboardController extends Controller
             'upcoming_classes' => $upcomingClasses,
             'trainer_requests' => $trainerRequests,
             'enrollment_chart' => $enrollmentChart,
+            'batch_chart' => $batchChart,
+            'monthly_trend_chart' => $monthlyTrendChart,
             'pie_charts' => [
                 'enrollment_status' => [
                     ['name' => 'In Progress / Active', 'value' => $inProgressEnrollments],
