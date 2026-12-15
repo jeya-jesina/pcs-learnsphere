@@ -45,59 +45,97 @@ class DashboardController extends Controller
 
         $companyId = $request->integer('company_id') ?: null;
         $rawDate = trim((string) $request->query('date', ''));
+        $rawDateFrom = trim((string) $request->query('date_from', ''));
+        $rawDateTo = trim((string) $request->query('date_to', ''));
         $rawMonth = trim((string) $request->query('month', ''));
-        $activeDate = null;
-        $activeMonth = null;
-        $monthStart = null;
-        $monthEnd = null;
 
-        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawDate)) {
+        $parseIsoDate = static function (string $value): ?Carbon {
+            if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) {
+                return null;
+            }
             try {
-                $parsedDate = Carbon::createFromFormat('Y-m-d', $rawDate);
-                if ($parsedDate->format('Y-m-d') === $rawDate) {
-                    $activeDate = $rawDate;
-                    $monthStart = $parsedDate->copy()->startOfDay();
-                    $monthEnd = $parsedDate->copy()->endOfDay();
-                }
+                $parsed = Carbon::createFromFormat('Y-m-d', $value);
+                return $parsed && $parsed->format('Y-m-d') === $value ? $parsed : null;
             } catch (\Throwable) {
-                $activeDate = null;
+                return null;
+            }
+        };
+
+        $activeDate = null;
+        $activeDateFrom = null;
+        $activeDateTo = null;
+        $activeMonth = null;
+        $rangeStart = null;
+        $rangeEnd = null;
+
+        if ($parsedDate = $parseIsoDate($rawDate)) {
+            $activeDate = $rawDate;
+            $activeDateFrom = $rawDate;
+            $activeDateTo = $rawDate;
+            $rangeStart = $parsedDate->copy()->startOfDay();
+            $rangeEnd = $parsedDate->copy()->endOfDay();
+        } elseif ($rawDateFrom !== '' || $rawDateTo !== '') {
+            $parsedFrom = $parseIsoDate($rawDateFrom);
+            $parsedTo = $parseIsoDate($rawDateTo);
+
+            if ($parsedFrom && $parsedTo && $parsedFrom->gt($parsedTo)) {
+                [$parsedFrom, $parsedTo] = [$parsedTo, $parsedFrom];
+            }
+
+            if ($parsedFrom) {
+                $activeDateFrom = $parsedFrom->format('Y-m-d');
+                $rangeStart = $parsedFrom->copy()->startOfDay();
+            }
+            if ($parsedTo) {
+                $activeDateTo = $parsedTo->format('Y-m-d');
+                $rangeEnd = $parsedTo->copy()->endOfDay();
             }
         } elseif (preg_match('/^\d{4}-\d{2}$/', $rawMonth)) {
             try {
                 $parsedMonth = Carbon::createFromFormat('Y-m', $rawMonth)->startOfMonth();
                 if ($parsedMonth->format('Y-m') === $rawMonth) {
                     $activeMonth = $rawMonth;
-                    $monthStart = $parsedMonth->copy()->startOfMonth();
-                    $monthEnd = $parsedMonth->copy()->endOfMonth();
+                    $rangeStart = $parsedMonth->copy()->startOfMonth();
+                    $rangeEnd = $parsedMonth->copy()->endOfMonth();
+                    $activeDateFrom = $rangeStart->format('Y-m-d');
+                    $activeDateTo = $rangeEnd->format('Y-m-d');
                 }
             } catch (\Throwable) {
                 $activeMonth = null;
             }
         }
 
-        $applyMonth = function ($query, string $column = 'created_at') use ($monthStart, $monthEnd) {
-            if ($monthStart && $monthEnd) {
-                $query->whereBetween($column, [$monthStart, $monthEnd]);
+        $applyDateRange = function ($query, string $column = 'created_at') use ($rangeStart, $rangeEnd) {
+            if ($rangeStart && $rangeEnd) {
+                $query->whereBetween($column, [$rangeStart, $rangeEnd]);
+            } elseif ($rangeStart) {
+                $query->where($column, '>=', $rangeStart);
+            } elseif ($rangeEnd) {
+                $query->where($column, '<=', $rangeEnd);
             }
             return $query;
         };
 
-        $coursesQuery = $applyMonth(Course::query());
-        $usersQuery = $applyMonth(User::query());
-        $enrollmentsQuery = $applyMonth(Enrollment::query());
+        $coursesQuery = $applyDateRange(Course::query());
+        $usersQuery = $applyDateRange(User::query());
+        $enrollmentsQuery = $applyDateRange(Enrollment::query());
         $batchesQuery = Batch::query();
-        $certificatesQuery = $applyMonth(Certificate::where('status', 'valid'));
+        $certificatesQuery = $applyDateRange(Certificate::where('status', 'valid'));
 
-        if ($monthStart && $monthEnd) {
-            $batchesQuery->where(function ($q) use ($monthStart, $monthEnd) {
-                $q->whereBetween('created_at', [$monthStart, $monthEnd])
-                    ->orWhere(function ($sq) use ($monthStart, $monthEnd) {
-                        $sq->whereNotNull('start_date')
-                            ->whereDate('start_date', '<=', $monthEnd->toDateString())
-                            ->where(function ($eq) use ($monthStart) {
+        if ($rangeStart || $rangeEnd) {
+            $batchesQuery->where(function ($q) use ($rangeStart, $rangeEnd, $applyDateRange) {
+                $q->where(fn ($cq) => $applyDateRange($cq, 'created_at'))
+                    ->orWhere(function ($sq) use ($rangeStart, $rangeEnd) {
+                        $sq->whereNotNull('start_date');
+                        if ($rangeEnd) {
+                            $sq->whereDate('start_date', '<=', $rangeEnd->toDateString());
+                        }
+                        if ($rangeStart) {
+                            $sq->where(function ($eq) use ($rangeStart) {
                                 $eq->whereNull('end_date')
-                                    ->orWhereDate('end_date', '>=', $monthStart->toDateString());
+                                    ->orWhereDate('end_date', '>=', $rangeStart->toDateString());
                             });
+                        }
                     });
             });
         }
@@ -121,7 +159,7 @@ class DashboardController extends Controller
                 });
         };
 
-        $organizationCompaniesQuery = $applyMonth(Company::where('company_type', 'organization'));
+        $organizationCompaniesQuery = $applyDateRange(Company::where('company_type', 'organization'));
         $totalCompanies = (clone $organizationCompaniesQuery)->count();
         $activeOrganizations = (clone $organizationCompaniesQuery)->where('status', 'active')->count();
         $pendingOrganizationApplications = (clone $organizationCompaniesQuery)->where('status', 'pending')->count();
@@ -129,19 +167,19 @@ class DashboardController extends Controller
 
         $totalTrainers = (clone $usersQuery)->where('role_id', $trainerRoleId)->count();
         $totalStudents = (clone $usersQuery)->where('role_id', $studentRoleId)->count();
-        $pcsStudentsCount = $applyMonth(User::where('role_id', $studentRoleId)
+        $pcsStudentsCount = $applyDateRange(User::where('role_id', $studentRoleId)
             ->whereHas('company', fn ($q) => $q->where('company_type', 'owner')))
             ->count();
-        $organizationStudentsCount = $applyMonth(User::where('role_id', $studentRoleId)
+        $organizationStudentsCount = $applyDateRange(User::where('role_id', $studentRoleId)
             ->whereHas('company', fn ($q) => $q->where('company_type', 'organization')))
             ->count();
-        $institutionStudents = $applyMonth(User::where('role_id', $studentRoleId)
+        $institutionStudents = $applyDateRange(User::where('role_id', $studentRoleId)
             ->whereIn('management_type', ['institution', 'super_admin_managed']))
             ->count();
-        $institutionsCount = $applyMonth(Institution::where('status', 'active'))->count();
-        $pendingClassUpdates = $applyMonth(ClassCompletionUpdate::where('review_status', 'submitted'))->count();
-        $pendingReallocationRequests = $applyMonth(StudentReallocationRequest::whereIn('status', ['pending', 'under_review']))->count();
-        $pendingTrainerLeaves = $applyMonth(TrainerLeave::where('status', 'pending'))->count();
+        $institutionsCount = $applyDateRange(Institution::where('status', 'active'))->count();
+        $pendingClassUpdates = $applyDateRange(ClassCompletionUpdate::where('review_status', 'submitted'))->count();
+        $pendingReallocationRequests = $applyDateRange(StudentReallocationRequest::whereIn('status', ['pending', 'under_review']))->count();
+        $pendingTrainerLeaves = $applyDateRange(TrainerLeave::where('status', 'pending'))->count();
 
         $totalCourses = (clone $coursesQuery)->count();
         $activeCourses = (clone $coursesQuery)->where('status', 'published')->count();
@@ -182,7 +220,7 @@ class DashboardController extends Controller
                 'attendanceRecords as present_attendance_count' => fn ($q) => $q->whereIn('status', ['present', 'late']),
             ])
             ->when($companyId, $liveClassCompanyScope)
-            ->when($monthStart && $monthEnd, fn ($q) => $q->whereBetween('scheduled_at', [$monthStart, $monthEnd]))
+            ->tap(fn ($q) => $applyDateRange($q, 'scheduled_at'))
             ->whereIn('status', ['scheduled', 'rescheduled', 'live'])
             ->where('scheduled_at', '>=', now()->subHours(2))
             ->orderBy('scheduled_at');
@@ -196,7 +234,7 @@ class DashboardController extends Controller
                 'attendanceRecords as present_attendance_count' => fn ($q) => $q->whereIn('status', ['present', 'late']),
             ])
             ->when($companyId, $liveClassCompanyScope)
-            ->when($monthStart && $monthEnd, fn ($q) => $q->whereBetween('scheduled_at', [$monthStart, $monthEnd]))
+            ->tap(fn ($q) => $applyDateRange($q, 'scheduled_at'))
             ->whereNotIn('id', $upcomingModels->pluck('id'))
             ->orderByDesc('scheduled_at')
             ->take(6)
@@ -227,14 +265,14 @@ class DashboardController extends Controller
         $classDetailSessions = $upcomingModels->concat($recentPastModels)->take(12)->map($attachBatchStudentCount)->values();
 
         $totalSessionsCount = LiveClass::when($companyId, $liveClassCompanyScope)
-            ->when($monthStart && $monthEnd, fn ($q) => $q->whereBetween('scheduled_at', [$monthStart, $monthEnd]))
+            ->tap(fn ($q) => $applyDateRange($q, 'scheduled_at'))
             ->count();
         $activeClasses = LiveClass::when($companyId, $liveClassCompanyScope)
-            ->when($monthStart && $monthEnd, fn ($q) => $q->whereBetween('scheduled_at', [$monthStart, $monthEnd]))
+            ->tap(fn ($q) => $applyDateRange($q, 'scheduled_at'))
             ->whereIn('status', ['scheduled', 'rescheduled', 'live'])
             ->count();
         $completedSessionsCount = LiveClass::when($companyId, $liveClassCompanyScope)
-            ->when($monthStart && $monthEnd, fn ($q) => $q->whereBetween('scheduled_at', [$monthStart, $monthEnd]))
+            ->tap(fn ($q) => $applyDateRange($q, 'scheduled_at'))
             ->where('status', 'completed')
             ->count();
         $liveNowCount = $upcomingModels->filter(function (LiveClass $lc) {
@@ -350,7 +388,7 @@ class DashboardController extends Controller
             ];
         })->values();
 
-        $recentClassUpdates = $applyMonth(ClassCompletionUpdate::with([
+        $recentClassUpdates = $applyDateRange(ClassCompletionUpdate::with([
             'batch:id,name,batch_code',
             'course:id,title',
             'trainer:id,name,user_code',
@@ -376,7 +414,7 @@ class DashboardController extends Controller
         $overallProgress = (int) round((clone $enrollmentsQuery)->avg('progress_percent') ?? 0);
         $completionRate = $totalEnrollments > 0 ? (int) round(($completedStudents / $totalEnrollments) * 100) : 0;
 
-        $attQuery = $applyMonth(Attendance::when($companyId, fn ($q) => $q->where('company_id', $companyId)));
+        $attQuery = $applyDateRange(Attendance::when($companyId, fn ($q) => $q->where('company_id', $companyId)));
         $attTotal = (clone $attQuery)->count();
         $attPresent = (clone $attQuery)->whereIn('status', ['present', 'late'])->count();
         $attendanceRate = $attTotal > 0 ? (int) round(($attPresent / $attTotal) * 100) : 0;
@@ -386,36 +424,36 @@ class DashboardController extends Controller
             ->pluck('total', 'status')
             ->all();
 
-        $totalTasks = $applyMonth(DailyTask::query())->count();
-        $completedTaskSubs = $applyMonth(DailyTaskSubmission::whereIn('status', ['submitted', 'completed', 'graded', 'reviewed']))->count();
-        $avgTaskMarks = round((float) ($applyMonth(DailyTaskSubmission::whereNotNull('marks'))->avg('marks') ?? 0), 1);
+        $totalTasks = $applyDateRange(DailyTask::query())->count();
+        $completedTaskSubs = $applyDateRange(DailyTaskSubmission::whereIn('status', ['submitted', 'completed', 'graded', 'reviewed']))->count();
+        $avgTaskMarks = round((float) ($applyDateRange(DailyTaskSubmission::whereNotNull('marks'))->avg('marks') ?? 0), 1);
         $certificatesIssued = $certificatesQuery->count();
 
-        $feedbackSubmitted = $applyMonth(CourseFeedback::whereNotNull('submitted_at'), 'submitted_at')->count();
-        $avgCourseRating = round((float) ($applyMonth(CourseFeedback::whereNotNull('submitted_at'), 'submitted_at')->avg('course_rating') ?? 0), 2);
+        $feedbackSubmitted = $applyDateRange(CourseFeedback::whereNotNull('submitted_at'), 'submitted_at')->count();
+        $avgCourseRating = round((float) ($applyDateRange(CourseFeedback::whereNotNull('submitted_at'), 'submitted_at')->avg('course_rating') ?? 0), 2);
 
-        $recentRegistrations = $applyMonth(Company::where('company_type', 'organization'))
+        $recentRegistrations = $applyDateRange(Company::where('company_type', 'organization'))
             ->latest()
             ->take(6)
             ->get(['id', 'organization_number', 'organization_code', 'organization_type', 'vendor_code', 'company_name', 'company_email', 'status', 'contact_person', 'created_at']);
 
         $trainerRequestStats = [
-            'pending' => $applyMonth(TrainerRequest::where('status', 'pending'))->count(),
-            'approved' => $applyMonth(TrainerRequest::where('status', 'approved'))->count(),
-            'assigned' => $applyMonth(TrainerRequest::where('status', 'assigned'))->count(),
-            'rejected' => $applyMonth(TrainerRequest::where('status', 'rejected'))->count(),
+            'pending' => $applyDateRange(TrainerRequest::where('status', 'pending'))->count(),
+            'approved' => $applyDateRange(TrainerRequest::where('status', 'approved'))->count(),
+            'assigned' => $applyDateRange(TrainerRequest::where('status', 'assigned'))->count(),
+            'rejected' => $applyDateRange(TrainerRequest::where('status', 'rejected'))->count(),
         ];
 
-        $recentTrainerRequests = $applyMonth(TrainerRequest::with(['company:id,company_name', 'course:id,title', 'assignment.trainer:id,name']))
+        $recentTrainerRequests = $applyDateRange(TrainerRequest::with(['company:id,company_name', 'course:id,title', 'assignment.trainer:id,name']))
             ->latest()
             ->take(6)
             ->get();
 
         $companyLearningChart = Company::query()
             ->where('company_type', 'organization')
-            ->withCount(['enrollments as active_learners_count' => fn ($q) => $applyMonth($q->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES))])
-            ->withCount(['enrollments as completed_enrollments_count' => fn ($q) => $applyMonth($q->where('status', 'completed'))])
-            ->withCount(['batches' => fn ($q) => $applyMonth($q)])
+            ->withCount(['enrollments as active_learners_count' => fn ($q) => $applyDateRange($q->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES))])
+            ->withCount(['enrollments as completed_enrollments_count' => fn ($q) => $applyDateRange($q->where('status', 'completed'))])
+            ->withCount(['batches' => fn ($q) => $applyDateRange($q)])
             ->get()
             ->map(fn (Company $c) => [
                 'name' => strlen($c->company_name) > 18 ? substr($c->company_name, 0, 18) . '...' : $c->company_name,
@@ -424,14 +462,14 @@ class DashboardController extends Controller
                 'completed' => $c->completed_enrollments_count,
             ]);
 
-        $courseEnrollmentChart = Course::withCount(['enrollments' => fn ($q) => $applyMonth($q)])
+        $courseEnrollmentChart = Course::withCount(['enrollments' => fn ($q) => $applyDateRange($q)])
             ->latest()
             ->take(8)
             ->get()
             ->map(fn (Course $c) => [
                 'name' => strlen($c->title) > 18 ? substr($c->title, 0, 18) . '...' : $c->title,
                 'enrollments' => $c->enrollments_count,
-                'avg_progress' => (int) round($applyMonth(Enrollment::where('course_id', $c->id))->avg('progress_percent') ?? 0),
+                'avg_progress' => (int) round($applyDateRange(Enrollment::where('course_id', $c->id))->avg('progress_percent') ?? 0),
             ]);
 
         return response()->json([
@@ -439,6 +477,8 @@ class DashboardController extends Controller
                 'company_id' => $companyId,
                 'month' => $activeMonth,
                 'date' => $activeDate,
+                'date_from' => $activeDateFrom,
+                'date_to' => $activeDateTo,
             ],
             'stats' => [
                 'total_companies' => $totalCompanies,
