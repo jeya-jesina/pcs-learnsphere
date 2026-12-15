@@ -222,9 +222,6 @@ export function InstitutionsPage() {
                 <tr>
                   <th className="px-4 py-3 font-semibold">Organization & ID</th>
                   <th className="px-4 py-3 font-semibold">Type</th>
-                  <th className="px-4 py-3 font-semibold">Contact Person</th>
-                  <th className="px-4 py-3 font-semibold">Contact</th>
-                  <th className="px-4 py-3 font-semibold">GST / PAN / License No.</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold text-right">Actions</th>
                 </tr>
@@ -233,12 +230,16 @@ export function InstitutionsPage() {
                 {paged.map((item) => {
                   const isCollege = item.institution_type === 'college_management';
                   const title = isCollege ? (item.college_name || item.name) : (item.company_name || item.name);
-                  const contactPerson = isCollege ? (item.contact_person || '—') : (item.name || '—');
-                  const reg = getInstitutionRegistration(item);
+                  const idMeta = [
+                    item.organization_code,
+                    item.user_code || item.institution_code,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
                   return (
                     <tr key={item.id} className="hover:bg-[#F8FAFF]">
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-3">
+                      <td className="px-4 py-3.5">
+                        <div className="flex items-center gap-3 min-w-0">
                           {!isCollege && item.logo_url ? (
                             <img
                               src={item.logo_url}
@@ -251,36 +252,20 @@ export function InstitutionsPage() {
                             </div>
                           )}
                           <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <p className="font-bold text-[#11156B]">{title}</p>
-                              {item.organization_label && (
-                                <Badge tone="green">{item.organization_label}</Badge>
-                              )}
-                            </div>
-                            <p className="font-mono text-[11px] text-[#2638A8]">
-                              {item.organization_code ? `${item.organization_code} · ` : ''}
-                              {item.user_code ? `User ID: ${item.user_code}` : item.institution_code}
-                            </p>
+                            <p className="font-bold text-[#11156B] truncate">{title}</p>
+                            <p className="font-mono text-[11px] text-[#2638A8] truncate">{idMeta || '—'}</p>
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-3.5 whitespace-nowrap">
                         <Badge tone={isCollege ? 'navy' : 'blue'}>
                           {isCollege ? 'College Management' : 'Institution'}
                         </Badge>
                       </td>
-                      <td className="px-4 py-3 font-medium text-[#171A35]">{contactPerson}</td>
-                      <td className="px-4 py-3 text-slate-600">
-                        <p className="text-[#171A35]">{item.contact_email || '—'}</p>
-                        <p className="text-[11px] text-slate-500">{item.phone || '—'}</p>
-                      </td>
-                      <td className="px-4 py-3 font-mono text-[11px] text-slate-700">
-                        {!isCollege && reg.value ? `${reg.short}: ${reg.value}` : '—'}
-                      </td>
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-3.5 whitespace-nowrap">
                         <Badge status={item.status || 'active'}>{item.status || 'active'}</Badge>
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
                           <Button size="sm" variant="outline" onClick={() => setDetailItem(item)}>
                             <Eye className="h-3.5 w-3.5" /> Details

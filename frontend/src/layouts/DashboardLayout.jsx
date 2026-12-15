@@ -190,6 +190,7 @@ function SidebarContent({ user, navItems, collapsed, isMobile, onToggleCollapse,
           user?.company &&
           user?.role !== 'super_admin' &&
           user?.role !== 'organization' &&
+          user?.role !== 'trainer' &&
           user?.role !== 'student' && (
           <div className="mx-3 mt-4 rounded-xl border border-[#E2E7FB] bg-[#F6F8FC] p-3">
             <div className="flex items-center gap-2.5">
@@ -386,6 +387,7 @@ export function DashboardLayout() {
             </button>
             {user?.role !== 'super_admin' &&
               user?.role !== 'organization' &&
+              user?.role !== 'trainer' &&
               user?.role !== 'student' && (
               <div className="hidden md:block shrink-0 min-w-0">
                 <p className="truncate text-[11px] font-bold uppercase tracking-wider text-[#4F6BED]">
