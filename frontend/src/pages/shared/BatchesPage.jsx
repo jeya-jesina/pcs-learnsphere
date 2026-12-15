@@ -12,6 +12,7 @@ import { FilterBar } from '../../components/ui/FilterBar';
 import { Input, Select } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
+import { Pagination } from '../../components/ui/Pagination';
 import { ProgressBar } from '../../components/ui/ProgressBar';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { useAuth } from '../../hooks/useAuth';
@@ -80,6 +81,7 @@ export function BatchesPage() {
   const [categoryFilter, setCategoryFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [page, setPage] = useState(1);
   const [saving, setSaving] = useState(false);
 
   const [form, setForm] = useState(() => buildDefaultForm());
@@ -308,6 +310,9 @@ export function BatchesPage() {
     });
   }, [batches, categoryFilter, typeFilter, statusFilter, search]);
 
+  const pageSize = 9;
+  const pagedBatches = filteredBatches.slice((page - 1) * pageSize, page * pageSize);
+
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadData} />;
 
@@ -330,20 +335,20 @@ export function BatchesPage() {
       {batches.length > 0 && (
         <FilterBar
           search={search}
-          onSearchChange={setSearch}
+          onSearchChange={(val) => { setSearch(val); setPage(1); }}
           searchPlaceholder="Search batch name, code, course, trainer, or organization..."
           selects={[
             {
               key: 'category',
               value: categoryFilter,
-              onChange: setCategoryFilter,
+              onChange: (val) => { setCategoryFilter(val); setPage(1); },
               allLabel: 'All Categories',
               options: categoryOptions,
             },
             {
               key: 'type',
               value: typeFilter,
-              onChange: setTypeFilter,
+              onChange: (val) => { setTypeFilter(val); setPage(1); },
               allLabel: 'All Batch Types',
               options: [
                 { value: 'single_company', label: 'Single Company' },
@@ -354,7 +359,7 @@ export function BatchesPage() {
             {
               key: 'status',
               value: statusFilter,
-              onChange: setStatusFilter,
+              onChange: (val) => { setStatusFilter(val); setPage(1); },
               allLabel: 'All Statuses',
               options: [
                 { value: 'active', label: 'Active' },
@@ -371,6 +376,7 @@ export function BatchesPage() {
             setCategoryFilter('');
             setTypeFilter('');
             setStatusFilter('');
+            setPage(1);
           }}
         />
       )}
@@ -387,87 +393,158 @@ export function BatchesPage() {
           action={batches.length === 0 && isAdmin && <Button onClick={openCreateModal}><Plus className="h-4 w-4" />Create First Batch</Button>}
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {filteredBatches.map((batch) => (
-            <Card key={batch.id} hover className="p-5 flex flex-col justify-between space-y-4">
-              <div className="space-y-3">
-                <div className="flex items-start justify-between gap-2">
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+            {pagedBatches.map((batch) => {
+              const studentCount = batch.visible_students_count ?? batch.enrollments_count ?? 0;
+              const trainerNames = batch.trainers?.map((t) => t.name).join(', ') || 'Unassigned';
+              const companyLabel =
+                batch.participating_companies?.map((c) => c.company_name).join(', ') ||
+                batch.owner_company?.company_name ||
+                'Platform';
+              const typeLabel =
+                batch.batch_type === 'cross_company'
+                  ? 'Cross-Company'
+                  : batch.batch_type === 'institution'
+                  ? (batch.institution?.name || 'Institution')
+                  : 'Single Company';
+              const accentClass =
+                batch.status === 'cancelled'
+                  ? 'bg-slate-300'
+                  : 'bg-[#2638A8]';
+
+              return (
+                <Card
+                  key={batch.id}
+                  hover
+                  className="overflow-hidden flex flex-col justify-between p-0"
+                >
                   <div>
-                    <Badge tone={batch.batch_type === 'cross_company' || batch.batch_type === 'institution' ? 'navy' : 'blue'}>
-                      {batch.batch_type === 'cross_company'
-                        ? 'Cross-Company Cohort'
-                        : batch.batch_type === 'institution'
-                        ? (batch.institution?.name || 'Institution / Internship')
-                        : 'Single Company'}
-                    </Badge>
-                    <Link to={`${basePath}/batches/${batch.id}`} className="block mt-2 font-display text-lg font-extrabold text-[#11156B] hover:text-[#2638A8] hover:underline">
-                      {batch.name}
+                    <div className={`h-1.5 w-full ${accentClass}`} />
+                    <div className="p-5 space-y-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#2638A8]">
+                            <Layers className="h-4 w-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <span className="inline-block rounded-md bg-[#F1F4FF] px-2 py-0.5 font-mono text-[10px] font-bold text-[#2638A8]">
+                              {batch.batch_code}
+                            </span>
+                            <p className="mt-0.5 text-[11px] font-medium text-slate-500 truncate">
+                              {batch.course?.category?.name || batch.course?.title || 'General'}
+                            </p>
+                          </div>
+                        </div>
+                        <Badge status={batch.status}>{batch.status}</Badge>
+                      </div>
+
+                      <div>
+                        <Link
+                          to={`${basePath}/batches/${batch.id}`}
+                          className="block font-display text-base font-extrabold text-[#11156B] hover:text-[#2638A8] hover:underline line-clamp-1"
+                          title={batch.name}
+                        >
+                          {batch.name}
+                        </Link>
+                        <p className="mt-0.5 text-[11px] text-slate-500 truncate" title={trainerNames}>
+                          Trainers: <span className="font-semibold text-[#171A35]">{trainerNames}</span>
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 text-xs">
+                        <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-3 py-2 min-w-0">
+                          <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                            <Building2 className="h-3 w-3 text-[#4F6BED] shrink-0" />
+                            <span className="truncate">{typeLabel}</span>
+                          </p>
+                          <p className="mt-0.5 font-semibold text-[#11156B] truncate" title={companyLabel}>
+                            {companyLabel}
+                          </p>
+                        </div>
+
+                        <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-3 py-2 min-w-0">
+                          <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                            <Calendar className="h-3 w-3 text-[#4F6BED] shrink-0" />
+                            <span>Start</span>
+                          </p>
+                          <p className="mt-0.5 font-semibold text-[#11156B] truncate" title={batch.schedule_summary || 'Flexible'}>
+                            {formatDate(batch.start_date)}
+                          </p>
+                        </div>
+
+                        <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-3 py-2 min-w-0">
+                          <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                            <Users className="h-3 w-3 text-[#4F6BED] shrink-0" />
+                            <span>Learners</span>
+                          </p>
+                          <p className="mt-0.5 font-semibold text-[#11156B]">
+                            {studentCount} <span className="font-normal text-slate-400">/ {batch.max_capacity}</span>
+                          </p>
+                        </div>
+
+                        <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-3 py-2 min-w-0">
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                            Sessions
+                          </p>
+                          <p className="mt-0.5 font-semibold text-[#11156B] truncate" title={batch.schedule_summary || 'Flexible'}>
+                            {batch.live_classes_count ?? 0} classes
+                          </p>
+                        </div>
+                      </div>
+
+                      <ProgressBar
+                        value={batch.course_completion_percent || 0}
+                        label="Session Completion"
+                        size="sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 border-t border-[#EDF1FE] bg-[#FAFBFD] px-5 py-3">
+                    <Link to={`${basePath}/batches/${batch.id}`} className="flex-1 min-w-0">
+                      <Button size="sm" variant="primary" className="w-full">
+                        <Eye className="h-3.5 w-3.5" /> View Details
+                      </Button>
                     </Link>
-                    <p className="text-xs font-mono text-[#4F6BED]">
-                      {batch.batch_code} · {batch.course?.category?.name || batch.course?.title}
-                    </p>
-                    {(batch.batch_modules?.length > 0 || batch.course?.title) && (
-                      <p
-                        className="text-[11px] font-medium text-slate-600 mt-0.5 line-clamp-1"
-                        title={batch.batch_modules?.length > 0 ? batch.batch_modules.map((m) => m.title).join(', ') : batch.course?.title}
-                      >
-                        Modules: {batch.batch_modules?.length > 0 ? batch.batch_modules.map((m) => m.title).join(', ') : batch.course?.title}
-                      </p>
+                    {isAdmin && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => openEditModal(batch)}
+                          aria-label={`Edit ${batch.name}`}
+                          title="Edit batch"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setDeleteTarget(batch)}
+                          aria-label={`Delete ${batch.name}`}
+                          title="Delete batch"
+                          className="text-rose-600 border-rose-200 hover:bg-rose-50 hover:border-rose-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
                     )}
                   </div>
-                  <Badge status={batch.status}>{batch.status}</Badge>
-                </div>
-
-                <div className="space-y-1.5 text-xs text-slate-600">
-                  <p className="flex items-center gap-1.5">
-                    <Building2 className="h-3.5 w-3.5 text-[#4F6BED]" />
-                    <span>{batch.participating_companies?.map((c) => c.company_name).join(', ') || batch.owner_company?.company_name}</span>
-                  </p>
-                  <p className="flex items-center gap-1.5">
-                    <Calendar className="h-3.5 w-3.5 text-[#4F6BED]" />
-                    <span>{formatDate(batch.start_date)} · {batch.schedule_summary || 'Flexible'}</span>
-                  </p>
-                  <p className="flex items-center gap-1.5">
-                    <Users className="h-3.5 w-3.5 text-[#4F6BED]" />
-                    <span>{batch.visible_students_count ?? batch.enrollments_count} / {batch.max_capacity} students · {batch.live_classes_count} sessions</span>
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    Trainers: <span className="font-semibold text-[#11156B]">{batch.trainers?.map((t) => t.name).join(', ') || 'Unassigned'}</span>
-                  </p>
-                </div>
-
-                <ProgressBar value={batch.course_completion_percent || 0} label="Session Completion" />
-              </div>
-
-              <div className="space-y-2 border-t border-[#EDF1FE] pt-3">
-                <Link to={`${basePath}/batches/${batch.id}`} className="block">
-                  <Button size="sm" variant="primary" className="w-full">
-                    <Eye className="h-3.5 w-3.5" /> Open Batch Details
-                  </Button>
-                </Link>
-                {isAdmin && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => openEditModal(batch)}
-                      className="w-full"
-                    >
-                      <Edit3 className="h-3.5 w-3.5" /> Edit
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setDeleteTarget(batch)}
-                      className="w-full text-rose-600 border-rose-200 hover:bg-rose-50 hover:border-rose-300"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" /> Delete
-                    </Button>
-                  </div>
-                )}
-              </div>
+                </Card>
+              );
+            })}
+          </div>
+          {filteredBatches.length > pageSize && (
+            <Card className="overflow-hidden">
+              <Pagination
+                currentPage={page}
+                totalItems={filteredBatches.length}
+                pageSize={pageSize}
+                onPageChange={setPage}
+              />
             </Card>
-          ))}
+          )}
         </div>
       )}
 
