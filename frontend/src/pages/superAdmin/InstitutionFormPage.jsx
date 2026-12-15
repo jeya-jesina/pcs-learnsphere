@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Building2, FileText, Save, School } from 'lucide-react';
+import { ArrowLeft, Building2, FileText, Image as ImageIcon, Save, School } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -27,6 +27,96 @@ const INITIAL_FORM = {
   college_name: '',
   id_proof: null,
 };
+
+const EMAIL_REGEX = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
+
+function validateEmail(value) {
+  const trimmed = String(value ?? '').trim();
+  if (!trimmed) {
+    return 'Email is required.';
+  }
+  if (/\s/.test(trimmed)) {
+    return 'Email address cannot contain spaces.';
+  }
+
+  const [localPart, domainPart] = trimmed.split('@');
+  if (
+    !localPart ||
+    !domainPart ||
+    localPart.startsWith('.') ||
+    localPart.endsWith('.') ||
+    localPart.includes('..') ||
+    domainPart.startsWith('-') ||
+    domainPart.endsWith('-') ||
+    domainPart.includes('..') ||
+    !EMAIL_REGEX.test(trimmed)
+  ) {
+    return 'Enter a valid email address (e.g. name@example.com).';
+  }
+
+  return '';
+}
+
+function normalizeIndianPhone(value) {
+  const trimmed = String(value ?? '').trim();
+  const withoutCountryCode = trimmed.startsWith('+91') ? trimmed.slice(3) : trimmed;
+  return withoutCountryCode.replace(/[\s-]/g, '');
+}
+
+function limitIndianPhoneDigits(value) {
+  const raw = String(value ?? '');
+  const leadingSpacesMatch = raw.match(/^\s*/);
+  const leadingSpaces = leadingSpacesMatch ? leadingSpacesMatch[0] : '';
+  const rest = raw.slice(leadingSpaces.length);
+
+  const hasCountryCode = rest.startsWith('+91');
+  const prefix = hasCountryCode ? '+91' : '';
+  const mobilePart = hasCountryCode ? rest.slice(3) : rest;
+
+  let digitCount = 0;
+  let limitedMobile = '';
+  for (const ch of mobilePart) {
+    if (/\d/.test(ch)) {
+      if (digitCount >= 10) continue;
+      digitCount += 1;
+    }
+    limitedMobile += ch;
+  }
+
+  return `${leadingSpaces}${prefix}${limitedMobile}`;
+}
+
+function validatePhone(value) {
+  const trimmed = String(value ?? '').trim();
+  if (!trimmed) {
+    return 'Phone number is required.';
+  }
+
+  if (/[^0-9+\s-]/.test(trimmed)) {
+    return 'Phone number can only contain digits, spaces, hyphens, and an optional +91 prefix.';
+  }
+
+  if (trimmed.includes('+')) {
+    if (!trimmed.startsWith('+91') || trimmed.slice(3).includes('+')) {
+      return 'Only Indian mobile numbers with an optional +91 prefix are supported.';
+    }
+  }
+
+  const normalized = normalizeIndianPhone(trimmed);
+  if (normalized.length !== 10) {
+    return 'Phone number must contain exactly 10 mobile digits.';
+  }
+
+  if (!/^[6-9]\d{9}$/.test(normalized)) {
+    return 'Indian mobile number must start with 6, 7, 8, or 9.';
+  }
+
+  return '';
+}
+
+function findInstitutionById(data, institutionId) {
+  return (data.institutions || []).find((i) => String(i.id) === String(institutionId)) || null;
+}
 
 function buildEditForm(item) {
   const isCollege = item.institution_type === 'college_management';
@@ -60,9 +150,22 @@ export function InstitutionFormPage() {
     ...INITIAL_FORM,
     institution_type: initialType,
   }));
+  const [emailError, setEmailError] = useState('');
+  const [phoneError, setPhoneError] = useState('');
   const [loading, setLoading] = useState(isEdit);
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
+
+  const applyLoadedInstitution = (target) => {
+    if (!target) {
+      setError('Institution or College Management record not found.');
+      return;
+    }
+    setEditingItem(target);
+    setForm(buildEditForm(target));
+    setEmailError('');
+    setPhoneError('');
+  };
 
   const loadInstitution = () => {
     if (!isEdit) return;
@@ -70,15 +173,7 @@ export function InstitutionFormPage() {
     setError(null);
     api
       .get('/super-admin/institutions')
-      .then(({ data }) => {
-        const target = (data.institutions || []).find((i) => String(i.id) === String(institutionId));
-        if (!target) {
-          setError('Institution or College Management record not found.');
-          return;
-        }
-        setEditingItem(target);
-        setForm(buildEditForm(target));
-      })
+      .then(({ data }) => applyLoadedInstitution(findInstitutionById(data, institutionId)))
       .catch((err) => {
         const msg = getApiErrorMessage(err, 'Failed to load record.');
         setError(msg);
@@ -94,13 +189,7 @@ export function InstitutionFormPage() {
       .get('/super-admin/institutions')
       .then(({ data }) => {
         if (!active) return;
-        const target = (data.institutions || []).find((i) => String(i.id) === String(institutionId));
-        if (!target) {
-          setError('Institution or College Management record not found.');
-          return;
-        }
-        setEditingItem(target);
-        setForm(buildEditForm(target));
+        applyLoadedInstitution(findInstitutionById(data, institutionId));
       })
       .catch((err) => {
         if (!active) return;
@@ -121,16 +210,64 @@ export function InstitutionFormPage() {
       ...INITIAL_FORM,
       institution_type: nextType,
     });
+    setEmailError('');
+    setPhoneError('');
+  };
+
+  const handleEmailChange = (e) => {
+    const nextEmail = e.target.value;
+    setForm((prev) => ({ ...prev, contact_email: nextEmail }));
+    setEmailError(validateEmail(nextEmail));
+  };
+
+  const handleEmailBlur = () => {
+    const trimmedEmail = form.contact_email.trim();
+    setForm((prev) => ({ ...prev, contact_email: trimmedEmail }));
+    setEmailError(validateEmail(trimmedEmail));
+  };
+
+  const handlePhoneChange = (e) => {
+    const nextPhone = limitIndianPhoneDigits(e.target.value);
+    setForm((prev) => ({ ...prev, phone: nextPhone }));
+    setPhoneError(validatePhone(nextPhone));
+  };
+
+  const handlePhoneBlur = () => {
+    const trimmedPhone = form.phone.trim();
+    setForm((prev) => ({ ...prev, phone: trimmedPhone }));
+    setPhoneError(validatePhone(trimmedPhone));
   };
 
   const handleSave = async (e) => {
     e.preventDefault();
+
+    const trimmedEmail = form.contact_email.trim();
+    const trimmedPhone = form.phone.trim();
+    const nextEmailError = validateEmail(trimmedEmail);
+    const nextPhoneError = validatePhone(trimmedPhone);
+
+    setForm((prev) => ({
+      ...prev,
+      contact_email: trimmedEmail,
+      phone: trimmedPhone,
+    }));
+    setEmailError(nextEmailError);
+    setPhoneError(nextPhoneError);
+
+    if (nextEmailError || nextPhoneError) {
+      return;
+    }
+
+    if (!e.currentTarget.reportValidity()) {
+      return;
+    }
+
     setSaving(true);
     try {
       const fd = new FormData();
       fd.append('institution_type', form.institution_type);
-      fd.append('contact_email', form.contact_email);
-      fd.append('phone', form.phone);
+      fd.append('contact_email', trimmedEmail);
+      fd.append('phone', trimmedPhone);
 
       if (form.institution_type === 'institution') {
         const activeRegMeta = REGISTRATION_TYPES[form.registration_type] || REGISTRATION_TYPES.gst;
@@ -192,6 +329,35 @@ export function InstitutionFormPage() {
     ? `Edit ${isCollege ? 'College Management' : 'Institution'}`
     : 'Add Institution / College Management';
 
+  const emailFieldProps = {
+    label: 'Email',
+    type: 'email',
+    autoComplete: 'email',
+    placeholder: isCollege ? 'hod@college.edu.in' : 'contact@company.com',
+    value: form.contact_email,
+    onChange: handleEmailChange,
+    onBlur: handleEmailBlur,
+    error: emailError,
+    'aria-invalid': Boolean(emailError),
+    className: 'h-11',
+    required: true,
+  };
+
+  const phoneFieldProps = {
+    label: 'Phone Number',
+    type: 'tel',
+    inputMode: 'tel',
+    autoComplete: 'tel',
+    placeholder: isCollege ? '+91 94430 55667' : '+91 98400 12345',
+    value: form.phone,
+    onChange: handlePhoneChange,
+    onBlur: handlePhoneBlur,
+    error: phoneError,
+    'aria-invalid': Boolean(phoneError),
+    className: 'h-11',
+    required: true,
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -215,13 +381,13 @@ export function InstitutionFormPage() {
         }
       />
 
-      <form onSubmit={handleSave} className="space-y-6">
+      <form onSubmit={handleSave} noValidate className="space-y-6">
         <Card className="p-6 space-y-5">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 border-b border-[#E2E7FB] pb-4">
             {isCollege ? (
-              <School className="h-5 w-5 text-[#2638A8]" />
+              <School className="h-5 w-5 shrink-0 text-[#2638A8]" />
             ) : (
-              <Building2 className="h-5 w-5 text-[#2638A8]" />
+              <Building2 className="h-5 w-5 shrink-0 text-[#2638A8]" />
             )}
             <div>
               <h2 className="font-display text-base font-bold text-[#11156B]">Organization Type & Details</h2>
@@ -231,27 +397,123 @@ export function InstitutionFormPage() {
             </div>
           </div>
 
-          <div className="max-w-md">
+          {/* <div className="grid grid-cols-1 md:grid-cols-2 items-start gap-5">
             <Select
               label="Select Type"
               value={form.institution_type}
               onChange={(e) => handleTypeChange(e.target.value)}
               disabled={isEdit}
+              className="h-11"
               required
             >
               <option value="institution">Institution</option>
               <option value="college_management">College Management</option>
             </Select>
-          </div>
+          </div> */}
+
+<div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+  {/* Institution Card */}
+  <button
+    type="button"
+    disabled={isEdit}
+    onClick={() => handleTypeChange('institution')}
+    className={`relative flex items-start gap-4 rounded-xl border-2 p-5 text-left transition-all duration-200 ${
+      form.institution_type === 'institution'
+        ? 'border-[#2638A8] bg-[#EEF2FF] shadow-sm'
+        : 'border-slate-200 bg-white hover:border-[#A5B4FC] hover:bg-[#F8FAFF]'
+    } ${isEdit ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+  >
+    <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${
+      form.institution_type === 'institution'
+        ? 'bg-[#2638A8] text-white'
+        : 'bg-slate-100 text-slate-500'
+    }`}>
+      <Building2 className="h-6 w-6" />
+    </div>
+
+    <div className="flex-1">
+      <h3 className={`text-sm font-bold ${
+        form.institution_type === 'institution'
+          ? 'text-[#11156B]'
+          : 'text-slate-700'
+      }`}>
+        Institution
+      </h3>
+      <p className="mt-1 text-xs leading-5 text-slate-500">
+        Register an institution or company as an organization.
+      </p>
+      <span className={`mt-3 inline-block rounded-full px-2.5 py-1 text-[10px] font-semibold ${
+        form.institution_type === 'institution'
+          ? 'bg-[#DDE5FF] text-[#2638A8]'
+          : 'bg-slate-100 text-slate-500'
+      }`}>
+        {form.institution_type === 'institution' ? 'Selected' : 'Select Type'}
+      </span>
+    </div>
+
+    {form.institution_type === 'institution' && (
+      <div className="absolute right-3 top-3 h-5 w-5 rounded-full bg-[#2638A8] text-center text-xs leading-5 text-white">
+        ✓
+      </div>
+    )}
+  </button>
+
+  {/* College Management Card */}
+  <button
+    type="button"
+    disabled={isEdit}
+    onClick={() => handleTypeChange('college_management')}
+    className={`relative flex items-start gap-4 rounded-xl border-2 p-5 text-left transition-all duration-200 ${
+      form.institution_type === 'college_management'
+        ? 'border-[#2638A8] bg-[#EEF2FF] shadow-sm'
+        : 'border-slate-200 bg-white hover:border-[#A5B4FC] hover:bg-[#F8FAFF]'
+    } ${isEdit ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+  >
+    <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${
+      form.institution_type === 'college_management'
+        ? 'bg-[#2638A8] text-white'
+        : 'bg-slate-100 text-slate-500'
+    }`}>
+      <School className="h-6 w-6" />
+    </div>
+
+    <div className="flex-1">
+      <h3 className={`text-sm font-bold ${
+        form.institution_type === 'college_management'
+          ? 'text-[#11156B]'
+          : 'text-slate-700'
+      }`}>
+        College Management
+      </h3>
+      <p className="mt-1 text-xs leading-5 text-slate-500">
+        Register a college management organization.
+      </p>
+      <span className={`mt-3 inline-block rounded-full px-2.5 py-1 text-[10px] font-semibold ${
+        form.institution_type === 'college_management'
+          ? 'bg-[#DDE5FF] text-[#2638A8]'
+          : 'bg-slate-100 text-slate-500'
+      }`}>
+        {form.institution_type === 'college_management' ? 'Selected' : 'Select Type'}
+      </span>
+    </div>
+
+    {form.institution_type === 'college_management' && (
+      <div className="absolute right-3 top-3 h-5 w-5 rounded-full bg-[#2638A8] text-center text-xs leading-5 text-white">
+        ✓
+      </div>
+    )}
+  </button>
+</div>
 
           {!isCollege ? (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-2 items-start gap-5">
                 <Input
                   label="Company Name"
                   placeholder="e.g. Acme Learning Pvt Ltd"
                   value={form.company_name}
                   onChange={(e) => setForm((prev) => ({ ...prev, company_name: e.target.value }))}
+                  className="h-11"
                   required
                 />
                 <Input
@@ -259,27 +521,16 @@ export function InstitutionFormPage() {
                   placeholder="e.g. Karthik Rajan"
                   value={form.name}
                   onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
+                  className="h-11"
                   required
                 />
-                <Input
-                  label="Email"
-                  type="email"
-                  placeholder="contact@company.com"
-                  value={form.contact_email}
-                  onChange={(e) => setForm((prev) => ({ ...prev, contact_email: e.target.value }))}
-                  required
-                />
-                <Input
-                  label="Phone Number"
-                  placeholder="+91 98400 12345"
-                  value={form.phone}
-                  onChange={(e) => setForm((prev) => ({ ...prev, phone: e.target.value }))}
-                  required
-                />
+                <Input {...emailFieldProps} />
+                <Input {...phoneFieldProps} />
                 <Select
                   label="Business ID Type"
                   value={form.registration_type}
                   onChange={(e) => setForm((prev) => ({ ...prev, registration_type: e.target.value }))}
+                  className="h-11"
                   required
                 >
                   <option value="gst">GST Number</option>
@@ -291,35 +542,40 @@ export function InstitutionFormPage() {
                   placeholder={activeRegMeta.placeholder}
                   value={form[activeRegMeta.field]}
                   onChange={(e) => setForm((prev) => ({ ...prev, [activeRegMeta.field]: e.target.value }))}
+                  className="h-11"
                   required
                 />
               </div>
 
-              <div className="rounded-xl border border-[#E2E7FB] bg-[#F8FAFF]/60 p-4">
-                <label className="block text-xs font-semibold text-[#11156B] mb-2">
-                  Logo Image (Optional)
-                </label>
+              <div className="rounded-xl border border-[#E2E7FB] bg-[#F8FAFF]/60 p-4 space-y-2">
+                <div className="flex items-center gap-2">
+                  <ImageIcon className="h-4 w-4 shrink-0 text-[#2638A8]" />
+                  <label className="text-sm font-medium text-[#171A35]">
+                    Logo Image <span className="text-xs font-normal text-slate-500">(Optional)</span>
+                  </label>
+                </div>
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/svg+xml"
                   onChange={(e) => setForm((prev) => ({ ...prev, logo_image: e.target.files?.[0] || null }))}
-                  className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#EEF2FF] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#2638A8] hover:file:bg-[#E2E7FB]"
+                  className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#EEF2FF] file:px-3 file:py-2 file:text-xs file:font-semibold file:text-[#2638A8] hover:file:bg-[#E2E7FB] cursor-pointer"
                 />
                 {form.logo_image && (
-                  <p className="mt-1.5 text-[11px] font-medium text-emerald-700 truncate">
+                  <p className="text-xs font-medium text-emerald-700 truncate">
                     Selected: {form.logo_image.name}
                   </p>
                 )}
               </div>
-            </div>
+            </>
           ) : (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-2 items-start gap-5">
                 <Input
                   label="College Name"
                   placeholder="e.g. Anna University, Chennai"
                   value={form.college_name}
                   onChange={(e) => setForm((prev) => ({ ...prev, college_name: e.target.value }))}
+                  className="h-11"
                   required
                 />
                 <Input
@@ -327,30 +583,23 @@ export function InstitutionFormPage() {
                   placeholder="e.g. Dr. Meenakshi Sundaram"
                   value={form.contact_person}
                   onChange={(e) => setForm((prev) => ({ ...prev, contact_person: e.target.value }))}
+                  className="h-11"
                   required
                 />
-                <Input
-                  label="Email"
-                  type="email"
-                  placeholder="hod@college.edu.in"
-                  value={form.contact_email}
-                  onChange={(e) => setForm((prev) => ({ ...prev, contact_email: e.target.value }))}
-                  required
-                />
-                <Input
-                  label="Phone Number"
-                  placeholder="+91 94430 55667"
-                  value={form.phone}
-                  onChange={(e) => setForm((prev) => ({ ...prev, phone: e.target.value }))}
-                  required
-                />
+                <Input {...emailFieldProps} />
+                <Input {...phoneFieldProps} />
               </div>
 
-              <div className="rounded-xl border border-[#E2E7FB] bg-[#F8FAFF]/60 p-4">
-                <div className="flex items-center gap-2 mb-2">
-                  <FileText className="h-4 w-4 text-[#2638A8]" />
-                  <label className="text-xs font-semibold text-[#11156B]">
-                    College Work ID Proof {!isEdit && <span className="text-rose-600">*</span>}
+              <div className="rounded-xl border border-[#E2E7FB] bg-[#F8FAFF]/60 p-4 space-y-2">
+                <div className="flex items-center gap-2">
+                  <FileText className="h-4 w-4 shrink-0 text-[#2638A8]" />
+                  <label className="text-sm font-medium text-[#171A35]">
+                    College Work ID Proof{' '}
+                    {!isEdit && (
+                      <span className="text-rose-600" aria-hidden="true">
+                        *
+                      </span>
+                    )}
                   </label>
                 </div>
                 <input
@@ -358,22 +607,22 @@ export function InstitutionFormPage() {
                   accept=".pdf,.png,.jpg,.jpeg,.doc,.docx"
                   onChange={(e) => setForm((prev) => ({ ...prev, id_proof: e.target.files?.[0] || null }))}
                   required={!isEdit}
-                  className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#EEF2FF] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#2638A8] hover:file:bg-[#E2E7FB]"
+                  className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#EEF2FF] file:px-3 file:py-2 file:text-xs file:font-semibold file:text-[#2638A8] hover:file:bg-[#E2E7FB] cursor-pointer"
                 />
                 {form.id_proof ? (
-                  <p className="mt-1.5 text-[11px] font-medium text-emerald-700 truncate">
+                  <p className="text-xs font-medium text-emerald-700 truncate">
                     Selected: {form.id_proof.name}
                   </p>
                 ) : editingItem?.id_proof_name ? (
-                  <p className="mt-1.5 text-[11px] text-slate-500 truncate">
+                  <p className="text-xs text-slate-500 truncate">
                     Current file: {editingItem.id_proof_name}
                   </p>
                 ) : null}
-                <p className="mt-1.5 text-[11px] text-slate-500">
+                <p className="text-xs text-slate-500">
                   Upload staff/faculty ID card or authorization letter (PDF, JPG, PNG, DOC, DOCX up to 10 MB).
                 </p>
               </div>
-            </div>
+            </>
           )}
         </Card>
 
