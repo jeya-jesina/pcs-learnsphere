@@ -484,7 +484,7 @@ export function CourseCreatePage() {
         <div className="flex items-center gap-2">
           <FolderPlus className="h-5 w-5 text-[#2638A8]" />
           <div>
-            <h2 className="font-display text-base font-bold text-[#11156B]">Course Categories</h2>
+            <h2 className="font-display text-base font-bold text-[#11156B]">Courses</h2>
             <p className="text-xs text-slate-500">
               Add a new course category or manage existing categories before creating a course.
             </p>
@@ -494,7 +494,7 @@ export function CourseCreatePage() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
           <form onSubmit={handleAddCategory} className="space-y-3 rounded-xl bg-[#F6F8FC] p-4 border border-[#E2E7FB]">
             <Input
-              label="Category Name"
+              label="Course Name"
               placeholder="e.g. Full-Stack Development"
               value={newCat.name}
               onChange={(e) => setNewCat((prev) => ({ ...prev, name: e.target.value }))}
@@ -507,7 +507,7 @@ export function CourseCreatePage() {
               onChange={(e) => setNewCat((prev) => ({ ...prev, description: e.target.value }))}
             />
             <Button type="submit" size="sm" loading={addingCat}>
-              <Plus className="h-4 w-4" /> Add Category
+              <Plus className="h-4 w-4" /> Add Course
             </Button>
           </form>
 
@@ -558,7 +558,7 @@ export function CourseCreatePage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
             <div className="space-y-1.5">
               <label className="block text-sm font-medium text-[#171A35]">
-                Course / Module Names <span className="text-rose-600" aria-hidden="true">*</span>
+                Module Names <span className="text-rose-600" aria-hidden="true">*</span>
               </label>
               <div className="rounded-xl border border-[#d8dff8] bg-white p-2 focus-within:border-[#4F6BED] focus-within:ring-2 focus-within:ring-[#4F6BED]/20 space-y-2">
                 {form.modules.length > 0 && (
@@ -629,7 +629,7 @@ export function CourseCreatePage() {
               </p>
             </div>
 
-            <Select label="Category" value={form.category_id} onChange={(e) => setForm({ ...form, category_id: e.target.value })} required>
+            <Select label="Courses" value={form.category_id} onChange={(e) => setForm({ ...form, category_id: e.target.value })} required>
               {categories.length === 0 ? (
                 <option value="">Add a category above first</option>
               ) : (
@@ -639,7 +639,7 @@ export function CourseCreatePage() {
           </div>
 
           <Textarea
-            label="Course Description"
+            label="Module Description"
             rows={3}
             value={form.description}
             onChange={(e) => setForm({ ...form, description: e.target.value })}
@@ -658,7 +658,7 @@ export function CourseCreatePage() {
                 setForm({ ...form, total_days: e.target.value });
               }}
             />
-            <div>
+            {/* <div>
               <label className="block text-xs font-medium text-[#171A35] mb-1">Course Thumbnail (Optional)</label>
               <input
                 type="file"
@@ -666,7 +666,7 @@ export function CourseCreatePage() {
                 onChange={(e) => setForm({ ...form, thumbnail: e.target.files?.[0] || null })}
                 className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#EEF2FF] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#2638A8] hover:file:bg-[#E2E7FB]"
               />
-            </div>
+            </div> */}
           </div>
         </Card>
 

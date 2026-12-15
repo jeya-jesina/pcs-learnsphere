@@ -127,7 +127,7 @@ export function CourseManagementPage() {
     <div className="space-y-6">
       <PageHeader
         breadcrumbs={[{ label: 'Dashboard', to: '/' }, { label: canCreateCourse ? 'Course Management' : 'Course Catalog' }]}
-        title={canCreateCourse ? 'Course & Curriculum Management' : user?.role === 'organization' ? 'Platform Course Catalog' : 'Assigned Courses'}
+        title={canCreateCourse ? 'Course Management' : user?.role === 'organization' ? 'Platform Course Catalog' : 'Assigned Courses'}
         subtitle={
           canCreateCourse
             ? 'Create courses with multiple modules, select a category, and auto-split Excel/CSV daily lesson plans.'
@@ -204,7 +204,7 @@ export function CourseManagementPage() {
             )}
           </div>
           <Select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
-            <option value="">All Categories</option>
+            <option value="">All Courses</option>
             {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </Select>
         </div>
