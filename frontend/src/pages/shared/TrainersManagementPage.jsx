@@ -18,13 +18,6 @@ import api from '../../services/api';
 import { getApiErrorMessage } from '../../utils/formatters';
 import { TRAINER_DOCUMENT_FIELDS } from '../../utils/trainerDocuments';
 
-const SHORT_DOC_LABELS = {
-  resume: 'Resume',
-  aadhaar_card: 'Aadhaar',
-  pan_card: 'PAN',
-  course_certificate: 'Certificate',
-};
-
 function formatEmploymentType(type) {
   if (type === 'part_time') return 'Part-Time';
   if (type === 'full_time') return 'Full-Time';
@@ -260,7 +253,6 @@ export function TrainersManagementPage() {
                     <td className="px-4 py-3">
                       <p className="font-bold text-[#11156B]">{t.name}</p>
                       <p className="font-mono text-[11px] text-[#2638A8]">{t.user_code}</p>
-                      <p className="text-[11px] text-slate-500">{t.email} {t.phone ? `· ${t.phone}` : ''}</p>
                     </td>
                     <td className="px-4 py-3">
                       <Badge tone={t.employment_type === 'part_time' ? 'warning' : 'blue'}>
@@ -277,43 +269,23 @@ export function TrainersManagementPage() {
                           return <span className="text-slate-400">Not uploaded</span>;
                         }
                         const countLabel = `${uploadedDocs.length} / ${TRAINER_DOCUMENT_FIELDS.length} Docs`;
+                        if (isSuperAdmin) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => openDocument(t, uploadedDocs[0])}
+                              className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF2FF] px-3 py-1 text-[11px] font-semibold text-[#2638A8] whitespace-nowrap transition-colors hover:bg-[#DFE6FF] cursor-pointer"
+                            >
+                              <FileText className="h-3.5 w-3.5 shrink-0" />
+                              <span>{countLabel}</span>
+                            </button>
+                          );
+                        }
                         return (
-                          <div className="min-w-[165px]">
-                            {isSuperAdmin ? (
-                              <button
-                                type="button"
-                                onClick={() => openDocument(t, uploadedDocs[0])}
-                                className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-semibold text-[#2638A8] transition-colors hover:bg-[#DFE6FF] cursor-pointer"
-                              >
-                                <FileText className="h-3 w-3 shrink-0" />
-                                <span>{countLabel}</span>
-                              </button>
-                            ) : (
-                              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-semibold text-[#2638A8]">
-                                <FileText className="h-3 w-3 shrink-0" />
-                                <span>{countLabel}</span>
-                              </span>
-                            )}
-                            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500">
-                              {uploadedDocs.map((doc, idx) => (
-                                <span key={doc.key} className="inline-flex items-center gap-1.5">
-                                  {idx > 0 && <span className="text-slate-300" aria-hidden="true">·</span>}
-                                  {isSuperAdmin ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => openDocument(t, doc)}
-                                      title={`View ${doc.label}${t[doc.nameKey] ? ` (${t[doc.nameKey]})` : ''}`}
-                                      className="font-medium text-slate-600 transition-colors hover:text-[#2638A8] hover:underline cursor-pointer"
-                                    >
-                                      {SHORT_DOC_LABELS[doc.key] || doc.label}
-                                    </button>
-                                  ) : (
-                                    <span>{SHORT_DOC_LABELS[doc.key] || doc.label}</span>
-                                  )}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF2FF] px-3 py-1 text-[11px] font-semibold text-[#2638A8] whitespace-nowrap">
+                            <FileText className="h-3.5 w-3.5 shrink-0" />
+                            <span>{countLabel}</span>
+                          </span>
                         );
                       })()}
                     </td>
