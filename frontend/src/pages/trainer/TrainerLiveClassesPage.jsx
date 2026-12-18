@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, ClipboardCheck, Clock, ExternalLink, Eye, Lock, Video } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, ClipboardCheck, Clock, ExternalLink, Lock, Video } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -340,7 +340,7 @@ export function TrainerLiveClassesPage() {
                     <div className="flex flex-wrap gap-1.5">
                       {cls.batch_notes.map((n) => (
                         <Button key={n.id} size="sm" variant="outline" onClick={() => openViewOnlyNote(n)}>
-                          <Eye className="h-3 w-3" /> {n.title}
+                          <ArrowUpRight className="h-3 w-3" /> {n.title}
                         </Button>
                       ))}
                     </div>

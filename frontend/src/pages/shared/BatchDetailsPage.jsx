@@ -2,13 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
+  ArrowUpRight,
   BookOpen,
   Calendar,
   CheckCircle2,
   Clock,
   Edit3,
   ExternalLink,
-  Eye,
   Layers,
   Mail,
   Phone,
@@ -988,11 +988,11 @@ export function BatchDetailsPage() {
                           {student.id ? (
                             <Link
                               to={`${basePath}/students/${student.id}`}
-                              title="View Student Details"
                               aria-label={`View details for ${student.name || 'student'}`}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#d7defa] bg-white text-[#2638A8] transition-all duration-150 hover:border-[#4F6BED] hover:bg-[#F5F7FF] hover:text-[#11156B]"
+                              className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#d7defa] bg-white px-2.5 text-xs font-semibold text-[#2638A8] transition-all duration-150 hover:border-[#4F6BED] hover:bg-[#F5F7FF] hover:text-[#11156B]"
                             >
-                              <Eye className="h-4 w-4" />
+                              <ArrowUpRight className="h-3.5 w-3.5" />
+                              <span>View</span>
                             </Link>
                           ) : (
                             <span className="text-slate-400">—</span>

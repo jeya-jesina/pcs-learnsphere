@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarOff, Clock, ExternalLink, Eye, Lock, Plus, RefreshCw, Video } from 'lucide-react';
+import { ArrowUpRight, CalendarOff, Clock, ExternalLink, Lock, Plus, RefreshCw, Video } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -310,7 +310,7 @@ export function StudentLiveClassesPage() {
                           variant="outline"
                           onClick={() => n.has_file ? openViewOnlyNote(n) : setDocViewer({ title: n.title, mime: 'text/plain', textContent: n.content || 'No additional notes.', url: null })}
                         >
-                          <Eye className="h-3 w-3" /> {n.title}
+                          <ArrowUpRight className="h-3 w-3" /> {n.title}
                         </Button>
                       ))}
                     </div>

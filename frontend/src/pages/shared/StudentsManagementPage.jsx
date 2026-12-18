@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Download, Eye, GraduationCap, MailWarning, Plus, RefreshCw, Search, Upload } from 'lucide-react';
+import { ArrowUpRight, Download, GraduationCap, MailWarning, Plus, RefreshCw, Search, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
 import { Badge } from '../../components/ui/Badge';
@@ -468,12 +468,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EDF1FE]">
-                  {paged.map((s, idx) => {
-                    const tooltipPosClass =
-                      idx >= paged.length - 1 && paged.length > 1
-                        ? 'bottom-full mb-1.5'
-                        : 'top-full mt-1.5';
-                    return (
+                  {paged.map((s) => (
                     <tr key={s.id} className="hover:bg-[#F8FAFF]">
                       <td className="px-4 py-3.5">
                         <p className="font-bold text-[#11156B]">{s.name}</p>
@@ -491,26 +486,17 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
                         <Badge status={s.status}>{s.status}</Badge>
                       </td>
                       <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                        <div className="relative inline-flex justify-end">
-                          <Link
-                            to={`${basePath}/students/${s.id}`}
-                            title="View Details"
-                            aria-label={`View details for ${s.name}`}
-                            className="peer inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#d7defa] bg-white text-[#2638A8] transition-all duration-150 hover:border-[#4F6BED] hover:bg-[#F5F7FF] hover:text-[#11156B] focus:outline-none focus:ring-2 focus:ring-[#4F6BED]/40"
-                          >
-                            <Eye className="h-4 w-4" />
-                          </Link>
-                          <span
-                            role="tooltip"
-                            className={`pointer-events-none absolute right-0 ${tooltipPosClass} z-20 whitespace-nowrap rounded-md bg-[#11156B] px-2 py-1 text-[11px] font-medium text-white opacity-0 shadow-sm transition-opacity duration-150 peer-hover:opacity-100 peer-focus-visible:opacity-100`}
-                          >
-                            View Details
-                          </span>
-                        </div>
+                        <Link
+                          to={`${basePath}/students/${s.id}`}
+                          aria-label={`View details for ${s.name}`}
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#d7defa] bg-white px-2.5 text-xs font-semibold text-[#2638A8] transition-all duration-150 hover:border-[#4F6BED] hover:bg-[#F5F7FF] hover:text-[#11156B] focus:outline-none focus:ring-2 focus:ring-[#4F6BED]/40"
+                        >
+                          <ArrowUpRight className="h-3.5 w-3.5" />
+                          <span>View</span>
+                        </Link>
                       </td>
                     </tr>
-                    );
-                  })}
+                  ))}
                 </tbody>
               </table>
             </div>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Edit3, Eye, GraduationCap, KeyRound, MailWarning, Plus, RefreshCw, Search } from 'lucide-react';
+import { ArrowUpRight, Edit3, GraduationCap, KeyRound, MailWarning, Plus, RefreshCw, Search } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -357,7 +357,7 @@ export function OrganizationStudentsPage({ initialMode = 'list' }) {
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                           <Link to={`/organization/students/${s.id}`}>
-                            <Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> Details</Button>
+                            <Button size="sm" variant="outline"><ArrowUpRight className="h-3.5 w-3.5" /> Details</Button>
                           </Link>
                           <Button size="sm" variant="outline" onClick={() => openEdit(s)}>
                             <Edit3 className="h-3.5 w-3.5" /> Edit

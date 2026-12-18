@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BarChart3, Eye, MessageSquare, Pin, Reply, Search, Send, Smile, Trash2, Users } from 'lucide-react';
+import { ArrowUpRight, BarChart3, MessageSquare, Pin, Reply, Search, Send, Smile, Trash2, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { PollComposer, PollMessageCard } from '../../components/chat/PollCard';
 import { Badge } from '../../components/ui/Badge';
@@ -362,7 +362,7 @@ export function CourseDiscussionsPage() {
                       {msg.has_attachment && (
                         <div>
                           <Button size="sm" variant="outline" onClick={() => openViewOnlyAttachment(msg)}>
-                            <Eye className="h-3.5 w-3.5" /> View {msg.attachment_name || 'Summary Document'} (View Only)
+                            <ArrowUpRight className="h-3.5 w-3.5" /> View {msg.attachment_name || 'Summary Document'} (View Only)
                           </Button>
                         </div>
                       )}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Building2, CheckCircle2, Eye, FileCheck2, MailWarning, Plus, RefreshCw, Search, ShieldAlert, XCircle } from 'lucide-react';
+import { ArrowUpRight, Building2, CheckCircle2, FileCheck2, MailWarning, Plus, RefreshCw, Search, ShieldAlert, XCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -329,7 +329,7 @@ export function CompaniesPage() {
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   {app.has_proof_document && (
                     <Button size="sm" variant="outline" onClick={() => openProofDocument(app)}>
-                      <Eye className="h-3.5 w-3.5" /> View Proof Document
+                      <ArrowUpRight className="h-3.5 w-3.5" /> View Proof Document
                     </Button>
                   )}
                   {app.status === 'pending' && (

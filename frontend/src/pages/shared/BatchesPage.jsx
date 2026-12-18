@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BookOpen, Calendar, Eye, Layers, Plus, RotateCcw, Search, UserCheck, UserPlus, Users } from 'lucide-react';
+import { ArrowUpRight, BookOpen, Calendar, Layers, Plus, RotateCcw, Search, UserCheck, UserPlus, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -482,7 +482,7 @@ export function BatchesPage() {
                   <div className="border-t border-[#EDF1FE] bg-[#FAFBFD] px-5 py-3">
                     <Link to={`${basePath}/batches/${batch.id}`} className="block">
                       <Button size="sm" variant="primary" className="w-full">
-                        <Eye className="h-3.5 w-3.5" /> View Details
+                        <ArrowUpRight className="h-3.5 w-3.5" /> View Details
                       </Button>
                     </Link>
                   </div>

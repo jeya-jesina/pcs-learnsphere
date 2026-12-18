@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Download, Eye, FileText, Loader2, MailWarning, Plus, RefreshCw, Search, UserCheck } from 'lucide-react';
+import { ArrowUpRight, Download, FileText, Loader2, MailWarning, Plus, RefreshCw, Search, UserCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -240,12 +240,7 @@ export function TrainersManagementPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDF1FE]">
-                {paged.map((t, idx) => {
-                  const tooltipPosClass =
-                    idx >= paged.length - 1 && paged.length > 1
-                      ? 'bottom-full mb-1.5'
-                      : 'top-full mt-1.5';
-                  return (
+                {paged.map((t) => (
                   <tr key={t.id} className="hover:bg-[#F8FAFF]">
                     <td className="px-4 py-3 whitespace-nowrap">
                       <p className="font-bold text-[#11156B]">{t.name}</p>
@@ -297,26 +292,17 @@ export function TrainersManagementPage() {
                       )}
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <div className="relative inline-flex justify-end">
-                        <Link
-                          to={`${basePath}/trainers/${t.id}`}
-                          title="View Details"
-                          aria-label={`View details for ${t.name}`}
-                          className="peer inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#d7defa] bg-white text-[#2638A8] transition-all duration-150 hover:border-[#4F6BED] hover:bg-[#F5F7FF] hover:text-[#11156B] focus:outline-none focus:ring-2 focus:ring-[#4F6BED]/40"
-                        >
-                          <Eye className="h-4 w-4" />
-                        </Link>
-                        <span
-                          role="tooltip"
-                          className={`pointer-events-none absolute right-0 ${tooltipPosClass} z-30 whitespace-nowrap rounded-lg bg-[#11156B] px-2.5 py-1 text-[11px] font-semibold text-white opacity-0 shadow-md transition-opacity duration-150 peer-hover:opacity-100 peer-focus-visible:opacity-100`}
-                        >
-                          View Details
-                        </span>
-                      </div>
+                      <Link
+                        to={`${basePath}/trainers/${t.id}`}
+                        aria-label={`View details for ${t.name}`}
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#d7defa] bg-white px-2.5 text-xs font-semibold text-[#2638A8] transition-all duration-150 hover:border-[#4F6BED] hover:bg-[#F5F7FF] hover:text-[#11156B] focus:outline-none focus:ring-2 focus:ring-[#4F6BED]/40"
+                      >
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                        <span>View</span>
+                      </Link>
                     </td>
                   </tr>
-                  );
-                })}
+                ))}
               </tbody>
             </table>
           </div>
