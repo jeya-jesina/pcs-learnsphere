@@ -270,6 +270,7 @@ export function OrganizationDashboard() {
         cardTo="/organization/courses"
         className={isActive('outcomes_chart') ? 'lg:col-span-7' : 'lg:col-span-12'}
         heightClass="h-64"
+        inlineDataView
         datasets={[
           {
             key: 'courses',
@@ -308,6 +309,7 @@ export function OrganizationDashboard() {
         defaultDesign="donut"
         className={isActive('enrollment_chart') ? 'lg:col-span-5' : 'lg:col-span-12'}
         heightClass="h-64"
+        inlineDataView
         datasets={[
           {
             key: 'enrollment_status',
@@ -338,6 +340,7 @@ export function OrganizationDashboard() {
         defaultDesign="area"
         className={isActive('governance') ? 'lg:col-span-8' : 'lg:col-span-12'}
         heightClass="h-64"
+        inlineDataView
         datasets={[
           {
             key: 'monthly_trend',
@@ -511,8 +514,8 @@ export function OrganizationDashboard() {
     <div className="space-y-6">
       <PageHeader
         breadcrumbs={[{ label: 'Organization Dashboard' }]}
-        title={`${company?.company_name || 'Organization'}${company?.organization_label ? ` (${company.organization_label})` : ''} — Learning Workspace`}
-        subtitle="Manage your Organization Students, view Super Admin assigned Batches, track attendance and progress, and deliver certificates."
+        title={company?.company_name || 'Organization Dashboard'}
+        subtitle="Track students, batches, attendance, and certificates."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <DashboardCommandToggles
@@ -526,13 +529,13 @@ export function OrganizationDashboard() {
             <Link to="/organization/batches">
               <Button size="sm" variant="outline">
                 <Layers className="h-4 w-4" />
-                View Batches
+                Batches
               </Button>
             </Link>
             <Link to="/organization/students">
               <Button size="sm">
                 <Users className="h-4 w-4" />
-                Manage Organization Students
+                Manage Students
               </Button>
             </Link>
           </div>
