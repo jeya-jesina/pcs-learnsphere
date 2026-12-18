@@ -200,15 +200,20 @@ export function StudentDetailsPage() {
           { label: 'Student Management', to: `${basePath}/students` },
           { label: student.name },
         ]}
+        backAction={
+          <Link
+            to={`${basePath}/students`}
+            aria-label="Back to Student List"
+            title="Back to Student List"
+            className="text-[#11156B] hover:text-[#4F6BED] transition-colors"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </Link>
+        }
         title="Student Profile"
         subtitle="View personal, academic, and enrollment details and manage student account status."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Link to={`${basePath}/students`}>
-              <Button variant="outline">
-                <ArrowLeft className="h-4 w-4" /> Back to Student List
-              </Button>
-            </Link>
             <Link
               to={`${basePath}/students/${student.id}/edit`}
               state={{ returnTo: `${basePath}/students/${student.id}` }}

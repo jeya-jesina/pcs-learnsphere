@@ -203,15 +203,20 @@ export function TrainerDetailsPage() {
           { label: 'Trainer Management', to: `${basePath}/trainers` },
           { label: trainer.name },
         ]}
+        backAction={
+          <Link
+            to={`${basePath}/trainers`}
+            aria-label="Back to Trainer List"
+            title="Back to Trainer List"
+            className="text-[#11156B] hover:text-[#4F6BED] transition-colors"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </Link>
+        }
         title="Trainer Profile"
         subtitle="View trainer profile, skills, assigned batches, and manage account status."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Link to={`${basePath}/trainers`}>
-              <Button variant="outline">
-                <ArrowLeft className="h-4 w-4" /> Back to Trainer List
-              </Button>
-            </Link>
             <Link
               to={`${basePath}/trainers/${trainer.id}/edit`}
               state={{ returnTo: `${basePath}/trainers/${trainer.id}` }}

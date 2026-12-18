@@ -508,42 +508,45 @@ export function BatchDetailsPage() {
           { label: 'Batch Management', to: `${basePath}/batches` },
           { label: batch.name },
         ]}
+        backAction={
+          <Link
+            to={`${basePath}/batches`}
+            aria-label="Back to Batch List"
+            title="Back to Batch List"
+            className="text-[#11156B] hover:text-[#4F6BED] transition-colors"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </Link>
+        }
         title="Batch Details"
         subtitle={`Review complete batch details, assigned trainers, enrolled students, schedule, and meeting setup for ${batch.name}.`}
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Link to={`${basePath}/batches`}>
-              <Button variant="outline">
-                <ArrowLeft className="h-4 w-4" /> Back to Batch List
+          isAdmin ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" onClick={openEditModal}>
+                <Edit3 className="h-4 w-4" /> Edit Batch
               </Button>
-            </Link>
-            {isAdmin && (
-              <>
-                <Button variant="secondary" onClick={openEditModal}>
-                  <Edit3 className="h-4 w-4" /> Edit Batch
+              {isInactiveBatch ? (
+                <Button
+                  variant="primary"
+                  onClick={() => setConfirmStatusTarget({ batch, nextStatus: 'active' })}
+                >
+                  <CheckCircle2 className="h-4 w-4" /> Activate
                 </Button>
-                {isInactiveBatch ? (
-                  <Button
-                    variant="primary"
-                    onClick={() => setConfirmStatusTarget({ batch, nextStatus: 'active' })}
-                  >
-                    <CheckCircle2 className="h-4 w-4" /> Activate
-                  </Button>
-                ) : canDeactivateBatch ? (
-                  <Button
-                    variant="outline"
-                    className="text-amber-700 border-amber-300 hover:bg-amber-50"
-                    onClick={() => setConfirmStatusTarget({ batch, nextStatus: 'cancelled' })}
-                  >
-                    <Power className="h-4 w-4" /> Deactivate
-                  </Button>
-                ) : null}
-                <Button variant="danger" onClick={() => setDeleteOpen(true)}>
-                  <Trash2 className="h-4 w-4" /> Delete
+              ) : canDeactivateBatch ? (
+                <Button
+                  variant="outline"
+                  className="text-amber-700 border-amber-300 hover:bg-amber-50"
+                  onClick={() => setConfirmStatusTarget({ batch, nextStatus: 'cancelled' })}
+                >
+                  <Power className="h-4 w-4" /> Deactivate
                 </Button>
-              </>
-            )}
-          </div>
+              ) : null}
+              <Button variant="danger" onClick={() => setDeleteOpen(true)}>
+                <Trash2 className="h-4 w-4" /> Delete
+              </Button>
+            </div>
+          ) : null
         }
       />
 
