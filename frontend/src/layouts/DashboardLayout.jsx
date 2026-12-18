@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
@@ -34,8 +34,10 @@ import {
 import toast from 'react-hot-toast';
 import { PcsLogo } from '../components/ui/PcsLogo';
 import { GlobalHeaderSearch } from '../components/ui/GlobalHeaderSearch';
+import { PageLoader } from '../components/ui/Skeleton';
 import pcsIconImg from '../assets/pcs-icon.png';
 import { useAuth } from '../hooks/useAuth';
+import { prefetchPath, scheduleRolePrefetch } from '../routes/routeLoaders';
 import api from '../services/api';
 import { formatDate } from '../utils/formatters';
 
@@ -221,6 +223,8 @@ function SidebarContent({ user, navItems, collapsed, isMobile, onToggleCollapse,
                 key={item.to}
                 to={item.to}
                 title={collapsed && !isMobile ? item.label : undefined}
+                onMouseEnter={() => prefetchPath(item.to)}
+                onFocus={() => prefetchPath(item.to)}
                 className={({ isActive }) =>
                   `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${
                     isActive
@@ -241,6 +245,8 @@ function SidebarContent({ user, navItems, collapsed, isMobile, onToggleCollapse,
         <NavLink
           to="/profile"
           title={collapsed && !isMobile ? 'My Profile' : undefined}
+          onMouseEnter={() => prefetchPath('/profile')}
+          onFocus={() => prefetchPath('/profile')}
           className={({ isActive }) =>
             `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${
               isActive ? 'bg-[#EEF2FF] text-[#11156B]' : 'text-slate-600 hover:bg-[#F6F8FC] hover:text-[#11156B]'
@@ -278,6 +284,8 @@ export function DashboardLayout() {
 
   const navItems = NAV_BY_ROLE[user?.role] || [];
   const profileDisplay = getProfileDisplay(user);
+
+  useEffect(() => scheduleRolePrefetch(user?.role), [user?.role]);
 
   const closeHeaderMenus = useCallback(() => {
     setNotifOpen(false);
@@ -553,14 +561,16 @@ export function DashboardLayout() {
 
         <main className="flex-1 overflow-y-auto overflow-x-hidden">
           <div className="p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
-            <motion.div
-              key={location.pathname}
-              initial={reduced ? false : { opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.2 }}
-            >
-              <Outlet />
-            </motion.div>
+            <Suspense fallback={<PageLoader />}>
+              <motion.div
+                key={location.pathname}
+                initial={reduced ? false : { opacity: 0.94 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.08 }}
+              >
+                <Outlet />
+              </motion.div>
+            </Suspense>
           </div>
         </main>
       </div>

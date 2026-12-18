@@ -1,22 +1,33 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AuthContext } from './authContextInstance';
-import api from '../services/api';
+import api, { clearApiCache } from '../services/api';
 import { resolveUserTimezone, setActiveTimezone } from '../utils/timezone';
+
+function readCachedUser() {
+  try {
+    const raw = localStorage.getItem('pcs_user');
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
-    try {
-      const raw = localStorage.getItem('pcs_user');
-      return raw ? JSON.parse(raw) : null;
-    } catch {
-      return null;
+    const cached = readCachedUser();
+    if (cached) {
+      setActiveTimezone(resolveUserTimezone(cached));
     }
+    return cached;
   });
   const [unreadNotifications, setUnreadNotifications] = useState(0);
-  const [loading, setLoading] = useState(Boolean(localStorage.getItem('pcs_token')));
+  const [loading, setLoading] = useState(
+    () => Boolean(localStorage.getItem('pcs_token')) && !readCachedUser()
+  );
 
   const persistAuth = useCallback((token, userData) => {
     if (token) {
+      clearApiCache();
       localStorage.setItem('pcs_token', token);
     }
     if (userData) {
@@ -40,6 +51,7 @@ export function AuthProvider({ children }) {
       setUnreadNotifications(data.unread_notifications || 0);
       return data;
     } catch {
+      clearApiCache();
       localStorage.removeItem('pcs_token');
       localStorage.removeItem('pcs_user');
       setUser(null);
@@ -112,6 +124,7 @@ export function AuthProvider({ children }) {
     } catch {
       // Ignore network errors on logout
     } finally {
+      clearApiCache();
       localStorage.removeItem('pcs_token');
       localStorage.removeItem('pcs_user');
       setUser(null);

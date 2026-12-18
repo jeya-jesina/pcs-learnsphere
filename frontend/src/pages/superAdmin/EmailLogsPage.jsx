@@ -28,12 +28,13 @@ export function EmailLogsPage() {
   const [error, setError] = useState(null);
   const [resendingId, setResendingId] = useState(null);
 
-  const loadLogs = useCallback(async () => {
+  const loadLogs = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     setError(null);
     try {
       const { data } = await api.get(baseEndpoint, {
         params: statusFilter ? { status: statusFilter } : {},
+        ...(forceRefresh ? { cache: false } : {}),
       });
       setLogs(data.email_logs || []);
       setDiagnostics(data.diagnostics || null);
@@ -86,7 +87,7 @@ export function EmailLogsPage() {
         title="Email Delivery & SMTP Diagnostics"
         subtitle="Inspect verified email delivery outcomes across credential creation, allocations, class reminders, and certificates."
         actions={
-          <Button variant="outline" onClick={loadLogs}>
+          <Button variant="outline" onClick={() => loadLogs(true)}>
             <RefreshCw className="h-4 w-4" /> Refresh
           </Button>
         }
