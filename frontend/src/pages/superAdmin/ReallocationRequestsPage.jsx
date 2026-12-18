@@ -130,7 +130,7 @@ export function ReallocationRequestsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Super Admin', to: '/super-admin/dashboard' }, { label: 'Long Absence & Reallocation' }]}
+        breadcrumbs={[{ label: 'Dashboard', to: '/super-admin/dashboard' }, { label: 'Long Absence & Reallocation' }]}
         title="Student Long-Absence & Reallocation Requests"
         subtitle="Review 10–14 day absence continuation requests, inspect attendance records, and authorize batch transfers or qualified continuation trainers while preserving full learning history."
       />

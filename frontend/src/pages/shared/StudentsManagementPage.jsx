@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Download, Edit3, Eye, GraduationCap, MailWarning, Plus, RefreshCw, Search, Upload } from 'lucide-react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Download, Eye, GraduationCap, MailWarning, Plus, RefreshCw, Search, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
 import { Badge } from '../../components/ui/Badge';
@@ -35,19 +35,10 @@ function getStudentTypeLabel(s) {
   return s.management_type ? s.management_type.replace(/_/g, ' ') : '';
 }
 
-function matchesOwnershipFilter(s, ownershipFilter) {
-  if (!ownershipFilter) return true;
-  const isCollege = s.institution?.institution_type === 'college_management' || s.company?.organization_type === 'College';
-  if (ownershipFilter === 'college_management') return isCollege;
-  if (ownershipFilter === 'institution') {
-    return !isCollege && (s.institution?.institution_type === 'institution' || s.management_type === 'institution');
-  }
-  return (s.management_type || 'organization') === ownershipFilter;
-}
-
 export function StudentsManagementPage({ initialMode = 'list' }) {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const { userId: editRouteUserId } = useParams();
   const isSuperAdmin = user?.role === 'super_admin';
   const baseApi = isSuperAdmin ? '/super-admin' : '/organization';
@@ -55,10 +46,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
 
   const [students, setStudents] = useState([]);
   const [courses, setCourses] = useState([]);
-  const [companies, setCompanies] = useState([]);
   const [studentTab, setStudentTab] = useState('all');
-  const [companyFilter, setCompanyFilter] = useState('');
-  const [ownershipFilter, setOwnershipFilter] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -99,20 +87,14 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
     setLoading(true);
     setError(null);
     try {
-      const reqs = [
+      const res = await Promise.all([
         api.get(`${baseApi}/users`, { params: { role: 'student' } }),
         api.get('/courses'),
-      ];
-      if (isSuperAdmin) {
-        reqs.push(api.get('/super-admin/companies'));
-      }
-      const res = await Promise.all(reqs);
+      ]);
       const list = (res[0].data.users || []).filter((u) => u.role?.name === 'student');
       const courseList = res[1].data.courses || [];
       setStudents(list);
       setCourses(courseList);
-      const compList = isSuperAdmin && res[2] ? (res[2].data.companies || []) : [];
-      setCompanies(compList);
       setForm((p) => ({
         ...p,
         course_id: !p.course_id && courseList.length ? String(courseList[0].id) : p.course_id,
@@ -143,7 +125,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
     } finally {
       setLoading(false);
     }
-  }, [baseApi, isSuperAdmin, initialMode, editRouteUserId]);
+  }, [baseApi, initialMode, editRouteUserId]);
 
   useEffect(() => {
     loadData();
@@ -155,8 +137,6 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
       const isOrgStud = s.company?.company_type === 'organization';
       if (isSuperAdmin && studentTab === 'pcs' && isOrgStud) return false;
       if (isSuperAdmin && studentTab === 'organization' && !isOrgStud) return false;
-      if (isSuperAdmin && companyFilter && String(s.company_id) !== String(companyFilter)) return false;
-      if (isSuperAdmin && !matchesOwnershipFilter(s, ownershipFilter)) return false;
       if (
         q &&
         !`${s.name} ${s.email || ''} ${s.user_code || ''} ${s.college_name || ''} ${s.degree || ''} ${s.course?.title || ''} ${s.purpose_of_joining || ''} ${getStudentCompanyLabel(s)} ${getStudentTypeLabel(s)}`
@@ -167,7 +147,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
       }
       return true;
     });
-  }, [students, isSuperAdmin, studentTab, companyFilter, ownershipFilter, search]);
+  }, [students, isSuperAdmin, studentTab, search]);
 
   const pageSize = 10;
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
@@ -175,7 +155,9 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
   const closeModal = () => {
     setModalOpen(false);
     setFormErrors({});
-    if (initialMode !== 'list') navigate(`${basePath}/students`);
+    if (initialMode !== 'list') {
+      navigate(location.state?.returnTo || `${basePath}/students`);
+    }
   };
 
   const openCreate = () => {
@@ -184,22 +166,6 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
     setForm({
       ...emptyForm,
       course_id: courses[0]?.id ? String(courses[0].id) : '',
-    });
-    setModalOpen(true);
-  };
-
-  const openEdit = (s) => {
-    setEditingStudent(s);
-    setFormErrors({});
-    setForm({
-      name: s.name || '',
-      college_name: s.college_name || '',
-      email: s.email || '',
-      phone: s.phone || '',
-      degree: s.degree || '',
-      course_id: String(s.course_id || courses[0]?.id || ''),
-      purpose_of_joining: s.purpose_of_joining || '',
-      job_title: s.job_title || 'Learner',
     });
     setModalOpen(true);
   };
@@ -286,7 +252,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
       }
 
       closeModal();
-      loadData();
+      if (initialMode === 'list') loadData();
     } catch (err) {
       const apiErrors = err?.response?.data?.errors;
       if (apiErrors && typeof apiErrors === 'object') {
@@ -339,17 +305,6 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
       toast.error(getApiErrorMessage(err));
     } finally {
       setResending(false);
-    }
-  };
-
-  const toggleStatus = async (s) => {
-    const nextStatus = s.status === 'active' ? 'inactive' : 'active';
-    try {
-      await api.patch(`${baseApi}/users/${s.id}/status`, { status: nextStatus });
-      toast.success(`Student marked ${nextStatus}.`);
-      loadData();
-    } catch (err) {
-      toast.error(getApiErrorMessage(err));
     }
   };
 
@@ -409,10 +364,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Students');
 
-    const selectedCompany = companies.find((c) => String(c.id) === String(companyFilter));
-    const scopeName = selectedCompany
-      ? selectedCompany.company_name
-      : (isSuperAdmin && studentTab !== 'all' ? `${studentTab}_students` : 'all_students');
+    const scopeName = isSuperAdmin && studentTab !== 'all' ? `${studentTab}_students` : 'all_students';
     const safeScope = scopeName
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '_')
@@ -431,7 +383,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
       <PageHeader
         breadcrumbs={[{ label: 'Dashboard', to: `${basePath}/dashboard` }, { label: 'Student Management' }]}
         title="Student Management"
-        subtitle="Create student accounts, track enrollments, and manage Student IDs (STD-...)."
+        subtitle="Create student accounts, track enrollments, and manage Student IDs."
         actions={
           <div className="flex flex-wrap gap-2">
             {!isSuperAdmin && (
@@ -474,44 +426,31 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
         </Card>
       )}
 
-      {isSuperAdmin && (
-        <Tabs
-          activeKey={studentTab}
-          onChange={(k) => { setStudentTab(k); setPage(1); }}
-            items={[
-              { key: 'all', label: `All Students (${students.length})` },
-              { key: 'pcs', label: `PCS Students (${students.filter((s) => s.company?.company_type !== 'organization').length})` },
-              { key: 'organization', label: `Organization Students (${students.filter((s) => s.company?.company_type === 'organization').length})` },
-            ]}
-          />
-        )}
-
-        <Card className="p-4">
-          <div className={`grid grid-cols-1 ${isSuperAdmin ? 'md:grid-cols-4' : ''} gap-3 items-center`}>
-            <div className={isSuperAdmin ? 'md:col-span-2' : ''}>
-              <Input
-                icon={Search}
-                placeholder="Search student name, Student ID (STD-...), email, college, or degree..."
-                value={search}
-                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-              />
-            </div>
-            {isSuperAdmin && (
-              <>
-                <Select aria-label="All Companies" value={companyFilter} onChange={(e) => { setCompanyFilter(e.target.value); setPage(1); }}>
-                  <option value="">All Companies</option>
-                  {companies.map((c) => <option key={c.id} value={c.id}>{c.company_name}</option>)}
-                </Select>
-                <Select aria-label="All Student Types" value={ownershipFilter} onChange={(e) => { setOwnershipFilter(e.target.value); setPage(1); }}>
-                  <option value="">All Student Types</option>
-                  <option value="institution">Institution Students</option>
-                  <option value="college_management">College Management Students</option>
-                  <option value="super_admin_managed">Direct Super Admin Students</option>
-                </Select>
-              </>
-            )}
+      <Card className="p-3 sm:p-4">
+        <div className="flex flex-col lg:flex-row lg:items-center gap-3">
+          {isSuperAdmin && (
+            <Tabs
+              activeKey={studentTab}
+              onChange={(k) => { setStudentTab(k); setPage(1); }}
+              className="shrink-0"
+              items={[
+                { key: 'all', label: `All Students (${students.length})` },
+                { key: 'pcs', label: `PCS Students (${students.filter((s) => s.company?.company_type !== 'organization').length})` },
+                { key: 'organization', label: `Organization Students (${students.filter((s) => s.company?.company_type === 'organization').length})` },
+              ]}
+            />
+          )}
+          <div className="w-full lg:flex-1 min-w-0">
+            <Input
+              icon={Search}
+              placeholder="Search student name, Student ID, email, college, or degree..."
+              value={search}
+              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+              aria-label="Search students"
+            />
           </div>
-        </Card>
+        </div>
+      </Card>
 
         {filtered.length === 0 ? (
           <EmptyState icon={GraduationCap} title="No students found" description="Add students to issue their Student ID and enroll them in training batches." />
@@ -522,14 +461,19 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
                 <thead className="bg-[#F6F8FC] text-[#5c638a] border-b border-[#E2E7FB]">
                   <tr>
                     <th className="px-4 py-3 font-semibold">Student & ID</th>
-                    {isSuperAdmin && <th className="px-4 py-3 font-semibold">Organization / Institution</th>}
+                    {isSuperAdmin && <th className="px-4 py-3 font-semibold">Institution / college</th>}
                     <th className="px-4 py-3 font-semibold">Course</th>
                     <th className="px-4 py-3 font-semibold">Status</th>
                     <th className="px-4 py-3 font-semibold text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EDF1FE]">
-                  {paged.map((s) => (
+                  {paged.map((s, idx) => {
+                    const tooltipPosClass =
+                      idx >= paged.length - 1 && paged.length > 1
+                        ? 'bottom-full mb-1.5'
+                        : 'top-full mt-1.5';
+                    return (
                     <tr key={s.id} className="hover:bg-[#F8FAFF]">
                       <td className="px-4 py-3.5">
                         <p className="font-bold text-[#11156B]">{s.name}</p>
@@ -547,20 +491,26 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
                         <Badge status={s.status}>{s.status}</Badge>
                       </td>
                       <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          <Link to={`${basePath}/students/${s.id}`}>
-                            <Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> Details</Button>
+                        <div className="relative inline-flex justify-end">
+                          <Link
+                            to={`${basePath}/students/${s.id}`}
+                            title="View Details"
+                            aria-label={`View details for ${s.name}`}
+                            className="peer inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#d7defa] bg-white text-[#2638A8] transition-all duration-150 hover:border-[#4F6BED] hover:bg-[#F5F7FF] hover:text-[#11156B] focus:outline-none focus:ring-2 focus:ring-[#4F6BED]/40"
+                          >
+                            <Eye className="h-4 w-4" />
                           </Link>
-                          <Button size="sm" variant="outline" onClick={() => openEdit(s)}>
-                            <Edit3 className="h-3.5 w-3.5" /> Edit
-                          </Button>
-                          <Button size="sm" variant="outline" onClick={() => toggleStatus(s)}>
-                            {s.status === 'active' ? 'Deactivate' : 'Activate'}
-                          </Button>
+                          <span
+                            role="tooltip"
+                            className={`pointer-events-none absolute right-0 ${tooltipPosClass} z-20 whitespace-nowrap rounded-md bg-[#11156B] px-2 py-1 text-[11px] font-medium text-white opacity-0 shadow-sm transition-opacity duration-150 peer-hover:opacity-100 peer-focus-visible:opacity-100`}
+                          >
+                            View Details
+                          </span>
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -575,7 +525,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
           subtitle={
             editingStudent
               ? `Student ID: ${editingStudent.user_code}`
-              : 'Creates a PCS Super Admin student, auto-generates Student ID (STD-...), and emails login credentials.'
+              : 'Creates a PCS Super Admin student, auto-generates Student ID, and emails login credentials.'
           }
           maxWidth="max-w-lg"
         >

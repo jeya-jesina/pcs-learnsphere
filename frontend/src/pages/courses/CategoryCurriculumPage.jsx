@@ -19,13 +19,13 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
-import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { ErrorState } from '../../components/ui/ErrorState';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
+import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { Tabs } from '../../components/ui/Tabs';
 import { useAuth } from '../../hooks/useAuth';
@@ -411,6 +411,15 @@ export function CategoryCurriculumPage() {
 
   const { category, modules_count = 0, total_duration_days = 0, total_lessons_count = 0 } = data;
 
+  const dashboardRoute =
+    user?.role === 'super_admin'
+      ? '/super-admin/dashboard'
+      : user?.role === 'organization'
+      ? '/organization/dashboard'
+      : user?.role === 'trainer'
+      ? '/trainer/dashboard'
+      : '/student/dashboard';
+
   const listRoute =
     user?.role === 'super_admin'
       ? '/super-admin/courses'
@@ -431,25 +440,33 @@ export function CategoryCurriculumPage() {
 
   return (
     <div className="space-y-6">
-      <Breadcrumbs items={[{ label: 'Courses', to: listRoute }, { label: category.name }]} />
+      <PageHeader
+        breadcrumbs={[
+          { label: 'Dashboard', to: dashboardRoute },
+          { label: user?.role === 'super_admin' ? 'Course Management' : 'Courses', to: listRoute },
+          { label: category.name },
+        ]}
+        title={category.name}
+        subtitle={category.description || 'Explore modules, daily lesson plans, and learning resources in this course curriculum.'}
+      />
 
-      <div className="rounded-2xl border border-[#E2E7FB] bg-white p-4 sm:p-5 shadow-[0_4px_20px_-6px_rgba(17,21,107,0.08)] space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EDF1FE] pb-3.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => navigate(listRoute)} className="shrink-0">
-              <ArrowLeft className="h-4 w-4" />
-              Back
-            </Button>
-            <span className="hidden sm:inline-block h-4 w-px bg-[#E2E7FB] mx-0.5" aria-hidden="true" />
-            <Badge tone="blue">{category.name}</Badge>
-            <Badge tone="navy">
-              {modules_count} {modules_count === 1 ? 'Module' : 'Modules'}
-            </Badge>
-            <span className="inline-flex items-center rounded-full border border-[#E2E7FB] bg-[#F5F7FF] px-2.5 py-0.5 text-xs font-semibold text-[#11156B]">
-              {total_duration_days} {total_duration_days === 1 ? 'Day' : 'Days'}
-            </span>
-          </div>
+      <div className="rounded-2xl border border-[#E2E7FB] bg-white p-4 sm:p-5 shadow-[0_4px_20px_-6px_rgba(17,21,107,0.08)] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => navigate(listRoute)} className="shrink-0">
+            <ArrowLeft className="h-4 w-4" />
+            Back
+          </Button>
+          <span className="hidden sm:inline-block h-4 w-px bg-[#E2E7FB] mx-0.5" aria-hidden="true" />
+          <Badge tone="blue">{category.name}</Badge>
+          <Badge tone="navy">
+            {modules_count} {modules_count === 1 ? 'Module' : 'Modules'}
+          </Badge>
+          <span className="inline-flex items-center rounded-full border border-[#E2E7FB] bg-[#F5F7FF] px-2.5 py-0.5 text-xs font-semibold text-[#11156B]">
+            {total_duration_days} {total_duration_days === 1 ? 'Day' : 'Days'}
+          </span>
+        </div>
 
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           {hasFullAccess && (
             <Link to={discussionsRoute}>
               <Button variant="outline" size="sm">
@@ -458,23 +475,14 @@ export function CategoryCurriculumPage() {
               </Button>
             </Link>
           )}
-        </div>
-
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <h1 className="font-display text-2xl sm:text-[26px] font-extrabold tracking-tight text-[#11156B]">
-            {category.name}
-          </h1>
-
-          <div className="shrink-0">
-            <Tabs
-              activeTab={viewMode}
-              onChange={switchMode}
-              tabs={[
-                { value: 'overview', label: 'Course Overview', icon: BookOpen },
-                { value: 'player', label: 'Study Workspace', icon: FileText },
-              ]}
-            />
-          </div>
+          <Tabs
+            activeTab={viewMode}
+            onChange={switchMode}
+            tabs={[
+              { value: 'overview', label: 'Course Overview', icon: BookOpen },
+              { value: 'player', label: 'Study Workspace', icon: FileText },
+            ]}
+          />
         </div>
       </div>
 

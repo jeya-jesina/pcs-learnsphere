@@ -104,7 +104,7 @@ export function StudentCertificatesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Student Dashboard', to: '/student/dashboard' }, { label: 'Certificates' }]}
+        breadcrumbs={[{ label: 'Dashboard', to: '/student/dashboard' }, { label: 'Certificates' }]}
         title="Verified Certificates"
         subtitle="Credentials automatically issued when course completion criteria are satisfied."
       />

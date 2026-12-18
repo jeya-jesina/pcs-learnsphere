@@ -119,7 +119,7 @@ export function ClassUpdatesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Super Admin', to: '/super-admin/dashboard' }, { label: 'Trainer Class Updates' }]}
+        breadcrumbs={[{ label: 'Dashboard', to: '/super-admin/dashboard' }, { label: 'Trainer Class Updates' }]}
         title="Trainer Daily Class Completion Updates"
         subtitle="Review post-class reports from Trainers and confirm session completion to update lesson progress and unlock the next lesson."
         actions={

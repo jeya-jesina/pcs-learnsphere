@@ -13,6 +13,7 @@ use App\Models\CourseTrainer;
 use App\Models\Enrollment;
 use App\Models\LiveClass;
 use App\Models\Role;
+use App\Models\ScheduleChangeLog;
 use App\Models\StudentLeave;
 use App\Models\StudentReallocationRequest;
 use App\Models\TrainerAssignment;
@@ -20,9 +21,11 @@ use App\Models\TrainerLeave;
 use App\Models\TrainerReplacement;
 use App\Models\User;
 use App\Services\AuditLogService;
+use App\Services\MeetingScheduleService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
@@ -282,13 +285,20 @@ class LeaveReplacementFeedbackController extends Controller
             ]);
 
             if ($data['status'] === 'approved') {
-                $matchingClasses = LiveClass::where('batch_id', $studentLeave->batch_id)
-                    ->whereDate('scheduled_at', '>=', $studentLeave->from_date->toDateString())
-                    ->whereDate('scheduled_at', '<=', $studentLeave->to_date->toDateString())
-                    ->whereNotIn('status', ['cancelled', 'holiday'])
-                    ->get();
+                $tz = $studentLeave->batch?->timezone ?: MeetingScheduleService::DEFAULT_TIMEZONE;
+                $matchingQuery = LiveClass::where('batch_id', $studentLeave->batch_id)
+                    ->whereNotIn('status', ['cancelled', 'holiday']);
+                $this->applyLocalDateRangeToLiveClassQuery(
+                    $matchingQuery,
+                    $studentLeave->from_date->toDateString(),
+                    $studentLeave->to_date->toDateString(),
+                    $tz
+                );
+                $matchingClasses = $matchingQuery->get();
 
                 foreach ($matchingClasses as $lc) {
+                    $localDate = $lc->class_date?->toDateString()
+                        ?? $lc->scheduled_at->copy()->timezone($lc->timezone ?: $tz)->toDateString();
                     Attendance::updateOrCreate(
                         ['live_class_id' => $lc->id, 'student_id' => $studentLeave->student_id],
                         [
@@ -298,7 +308,7 @@ class LeaveReplacementFeedbackController extends Controller
                             'marked_by' => $user->id,
                             'status' => 'approved_leave',
                             'remarks' => 'Approved leave: ' . ($data['response_reason'] ?? $studentLeave->reason),
-                            'attendance_date' => $lc->scheduled_at->toDateString(),
+                            'attendance_date' => $localDate,
                         ]
                     );
                 }
@@ -411,35 +421,179 @@ class LeaveReplacementFeedbackController extends Controller
         $data = $request->validate([
             'status' => ['required', Rule::in(['approved', 'rejected'])],
             'response_reason' => ['nullable', 'string', 'max:500'],
+            'replacement_trainer_id' => ['nullable', 'integer', 'exists:users,id'],
+            'session_action' => ['nullable', Rule::in(['cancel', 'keep'])],
         ]);
 
-        $trainerLeave->update([
-            'status' => $data['status'],
-            'reviewed_by' => $user->id,
-            'reviewed_at' => now(),
-            'response_reason' => $data['response_reason'] ?? null,
-        ]);
-
-        $trainerLeave->load('trainer');
-        $affectedSessions = collect();
-        if ($data['status'] === 'approved') {
-            $affectedSessions = LiveClass::where('trainer_id', $trainerLeave->trainer_id)
-                ->whereDate('scheduled_at', '>=', $trainerLeave->from_date->toDateString())
-                ->whereDate('scheduled_at', '<=', $trainerLeave->to_date->toDateString())
-                ->whereIn('status', ['scheduled', 'rescheduled'])
-                ->get(['id', 'title', 'batch_id', 'scheduled_at']);
+        if (! empty($data['replacement_trainer_id']) && (int) $data['replacement_trainer_id'] === (int) $trainerLeave->trainer_id) {
+            return response()->json(['message' => 'Replacement trainer must be different from the trainer requesting leave.'], 422);
         }
 
-        if ($trainerLeave->trainer) {
-            TenantAccessService::notify(
-                $trainerLeave->trainer_id,
+        $replacementTrainer = null;
+        if ($data['status'] === 'approved' && ! empty($data['replacement_trainer_id'])) {
+            $replacementTrainer = User::with('role')->findOrFail($data['replacement_trainer_id']);
+            if ($replacementTrainer->role?->name !== Role::TRAINER) {
+                return response()->json(['message' => 'Replacement user must be a Trainer.'], 422);
+            }
+        }
+
+        $alreadySameStatus = $trainerLeave->status === $data['status'] && ! $replacementTrainer;
+
+        $trainerLeave->loadMissing(['trainer', 'batch']);
+        $fromDate = $trainerLeave->from_date->toDateString();
+        $toDate = $trainerLeave->to_date->toDateString();
+        $defaultTz = $trainerLeave->batch?->timezone ?: MeetingScheduleService::DEFAULT_TIMEZONE;
+
+        $affectedSessions = collect();
+        $cancelledSessions = collect();
+        $coveredSessions = collect();
+
+        DB::transaction(function () use (
+            $trainerLeave,
+            $data,
+            $user,
+            $replacementTrainer,
+            $fromDate,
+            $toDate,
+            $defaultTz,
+            &$affectedSessions,
+            &$cancelledSessions,
+            &$coveredSessions
+        ) {
+            $trainerLeave->update([
+                'status' => $data['status'],
+                'reviewed_by' => $user->id,
+                'reviewed_at' => now(),
+                'response_reason' => $data['response_reason'] ?? null,
+            ]);
+
+            if ($data['status'] !== 'approved') {
+                return;
+            }
+
+            $sessionsQuery = LiveClass::with(['batch.course', 'batch.trainers', 'course'])
+                ->where('trainer_id', $trainerLeave->trainer_id)
+                ->when($trainerLeave->batch_id, fn ($q) => $q->where('batch_id', $trainerLeave->batch_id))
+                ->whereIn('status', ['scheduled', 'rescheduled']);
+
+            $this->applyLocalDateRangeToLiveClassQuery($sessionsQuery, $fromDate, $toDate, $defaultTz);
+            $affectedSessions = $sessionsQuery->orderBy('scheduled_at')->get();
+
+            if ($replacementTrainer) {
+                $batchesHandled = [];
+                foreach ($affectedSessions as $session) {
+                    $session->update(['replacement_trainer_id' => $replacementTrainer->id]);
+                    $coveredSessions->push($session->fresh(['batch', 'course', 'replacementTrainer']));
+
+                    if ($session->batch_id && ! isset($batchesHandled[$session->batch_id])) {
+                        $batchesHandled[$session->batch_id] = true;
+                        TrainerReplacement::create([
+                            'company_id' => $session->company_id ?? $trainerLeave->company_id,
+                            'course_id' => $session->course_id,
+                            'batch_id' => $session->batch_id,
+                            'live_class_id' => $affectedSessions->where('batch_id', $session->batch_id)->count() === 1 ? $session->id : null,
+                            'original_trainer_id' => $trainerLeave->trainer_id,
+                            'replacement_trainer_id' => $replacementTrainer->id,
+                            'start_date' => $fromDate,
+                            'end_date' => $toDate,
+                            'reason' => $data['response_reason'] ?? "Covering approved trainer leave ({$trainerLeave->reason})",
+                            'assigned_by' => $user->id,
+                            'status' => 'active',
+                        ]);
+                    }
+                }
+            } elseif (($data['session_action'] ?? 'cancel') !== 'keep') {
+                $leaveReason = 'Trainer on approved leave' . (! empty($trainerLeave->reason) ? ": {$trainerLeave->reason}" : '');
+                foreach ($affectedSessions as $session) {
+                    if ($session->replacement_trainer_id) {
+                        continue;
+                    }
+                    $cancelled = MeetingScheduleService::applyCancellation(
+                        $session,
+                        $user,
+                        'leave',
+                        'super_admin',
+                        $leaveReason,
+                        null,
+                        $trainerLeave->trainer_id
+                    );
+                    $cancelledSessions->push($cancelled);
+                }
+            }
+        });
+
+        $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
+
+        if ($trainerLeave->trainer && ! $alreadySameStatus) {
+            MeetingScheduleService::dispatchUniqueNotification(
+                $trainerLeave->trainer,
                 'Trainer Leave ' . ucfirst($data['status']),
-                "Your leave request ({$trainerLeave->from_date->toDateString()} to {$trainerLeave->to_date->toDateString()}) was {$data['status']}.",
+                "Your leave request ({$fromDate} to {$toDate}) was {$data['status']}.",
                 'trainer_leave_decided',
                 '/trainer/availability',
                 $trainerLeave->company_id,
-                true
+                true,
+                "{$frontendUrl}/trainer/availability",
+                "Dates: {$fromDate} to {$toDate}\nStatus: " . ucfirst($data['status']),
+                TrainerLeave::class,
+                $trainerLeave->id
             );
+        }
+
+        if ($data['status'] === 'approved' && ! $alreadySameStatus) {
+            foreach ($coveredSessions->groupBy('batch_id') as $batchId => $batchSessions) {
+                $sample = $batchSessions->first();
+                if (! $sample->batch) {
+                    continue;
+                }
+                $datesText = $batchSessions->map(fn ($s) => $s->class_date?->format('d M Y') ?? $s->scheduled_at->copy()->timezone($defaultTz)->format('d M Y'))->unique()->implode(', ');
+                $msg = "Temporary Trainer Coverage for {$sample->batch->name} ({$datesText}): {$replacementTrainer->name} will cover for {$trainerLeave->trainer?->name}. Regular schedule remains unchanged.";
+
+                MeetingScheduleService::notifyBatchScheduleParticipants(
+                    $sample->batch,
+                    $sample,
+                    'trainer_replaced',
+                    'Substitute Trainer Assigned',
+                    $msg,
+                    [
+                        'trainer_ids' => [$trainerLeave->trainer_id, $replacementTrainer->id],
+                        'highlight_box' => "Batch: {$sample->batch->name}\nAffected Dates: {$datesText}\nSubstitute Trainer: {$replacementTrainer->name}" . ($sample->meeting_url ? "\nMeeting Link: {$sample->meeting_url}" : ''),
+                    ]
+                );
+            }
+
+            foreach ($cancelledSessions->groupBy('batch_id') as $batchId => $batchSessions) {
+                $sample = $batchSessions->first();
+                $batch = $sample->batch;
+                if (! $batch) {
+                    continue;
+                }
+                $datesText = $batchSessions->map(fn ($s) => $s->class_date?->format('d M Y') ?? $s->scheduled_at->copy()->timezone($defaultTz)->format('d M Y'))->unique()->implode(', ');
+                $msg = "Class session(s) for {$batch->name} on {$datesText} have been cancelled due to approved trainer leave. Regular batch schedule on other dates remains unchanged.";
+
+                $studentIds = Enrollment::where('batch_id', $batch->id)
+                    ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+                    ->pluck('user_id')
+                    ->unique();
+                foreach ($studentIds as $sid) {
+                    $student = User::find($sid);
+                    if ($student) {
+                        MeetingScheduleService::dispatchUniqueNotification(
+                            $student,
+                            'Class Cancelled — Trainer Leave',
+                            $msg,
+                            'class_cancelled',
+                            '/student/live-classes',
+                            $student->company_id ?? $batch->owner_company_id,
+                            true,
+                            "{$frontendUrl}/student/live-classes",
+                            "Batch: {$batch->name}\nCancelled Date(s): {$datesText}\nReason: Trainer Leave",
+                            LiveClass::class,
+                            $sample->id
+                        );
+                    }
+                }
+            }
         }
 
         AuditLogService::record('trainer_leave.reviewed', "Trainer leave #{$trainerLeave->id} marked {$data['status']}.", $user->id, $trainerLeave->company_id, TrainerLeave::class, $trainerLeave->id, [], $request);
@@ -447,7 +601,7 @@ class LeaveReplacementFeedbackController extends Controller
         return response()->json([
             'message' => "Trainer leave {$data['status']}.",
             'trainer_leave' => $trainerLeave->fresh(['trainer:id,user_code,name', 'reviewer:id,name']),
-            'affected_sessions' => $affectedSessions,
+            'affected_sessions' => $affectedSessions->map->fresh(['batch:id,name,batch_code', 'replacementTrainer:id,user_code,name'])->values(),
         ]);
     }
 
@@ -515,7 +669,9 @@ class LeaveReplacementFeedbackController extends Controller
             ], 422);
         }
 
-        $replacement = DB::transaction(function () use ($data, $batch, $admin, $replacementTrainer) {
+        $tz = $batch->timezone ?: MeetingScheduleService::DEFAULT_TIMEZONE;
+
+        $replacement = DB::transaction(function () use ($data, $batch, $admin, $replacementTrainer, $originalTrainer, $tz) {
             $replacement = TrainerReplacement::create([
                 'company_id' => $batch->owner_company_id,
                 'course_id' => $batch->course_id,
@@ -531,15 +687,48 @@ class LeaveReplacementFeedbackController extends Controller
             ]);
 
             if (! empty($data['live_class_id'])) {
-                LiveClass::where('id', $data['live_class_id'])
+                $session = LiveClass::where('id', $data['live_class_id'])
                     ->where('batch_id', $batch->id)
-                    ->update(['replacement_trainer_id' => $replacementTrainer->id]);
+                    ->first();
+                if ($session) {
+                    $wasLeaveCancelled = $session->status === 'cancelled'
+                        && str_contains(strtolower((string) $session->cancellation_reason), 'leave');
+                    $session->update([
+                        'replacement_trainer_id' => $replacementTrainer->id,
+                        ...($wasLeaveCancelled ? [
+                            'status' => 'scheduled',
+                            'meeting_status' => LiveClass::MEETING_STATUS_SCHEDULED,
+                            'cancellation_reason' => null,
+                        ] : []),
+                    ]);
+                    if ($wasLeaveCancelled && ($session->is_auto_scheduled || $session->activate_at !== null)) {
+                        MeetingScheduleService::upsertSessionJobs($session->fresh());
+                    }
+                }
             } elseif (! empty($data['start_date']) && ! empty($data['end_date'])) {
-                LiveClass::where('batch_id', $batch->id)
-                    ->whereDate('scheduled_at', '>=', $data['start_date'])
-                    ->whereDate('scheduled_at', '<=', $data['end_date'])
-                    ->whereNotIn('status', ['completed', 'cancelled', 'holiday'])
-                    ->update(['replacement_trainer_id' => $replacementTrainer->id]);
+                $sessionsQuery = LiveClass::where('batch_id', $batch->id)
+                    ->where('trainer_id', $originalTrainer->id)
+                    ->whereNotIn('status', ['completed', 'holiday']);
+                $this->applyLocalDateRangeToLiveClassQuery($sessionsQuery, $data['start_date'], $data['end_date'], $tz);
+
+                foreach ($sessionsQuery->get() as $session) {
+                    $wasLeaveCancelled = $session->status === 'cancelled'
+                        && str_contains(strtolower((string) $session->cancellation_reason), 'leave');
+                    if ($session->status === 'cancelled' && ! $wasLeaveCancelled) {
+                        continue;
+                    }
+                    $session->update([
+                        'replacement_trainer_id' => $replacementTrainer->id,
+                        ...($wasLeaveCancelled ? [
+                            'status' => 'scheduled',
+                            'meeting_status' => LiveClass::MEETING_STATUS_SCHEDULED,
+                            'cancellation_reason' => null,
+                        ] : []),
+                    ]);
+                    if ($wasLeaveCancelled && ($session->is_auto_scheduled || $session->activate_at !== null)) {
+                        MeetingScheduleService::upsertSessionJobs($session->fresh());
+                    }
+                }
             }
 
             return $replacement;
@@ -550,43 +739,42 @@ class LeaveReplacementFeedbackController extends Controller
         $msg = "Temporary Trainer Replacement for Batch {$batch->name} ({$scopeDesc}): {$replacementTrainer->name} will cover for {$originalTrainer->name}.";
 
         foreach ([$originalTrainer, $replacementTrainer] as $tr) {
-            TenantAccessService::notify($tr->id, 'Trainer Replacement Assigned', $msg, 'trainer_replaced', '/trainer/batches', $tr->company_id, false);
-            TenantAccessService::sendMailSafe(
-                $tr->email,
-                new PlatformNotificationMail(
-                    mailSubject: "PCS LearnSphere — Temporary Trainer Replacement ({$batch->name})",
-                    recipientName: $tr->name,
-                    heading: 'Temporary Trainer Coverage Update',
-                    lines: [$msg],
-                    actionLabel: 'View Schedule',
-                    actionUrl: "{$frontendUrl}/trainer/live-classes"
-                ),
+            MeetingScheduleService::dispatchUniqueNotification(
+                $tr,
+                'Trainer Replacement Assigned',
+                $msg,
                 'trainer_replaced',
-                ['company_id' => $batch->owner_company_id, 'recipient_user_id' => $tr->id, 'related_type' => TrainerReplacement::class, 'related_id' => $replacement->id]
+                '/trainer/live-classes',
+                $tr->company_id ?? $batch->owner_company_id,
+                true,
+                "{$frontendUrl}/trainer/live-classes",
+                "Batch: {$batch->name}\nCoverage Scope: {$scopeDesc}\nSubstitute Trainer: {$replacementTrainer->name}",
+                TrainerReplacement::class,
+                $replacement->id
             );
         }
 
-        Enrollment::with('user:id,name,email,company_id')
+        Enrollment::with('user:id,name,email,company_id,notification_preferences')
             ->where('batch_id', $batch->id)
             ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
             ->get()
-            ->each(function (Enrollment $en) use ($msg, $frontendUrl, $replacement) {
+            ->unique('user_id')
+            ->each(function (Enrollment $en) use ($msg, $frontendUrl, $replacement, $batch, $scopeDesc, $replacementTrainer) {
                 if (! $en->user) {
                     return;
                 }
-                TenantAccessService::notify($en->user_id, 'Trainer Schedule Update', $msg, 'trainer_replaced', '/student/live-classes', $en->company_id, false);
-                TenantAccessService::sendMailSafe(
-                    $en->user->email,
-                    new PlatformNotificationMail(
-                        mailSubject: 'PCS LearnSphere — Class Trainer Update',
-                        recipientName: $en->user->name,
-                        heading: 'Temporary Substitute Trainer Update',
-                        lines: [$msg],
-                        actionLabel: 'View Live Classes',
-                        actionUrl: "{$frontendUrl}/student/live-classes"
-                    ),
+                MeetingScheduleService::dispatchUniqueNotification(
+                    $en->user,
+                    'Trainer Schedule Update',
+                    $msg,
                     'trainer_replaced',
-                    ['company_id' => $en->company_id, 'recipient_user_id' => $en->user_id, 'related_type' => TrainerReplacement::class, 'related_id' => $replacement->id]
+                    '/student/live-classes',
+                    $en->company_id,
+                    true,
+                    "{$frontendUrl}/student/live-classes",
+                    "Batch: {$batch->name}\nCoverage Scope: {$scopeDesc}\nSubstitute Trainer: {$replacementTrainer->name}",
+                    TrainerReplacement::class,
+                    $replacement->id
                 );
             });
 
@@ -605,6 +793,26 @@ class LeaveReplacementFeedbackController extends Controller
             'message' => 'Temporary trainer replacement assigned and participants notified.',
             'replacement' => $replacement->load(['originalTrainer:id,user_code,name', 'replacementTrainer:id,user_code,name', 'batch:id,name,batch_code', 'liveClass:id,title,scheduled_at']),
         ], 201);
+    }
+
+    /**
+     * Filter LiveClass sessions by local class_date with a timezone-safe UTC fallback for legacy rows lacking class_date.
+     */
+    private function applyLocalDateRangeToLiveClassQuery($query, string $fromDate, string $toDate, string $tz = MeetingScheduleService::DEFAULT_TIMEZONE)
+    {
+        $fromUtc = Carbon::parse("{$fromDate} 00:00:00", $tz)->utc();
+        $toUtc = Carbon::parse("{$toDate} 23:59:59", $tz)->utc();
+
+        return $query->where(function ($q) use ($fromDate, $toDate, $fromUtc, $toUtc) {
+            $q->where(function ($cq) use ($fromDate, $toDate) {
+                $cq->whereNotNull('class_date')
+                    ->whereDate('class_date', '>=', $fromDate)
+                    ->whereDate('class_date', '<=', $toDate);
+            })->orWhere(function ($sq) use ($fromUtc, $toUtc) {
+                $sq->whereNull('class_date')
+                    ->whereBetween('scheduled_at', [$fromUtc, $toUtc]);
+            });
+        });
     }
 
     // --- Course Feedback ---

@@ -9,6 +9,7 @@ use App\Models\CourseCategory;
 use App\Models\CourseDiscussion;
 use App\Models\LiveClass;
 use App\Models\MeetingLinkJob;
+use App\Models\Notification;
 use App\Models\ScheduleChangeLog;
 use App\Models\User;
 use App\Services\MeetingScheduleService;
@@ -433,5 +434,260 @@ class SmartMeetingLinkSchedulingTest extends TestCase
         $overridden = $session->fresh();
         $this->assertSame('14:00', $overridden->activate_at->copy()->timezone('Asia/Kolkata')->format('H:i'));
         $this->assertSame('18:30', $overridden->deactivate_at->copy()->timezone('Asia/Kolkata')->format('H:i'));
+    }
+
+    public function test_super_admin_reschedule_date_move_cancel_restore_notifications_and_dedup(): void
+    {
+        Mail::fake();
+        $monday = Carbon::now('Asia/Kolkata')->next(Carbon::MONDAY);
+        $wednesday = $monday->copy()->addDays(2);
+        $thursday = $monday->copy()->addDays(3);
+        $this->travelTo($monday->copy()->setTime(6, 0));
+
+        $ctx = $this->createTestBatch([
+            'start_date' => $monday->toDateString(),
+            'end_date' => $thursday->toDateString(),
+            'class_days' => ['Mon', 'Wed'],
+            'start_time' => '10:00',
+            'end_time' => '11:00',
+        ]);
+
+        $monSession = MeetingScheduleService::findBatchSessionForDate($ctx['batch']->id, $monday->toDateString());
+        $wedSession = MeetingScheduleService::findBatchSessionForDate($ctx['batch']->id, $wednesday->toDateString());
+        $this->assertNotNull($monSession);
+        $this->assertNotNull($wedSession);
+
+        Notification::query()->delete();
+        Sanctum::actingAs($ctx['superAdmin']);
+
+        // 1. One-day time reschedule (same date) notifies trainer and students with updated date, time & link
+        $this->patchJson("/api/super-admin/meeting-schedules/{$wedSession->id}", [
+            'action' => 'reschedule',
+            'class_date' => $wednesday->toDateString(),
+            'start_time' => '14:00',
+            'end_time' => '15:30',
+            'reason' => 'Afternoon lab shift',
+        ])->assertOk()->assertJsonPath('changed', true);
+
+        $wedUpdated = $wedSession->fresh();
+        $this->assertSame('12:00', $wedUpdated->activate_at->copy()->timezone('Asia/Kolkata')->format('H:i'));
+        $this->assertSame('16:30', $wedUpdated->deactivate_at->copy()->timezone('Asia/Kolkata')->format('H:i'));
+
+        $trainerReschedNotif = Notification::where('user_id', $ctx['trainer']->id)->where('type', 'class_rescheduled')->first();
+        $studentReschedNotif = Notification::where('user_id', $ctx['student']->id)->where('type', 'class_rescheduled')->first();
+        $this->assertNotNull($trainerReschedNotif);
+        $this->assertNotNull($studentReschedNotif);
+        $this->assertStringContainsString('02:00 PM', $trainerReschedNotif->message);
+        $this->assertStringContainsString('https://meet.google.com/smart-batch-001', $studentReschedNotif->message);
+
+        // Repeat identical reschedule call -> changed: false, zero duplicate notifications
+        $this->patchJson("/api/super-admin/meeting-schedules/{$wedSession->id}", [
+            'action' => 'reschedule',
+            'class_date' => $wednesday->toDateString(),
+            'start_time' => '14:00',
+            'end_time' => '15:30',
+        ])->assertOk()->assertJsonPath('changed', false);
+        $this->assertSame(1, Notification::where('user_id', $ctx['student']->id)->where('type', 'class_rescheduled')->count());
+
+        // 2. Cross-date move: Move Monday -> Thursday; syncBatchSchedule MUST NOT recreate Monday!
+        $moveRes = $this->patchJson("/api/super-admin/meeting-schedules/{$monSession->id}", [
+            'action' => 'reschedule',
+            'class_date' => $thursday->toDateString(),
+            'start_time' => '16:00',
+            'end_time' => '17:00',
+            'reason' => 'Shifted to Thursday',
+        ])->assertOk()
+            ->assertJsonPath('moved', true)
+            ->assertJsonPath('changed', true);
+
+        $movedSessionId = $moveRes->json('live_class.id');
+        $this->assertNotSame($monSession->id, $movedSessionId);
+        $this->assertSame('cancelled', $monSession->fresh()->status);
+        $this->assertSame('cancelled', $monSession->fresh()->meeting_status);
+        $this->assertTrue((bool) $monSession->fresh()->is_one_day_override);
+        $this->assertSame(0, MeetingLinkJob::where('live_class_id', $monSession->id)->where('status', 'pending')->count());
+
+        $thuSession = LiveClass::findOrFail($movedSessionId);
+        $this->assertSame($thursday->toDateString(), $thuSession->class_date->toDateString());
+        $this->assertSame('rescheduled', $thuSession->status);
+        $this->assertSame('14:00', $thuSession->activate_at->copy()->timezone('Asia/Kolkata')->format('H:i'));
+        $this->assertSame('18:00', $thuSession->deactivate_at->copy()->timezone('Asia/Kolkata')->format('H:i'));
+        $this->assertSame(2, MeetingLinkJob::where('live_class_id', $thuSession->id)->where('status', 'pending')->count());
+
+        // Run rolling scheduler sync & command -> Monday MUST remain cancelled (never recreated), Wednesday untouched
+        MeetingScheduleService::syncBatchSchedule($ctx['batch']->fresh());
+        Artisan::call('lms:process-meeting-links');
+        $this->assertSame(1, LiveClass::where('batch_id', $ctx['batch']->id)->whereDate('class_date', $monday->toDateString())->count());
+        $this->assertSame('cancelled', $monSession->fresh()->status);
+        $this->assertSame('14:00', $wedSession->fresh()->scheduled_at->copy()->timezone('Asia/Kolkata')->format('H:i'));
+        $this->assertSame(['Mon', 'Wed'], $ctx['batch']->fresh()->class_days);
+
+        // 3. Cancellation and restoration on Wednesday
+        $this->patchJson("/api/super-admin/meeting-schedules/{$wedSession->id}", [
+            'action' => 'cancel',
+            'reason' => 'Venue maintenance',
+        ])->assertOk()->assertJsonPath('changed', true);
+        $this->assertSame('cancelled', $wedSession->fresh()->status);
+        $this->assertSame(0, MeetingLinkJob::where('live_class_id', $wedSession->id)->where('status', 'pending')->count());
+        $this->assertSame(1, Notification::where('user_id', $ctx['student']->id)->where('type', 'class_cancelled')->count());
+
+        // Duplicate cancel is a no-op
+        $this->patchJson("/api/super-admin/meeting-schedules/{$wedSession->id}", [
+            'action' => 'cancel',
+        ])->assertOk()->assertJsonPath('changed', false);
+        $this->assertSame(1, Notification::where('user_id', $ctx['student']->id)->where('type', 'class_cancelled')->count());
+
+        // Restore Wednesday -> original 10:00-11:00 timing, pending jobs recreated, participants notified
+        $this->patchJson("/api/super-admin/meeting-schedules/{$wedSession->id}", [
+            'action' => 'restore',
+        ])->assertOk()->assertJsonPath('changed', true);
+        $wedRestored = $wedSession->fresh();
+        $this->assertSame('scheduled', $wedRestored->status);
+        $this->assertSame('10:00', $wedRestored->scheduled_at->copy()->timezone('Asia/Kolkata')->format('H:i'));
+        $this->assertSame('08:00', $wedRestored->activate_at->copy()->timezone('Asia/Kolkata')->format('H:i'));
+        $this->assertSame(2, MeetingLinkJob::where('live_class_id', $wedSession->id)->where('status', 'pending')->count());
+        $this->assertSame(1, Notification::where('user_id', $ctx['student']->id)->where('type', 'class_restored')->count());
+    }
+
+    public function test_batch_update_syncs_weekdays_timings_status_and_rolling_horizon(): void
+    {
+        Mail::fake();
+        $monday = Carbon::now('Asia/Kolkata')->next(Carbon::MONDAY);
+        $wednesday = $monday->copy()->addDays(2);
+        $thursday = $monday->copy()->addDays(3);
+        $this->travelTo($monday->copy()->setTime(6, 0));
+
+        $ctx = $this->createTestBatch([
+            'start_date' => $monday->toDateString(),
+            'end_date' => $monday->copy()->addDays(45)->toDateString(),
+            'class_days' => ['Mon', 'Wed'],
+            'start_time' => '10:00',
+            'end_time' => '11:00',
+        ]);
+
+        // Rolling 30-day horizon generated at creation; advancing 25 days extends new sessions
+        $initialCount = LiveClass::where('batch_id', $ctx['batch']->id)->count();
+        $this->assertGreaterThanOrEqual(8, $initialCount);
+        $this->travelTo($monday->copy()->addDays(25)->setTime(6, 0));
+        Artisan::call('lms:process-meeting-links', ['--horizon' => 30]);
+        $extendedCount = LiveClass::where('batch_id', $ctx['batch']->id)->count();
+        $this->assertGreaterThan($initialCount, $extendedCount);
+
+        // Travel back to Monday start
+        $this->travelTo($monday->copy()->setTime(6, 0));
+        $wedSession = MeetingScheduleService::findBatchSessionForDate($ctx['batch']->id, $wednesday->toDateString());
+        $this->assertNotNull($wedSession);
+
+        Notification::query()->delete();
+        Sanctum::actingAs($ctx['superAdmin']);
+
+        // Update class_days (Mon, Wed -> Mon, Thu), start_time (10:00 -> 15:00), end_time (11:00 -> 16:30), meeting_url
+        $this->putJson("/api/batches/{$ctx['batch']->id}", [
+            'class_days' => ['Mon', 'Thu'],
+            'start_time' => '15:00',
+            'end_time' => '16:30',
+            'meeting_url' => 'https://meet.google.com/upd-batch-002',
+        ])->assertOk();
+
+        // Obsolete Wednesday session cancelled and its pending jobs cancelled
+        $this->assertSame('cancelled', $wedSession->fresh()->status);
+        $this->assertSame(0, MeetingLinkJob::where('live_class_id', $wedSession->id)->where('status', 'pending')->count());
+
+        // Thursday session created with new timing & link
+        $thuSession = MeetingScheduleService::findBatchSessionForDate($ctx['batch']->id, $thursday->toDateString());
+        $this->assertNotNull($thuSession);
+        $this->assertSame('scheduled', $thuSession->status);
+        $this->assertSame('15:00', $thuSession->scheduled_at->copy()->timezone('Asia/Kolkata')->format('H:i'));
+        $this->assertSame('13:00', $thuSession->activate_at->copy()->timezone('Asia/Kolkata')->format('H:i'));
+        $this->assertSame('17:30', $thuSession->deactivate_at->copy()->timezone('Asia/Kolkata')->format('H:i'));
+        $this->assertSame('https://meet.google.com/upd-batch-002', $thuSession->meeting_url);
+
+        // Trainer & Student notified once with updated link
+        $notif = Notification::where('user_id', $ctx['student']->id)->where('type', 'batch_schedule_updated')->first();
+        $this->assertNotNull($notif);
+        $this->assertStringContainsString('https://meet.google.com/upd-batch-002', $notif->message);
+
+        // Cancelling batch cancels all future unstarted sessions & pending jobs
+        $this->putJson("/api/batches/{$ctx['batch']->id}", [
+            'status' => 'cancelled',
+        ])->assertOk();
+
+        $this->assertSame('cancelled', $thuSession->fresh()->status);
+        $this->assertSame(0, MeetingLinkJob::where('batch_id', $ctx['batch']->id)->where('status', 'pending')->count());
+        $this->assertNotNull(Notification::where('user_id', $ctx['student']->id)->where('type', 'batch_schedule_cancelled')->first());
+    }
+
+    public function test_trainer_leave_and_timezone_midnight_boundary_handling(): void
+    {
+        Mail::fake();
+        $monday = Carbon::now('Asia/Kolkata')->next(Carbon::MONDAY);
+        $tuesday = $monday->copy()->addDay();
+        $this->travelTo($monday->copy()->setTime(0, 10));
+
+        // 01:00 AM - 02:30 AM IST => UTC date is previous Sunday 19:30 - 21:00!
+        $ctx = $this->createTestBatch([
+            'start_date' => $monday->toDateString(),
+            'end_date' => $tuesday->toDateString(),
+            'class_days' => ['Mon', 'Tue'],
+            'start_time' => '01:00',
+            'end_time' => '02:30',
+            'timezone' => 'Asia/Kolkata',
+        ]);
+
+        $monSession = MeetingScheduleService::findBatchSessionForDate($ctx['batch']->id, $monday->toDateString());
+        $tueSession = MeetingScheduleService::findBatchSessionForDate($ctx['batch']->id, $tuesday->toDateString());
+        $this->assertNotNull($monSession);
+        $this->assertNotNull($tueSession);
+
+        // UTC date differs from IST class_date; verify IST date & 2h before / 1h after window
+        $this->assertSame($monday->toDateString(), $monSession->class_date->toDateString());
+        $this->assertNotSame($monSession->class_date->toDateString(), $monSession->scheduled_at->copy()->utc()->toDateString());
+        $this->assertSame('23:00', $monSession->activate_at->copy()->timezone('Asia/Kolkata')->format('H:i'));
+        $this->assertSame('03:30', $monSession->deactivate_at->copy()->timezone('Asia/Kolkata')->format('H:i'));
+
+        // Trainer requests leave specifically for Monday (using IST date, despite UTC Sunday boundary!)
+        Sanctum::actingAs($ctx['trainer']);
+        $leaveRes = $this->postJson('/api/trainer-leaves', [
+            'batch_id' => $ctx['batch']->id,
+            'from_date' => $monday->toDateString(),
+            'to_date' => $monday->toDateString(),
+            'reason' => 'Personal emergency',
+        ])->assertCreated();
+        $leaveId = $leaveRes->json('trainer_leave.id');
+
+        Notification::query()->delete();
+        Sanctum::actingAs($ctx['superAdmin']);
+
+        // Approving trainer leave cancels only Monday's session, notifies students, and keeps Tuesday untouched
+        $this->patchJson("/api/trainer-leaves/{$leaveId}/review", [
+            'status' => 'approved',
+        ])->assertOk();
+
+        $this->assertSame('cancelled', $monSession->fresh()->status);
+        $this->assertSame('cancelled', $monSession->fresh()->meeting_status);
+        $this->assertSame(0, MeetingLinkJob::where('live_class_id', $monSession->id)->where('status', 'pending')->count());
+        $this->assertSame('scheduled', $tueSession->fresh()->status);
+        $this->assertSame(['Mon', 'Tue'], $ctx['batch']->fresh()->class_days);
+        $this->assertNotNull(Notification::where('user_id', $ctx['student']->id)->where('type', 'class_cancelled')->first());
+
+        // Assigning substitute trainer for Monday restores the leave-cancelled session with replacement_trainer_id set
+        $divyaTrainer = User::where('email', 'divyapcs@gmail.com')->firstOrFail();
+        $ctx['course']->trainers()->syncWithoutDetaching([$divyaTrainer->id]);
+
+        $this->postJson('/api/trainer-replacements', [
+            'batch_id' => $ctx['batch']->id,
+            'original_trainer_id' => $ctx['trainer']->id,
+            'replacement_trainer_id' => $divyaTrainer->id,
+            'start_date' => $monday->toDateString(),
+            'end_date' => $monday->toDateString(),
+            'reason' => 'Substitute assigned for Monday leave',
+        ])->assertCreated();
+
+        $monRestored = $monSession->fresh();
+        $this->assertSame('scheduled', $monRestored->status);
+        $this->assertSame($ctx['trainer']->id, $monRestored->trainer_id);
+        $this->assertSame($divyaTrainer->id, $monRestored->replacement_trainer_id);
+        $this->assertNull($tueSession->fresh()->replacement_trainer_id);
+        $this->assertGreaterThan(0, MeetingLinkJob::where('live_class_id', $monSession->id)->where('status', 'pending')->count());
     }
 }

@@ -20,16 +20,17 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
-import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { ErrorState } from '../../components/ui/ErrorState';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
+import { PageHeader } from '../../components/ui/PageHeader';
 import { ProgressBar } from '../../components/ui/ProgressBar';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { Tabs } from '../../components/ui/Tabs';
+import { EditCourseModal } from '../../components/courses/EditCourseModal';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
@@ -59,7 +60,6 @@ export function CourseDetailPlayerPage() {
   const [course, setCourse] = useState(null);
   const [hasFullAccess, setHasFullAccess] = useState(false);
   const [enrollment, setEnrollment] = useState(null);
-  const [categories, setCategories] = useState([]);
   const [activeLesson, setActiveLesson] = useState(null);
   const [viewMode, setViewMode] = useState(searchParams.get('mode') === 'learn' ? 'player' : 'overview');
   const [playerTab, setPlayerTab] = useState('notes');
@@ -70,6 +70,8 @@ export function CourseDetailPlayerPage() {
   const [editingLesson, setEditingLesson] = useState(null);
   const [deleteLessonTarget, setDeleteLessonTarget] = useState(null);
   const [lessonForm, setLessonForm] = useState(EMPTY_LESSON_FORM);
+  const [lessonErrors, setLessonErrors] = useState({});
+  const [showAdvancedLessonOptions, setShowAdvancedLessonOptions] = useState(false);
 
   const [moduleModalOpen, setModuleModalOpen] = useState(false);
   const [editingModule, setEditingModule] = useState(null);
@@ -78,17 +80,10 @@ export function CourseDetailPlayerPage() {
     title: '',
     description: '',
     daily_plan: [],
-    original_lesson_ids: [],
   });
+  const [moduleErrors, setModuleErrors] = useState({});
 
   const [editCourseOpen, setEditCourseOpen] = useState(false);
-  const [courseEditForm, setCourseEditForm] = useState({
-    title: '',
-    description: '',
-    category_id: '',
-    total_days: '',
-    thumbnail: null,
-  });
 
   const [monitorData, setMonitorData] = useState(null);
   const [viewerDoc, setViewerDoc] = useState(null);
@@ -99,18 +94,11 @@ export function CourseDetailPlayerPage() {
   const loadCourse = useCallback(async () => {
     setError(null);
     try {
-      const reqs = [api.get(`/courses/${courseId}`)];
-      if (canManage) {
-        reqs.push(api.get('/categories'));
-      }
-      const [res, catsRes] = await Promise.all(reqs);
+      const res = await api.get(`/courses/${courseId}`);
       const loadedCourse = res.data.course;
       setCourse(loadedCourse);
       setHasFullAccess(Boolean(res.data.has_full_access));
       setEnrollment(res.data.enrollment);
-      if (catsRes?.data?.categories) {
-        setCategories(catsRes.data.categories);
-      }
 
       const allLessons = (loadedCourse?.modules || []).flatMap((m, idx) =>
         (m.lessons || []).map((l) => ({
@@ -136,7 +124,7 @@ export function CourseDetailPlayerPage() {
     } finally {
       setLoading(false);
     }
-  }, [courseId, canManage]);
+  }, [courseId]);
 
   useEffect(() => {
     loadCourse();
@@ -163,58 +151,43 @@ export function CourseDetailPlayerPage() {
     setSearchParams(mode === 'player' ? { mode: 'learn' } : {});
   };
 
-  const syncCourseTitleFromModules = async (updatedTitles) => {
-    const cleanTitles = updatedTitles.map((t) => t.trim()).filter(Boolean);
-    if (cleanTitles.length === 0) return;
-    await api.post(`/courses/${courseId}`, { title: cleanTitles.join(', ') });
-  };
-
   const openAddModuleModal = () => {
     setEditingModule(null);
+    setModuleErrors({});
     setModuleForm({
       title: '',
       description: '',
       daily_plan: [
         {
-          id: null,
+          uid: `new-mod-day-${Date.now()}`,
           day_number: '1',
           topic: '',
-          subtopics_text: '',
           duration_minutes: '60',
           notes_content: '',
-          lesson_type: 'notes',
         },
       ],
-      original_lesson_ids: [],
     });
     setModuleModalOpen(true);
   };
 
   const openEditModuleModal = (mod) => {
-    const existingLessons = (mod.lessons || []).map((l, idx) => ({
-      id: l.id,
-      day_number: l.day_number ? String(l.day_number) : String(idx + 1),
-      topic: l.title || '',
-      subtopics_text: Array.isArray(l.subtopics) ? l.subtopics.join(', ') : '',
-      duration_minutes: l.duration_minutes ? String(l.duration_minutes) : '60',
-      notes_content: l.notes_content || l.content || '',
-      lesson_type: l.lesson_type || 'notes',
-    }));
-
     setEditingModule(mod);
+    setModuleErrors({});
+    const fallbackDesc = modules.length === 1 ? (course?.description || '') : '';
     setModuleForm({
       title: mod.title || '',
-      description: mod.description || '',
-      daily_plan: existingLessons,
-      original_lesson_ids: (mod.lessons || []).map((l) => l.id),
+      description: mod.description ?? fallbackDesc,
+      daily_plan: [],
     });
     setModuleModalOpen(true);
   };
 
   const closeModuleModal = () => {
+    if (processing) return;
     setModuleModalOpen(false);
     setEditingModule(null);
-    setModuleForm({ title: '', description: '', daily_plan: [], original_lesson_ids: [] });
+    setModuleErrors({});
+    setModuleForm({ title: '', description: '', daily_plan: [] });
   };
 
   const addModuleDayRow = () => {
@@ -223,95 +196,105 @@ export function CourseDetailPlayerPage() {
       daily_plan: [
         ...p.daily_plan,
         {
-          id: null,
+          uid: `new-mod-day-${Date.now()}-${p.daily_plan.length + 1}`,
           day_number: String(p.daily_plan.length + 1),
           topic: '',
-          subtopics_text: '',
           duration_minutes: '60',
           notes_content: '',
-          lesson_type: 'notes',
         },
       ],
     }));
   };
 
-  const updateModuleDayRow = (idx, field, value) => {
+  const updateModuleDayRow = (uid, field, value) => {
+    setModuleErrors((prev) => {
+      const next = { ...prev };
+      delete next[`row_${uid}_${field}`];
+      return next;
+    });
     setModuleForm((p) => ({
       ...p,
-      daily_plan: p.daily_plan.map((r, i) => (i === idx ? { ...r, [field]: value } : r)),
+      daily_plan: p.daily_plan.map((r) => (r.uid === uid ? { ...r, [field]: value } : r)),
     }));
   };
 
-  const removeModuleDayRow = (idx) => {
+  const removeModuleDayRow = (uid) => {
     setModuleForm((p) => ({
       ...p,
-      daily_plan: p.daily_plan.filter((_, i) => i !== idx),
+      daily_plan: p.daily_plan
+        .filter((r) => r.uid !== uid)
+        .map((r, idx) => ({ ...r, day_number: String(idx + 1) })),
     }));
   };
 
   const handleSaveModule = async (e) => {
     e.preventDefault();
-    if (!moduleForm.title.trim()) {
-      toast.error('Module name is required.');
+    if (processing) return;
+
+    const nextErrors = {};
+    const cleanTitle = String(moduleForm.title || '').trim();
+    const cleanDesc = String(moduleForm.description || '').trim();
+
+    if (!cleanTitle) {
+      nextErrors.title = 'Module Name is required.';
+    }
+    if (!cleanDesc) {
+      nextErrors.description = 'Module Description is required.';
+    }
+
+    if (!editingModule) {
+      moduleForm.daily_plan.forEach((row, idx) => {
+        if (!String(row.topic || '').trim()) {
+          nextErrors[`row_${row.uid}_topic`] = `Day ${idx + 1}: Lesson Topic / Title is required.`;
+        }
+        if (!String(row.notes_content || '').trim()) {
+          nextErrors[`row_${row.uid}_notes_content`] = `Day ${idx + 1}: Lesson Description is required.`;
+        }
+      });
+    }
+
+    setModuleErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      toast.error(Object.values(nextErrors)[0] || 'Please complete all required module fields.');
       return;
     }
+
     setProcessing(true);
     try {
-      let targetModuleId = editingModule?.id;
       if (editingModule) {
         await api.post(`/modules/${editingModule.id}`, {
-          title: moduleForm.title.trim(),
-          description: moduleForm.description || null,
+          title: cleanTitle,
+          description: cleanDesc,
         });
+        toast.success(`Module "${cleanTitle}" updated.`);
       } else {
         const res = await api.post(`/courses/${courseId}/modules`, {
-          title: moduleForm.title.trim(),
-          description: moduleForm.description || null,
+          title: cleanTitle,
+          description: cleanDesc,
         });
-        targetModuleId = res.data.module?.id;
-      }
+        const targetModuleId = res.data.module?.id;
 
-      if (targetModuleId) {
-        const keptIds = new Set(moduleForm.daily_plan.map((r) => r.id).filter(Boolean));
-        const deletedIds = (moduleForm.original_lesson_ids || []).filter((id) => !keptIds.has(id));
-        for (const delId of deletedIds) {
-          await api.delete(`/lessons/${delId}`);
-        }
-
-        for (let i = 0; i < moduleForm.daily_plan.length; i += 1) {
-          const row = moduleForm.daily_plan[i];
-          const title = String(row.topic || '').trim();
-          if (!title) continue;
-          const subtopics = String(row.subtopics_text || '')
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean);
-
-          const lessonPayload = {
-            title,
-            day_number: Number(row.day_number) || i + 1,
-            lesson_type: row.lesson_type || 'notes',
-            duration_minutes: Math.max(1, Number(row.duration_minutes) || 60),
-            notes_content: row.notes_content || '',
-            content: row.notes_content || '',
-            subtopics,
-          };
-
-          if (row.id) {
-            await api.post(`/lessons/${row.id}`, lessonPayload);
-          } else {
-            await api.post(`/modules/${targetModuleId}/lessons`, lessonPayload);
+        if (targetModuleId) {
+          for (let i = 0; i < moduleForm.daily_plan.length; i += 1) {
+            const row = moduleForm.daily_plan[i];
+            const desc = String(row.notes_content || '').trim();
+            await api.post(`/modules/${targetModuleId}/lessons`, {
+              title: String(row.topic || '').trim(),
+              day_number: Number(row.day_number) || i + 1,
+              lesson_type: 'notes',
+              duration_minutes: Math.max(1, Number(row.duration_minutes) || 60),
+              notes_content: desc,
+              content: desc,
+            });
           }
         }
+        toast.success(`Module "${cleanTitle}" added.`);
       }
 
-      const nextTitles = editingModule
-        ? modules.map((m) => (m.id === editingModule.id ? moduleForm.title.trim() : m.title))
-        : [...modules.map((m) => m.title), moduleForm.title.trim()];
-      await syncCourseTitleFromModules(nextTitles);
-
-      toast.success(editingModule ? `Module "${moduleForm.title.trim()}" updated.` : `Module "${moduleForm.title.trim()}" added.`);
-      closeModuleModal();
+      setModuleModalOpen(false);
+      setEditingModule(null);
+      setModuleErrors({});
+      setModuleForm({ title: '', description: '', daily_plan: [] });
       await loadCourse();
     } catch (err) {
       toast.error(getApiErrorMessage(err));
@@ -321,16 +304,10 @@ export function CourseDetailPlayerPage() {
   };
 
   const confirmDeleteModule = async () => {
-    if (!deleteModuleTarget) return;
+    if (!deleteModuleTarget || processing) return;
     setProcessing(true);
     try {
       await api.delete(`/modules/${deleteModuleTarget.id}`);
-      const remainingTitles = modules
-        .filter((m) => m.id !== deleteModuleTarget.id)
-        .map((m) => m.title);
-      if (remainingTitles.length > 0) {
-        await syncCourseTitleFromModules(remainingTitles);
-      }
       toast.success(`Module "${deleteModuleTarget.title}" removed.`);
       setDeleteModuleTarget(null);
       await loadCourse();
@@ -342,55 +319,36 @@ export function CourseDetailPlayerPage() {
   };
 
   const openEditCourseDetailsModal = () => {
-    setCourseEditForm({
-      title: course?.title || '',
-      description: course?.description || '',
-      category_id: String(course?.category_id || ''),
-      total_days: course?.total_days ? String(course.total_days) : '',
-      thumbnail: null,
-    });
     setEditCourseOpen(true);
   };
 
-  const handleSaveCourseDetails = async (e) => {
-    e.preventDefault();
-    setProcessing(true);
-    try {
-      const fd = new FormData();
-      fd.append('title', courseEditForm.title);
-      fd.append('description', courseEditForm.description);
-      if (courseEditForm.category_id) fd.append('category_id', courseEditForm.category_id);
-      if (courseEditForm.total_days) fd.append('total_days', courseEditForm.total_days);
-      if (courseEditForm.thumbnail) fd.append('thumbnail', courseEditForm.thumbnail);
-      await api.post(`/courses/${courseId}`, fd);
-      toast.success('Course details updated.');
-      setEditCourseOpen(false);
-      await loadCourse();
-    } catch (err) {
-      toast.error(getApiErrorMessage(err));
-    } finally {
-      setProcessing(false);
-    }
-  };
-
   const openAddLessonModal = (mod) => {
+    const maxDay = (mod.lessons || []).reduce(
+      (max, l, idx) => Math.max(max, Number(l.day_number) || idx + 1),
+      0
+    );
     setEditingLesson(null);
+    setLessonErrors({});
+    setShowAdvancedLessonOptions(false);
     setLessonModalModule(mod);
     setLessonForm({
       ...EMPTY_LESSON_FORM,
-      day_number: String((mod.lessons?.length || 0) + 1),
+      day_number: String(maxDay + 1),
     });
   };
 
   const openEditLessonModal = (mod, lesson) => {
+    const resolvedDesc = lesson.notes_content || lesson.content || '';
     setEditingLesson(lesson);
+    setLessonErrors({});
+    setShowAdvancedLessonOptions(false);
     setLessonModalModule(mod);
     setLessonForm({
       title: lesson.title || '',
-      day_number: lesson.day_number ? String(lesson.day_number) : '',
+      day_number: lesson.day_number ? String(lesson.day_number) : '1',
       lesson_type: lesson.lesson_type || 'notes',
-      content: lesson.content || lesson.notes_content || '',
-      notes_content: lesson.notes_content || lesson.content || '',
+      content: resolvedDesc,
+      notes_content: resolvedDesc,
       learning_objectives: lesson.learning_objectives || '',
       expected_completion: lesson.expected_completion || '',
       topics_text: Array.isArray(lesson.topics) && lesson.topics.length > 0
@@ -407,25 +365,50 @@ export function CourseDetailPlayerPage() {
   };
 
   const closeLessonModal = () => {
+    if (processing) return;
     setLessonModalModule(null);
     setEditingLesson(null);
+    setLessonErrors({});
+    setShowAdvancedLessonOptions(false);
     setLessonForm(EMPTY_LESSON_FORM);
   };
 
   const handleSaveLesson = async (e) => {
     e.preventDefault();
-    if (!lessonModalModule) return;
+    if (!lessonModalModule || processing) return;
+
+    const nextErrors = {};
+    const cleanTitle = String(lessonForm.title || '').trim();
+    const cleanDesc = String(lessonForm.notes_content || lessonForm.content || '').trim();
+    const dayNum = Number(lessonForm.day_number);
+
+    if (!Number.isInteger(dayNum) || dayNum < 1) {
+      nextErrors.day_number = 'Valid day number (1 or higher) is required.';
+    }
+    if (!cleanTitle) {
+      nextErrors.title = 'Lesson Topic / Title is required.';
+    }
+    if (!cleanDesc) {
+      nextErrors.notes_content = 'Lesson Description is required.';
+    }
+
+    setLessonErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      toast.error(Object.values(nextErrors)[0] || 'Please complete all required lesson fields.');
+      return;
+    }
+
     setProcessing(true);
     try {
       const fd = new FormData();
-      fd.append('title', lessonForm.title);
-      if (lessonForm.day_number) fd.append('day_number', lessonForm.day_number);
-      fd.append('lesson_type', lessonForm.lesson_type);
-      fd.append('content', lessonForm.content);
-      fd.append('notes_content', lessonForm.notes_content || lessonForm.content);
+      fd.append('title', cleanTitle);
+      fd.append('day_number', String(dayNum));
+      fd.append('lesson_type', lessonForm.lesson_type || 'notes');
+      fd.append('content', cleanDesc);
+      fd.append('notes_content', cleanDesc);
       if (lessonForm.learning_objectives) fd.append('learning_objectives', lessonForm.learning_objectives);
       if (lessonForm.expected_completion) fd.append('expected_completion', lessonForm.expected_completion);
-      fd.append('duration_minutes', lessonForm.duration_minutes || '60');
+      fd.append('duration_minutes', String(Math.max(1, Number(lessonForm.duration_minutes) || 60)));
       fd.append('is_preview', lessonForm.is_preview ? '1' : '0');
       fd.append('is_mandatory', lessonForm.is_mandatory ? '1' : '0');
 
@@ -448,10 +431,14 @@ export function CourseDetailPlayerPage() {
         toast.success('Lesson updated.');
       } else {
         await api.post(`/modules/${lessonModalModule.id}/lessons`, fd);
-        toast.success('Structured lesson saved.');
+        toast.success('Lesson added.');
       }
 
-      closeLessonModal();
+      setLessonModalModule(null);
+      setEditingLesson(null);
+      setLessonErrors({});
+      setShowAdvancedLessonOptions(false);
+      setLessonForm(EMPTY_LESSON_FORM);
       await loadCourse();
     } catch (err) {
       toast.error(getApiErrorMessage(err));
@@ -461,7 +448,7 @@ export function CourseDetailPlayerPage() {
   };
 
   const confirmDeleteLesson = async () => {
-    if (!deleteLessonTarget) return;
+    if (!deleteLessonTarget || processing) return;
     setProcessing(true);
     try {
       await api.delete(`/lessons/${deleteLessonTarget.id}`);
@@ -516,6 +503,15 @@ export function CourseDetailPlayerPage() {
   const totalDurationDays = Number(course.duration_days ?? course.total_days ?? flatLessons.length);
   const totalLessonsCount = Number(course.total_lessons_count ?? flatLessons.length);
 
+  const dashboardRoute =
+    user?.role === 'super_admin'
+      ? '/super-admin/dashboard'
+      : user?.role === 'organization'
+      ? '/organization/dashboard'
+      : user?.role === 'trainer'
+      ? '/trainer/dashboard'
+      : '/student/dashboard';
+
   const listRoute =
     user?.role === 'super_admin'
       ? '/super-admin/courses'
@@ -536,65 +532,62 @@ export function CourseDetailPlayerPage() {
 
   return (
     <div className="space-y-6">
-      <Breadcrumbs items={[{ label: 'Courses', to: listRoute }, { label: course.title }]} />
+      <PageHeader
+        breadcrumbs={[
+          { label: 'Dashboard', to: dashboardRoute },
+          { label: user?.role === 'super_admin' ? 'Course Management' : 'Courses', to: listRoute },
+          { label: course.title },
+        ]}
+        title={course.title}
+        subtitle={course.description || 'Explore course modules, daily lessons, study materials, and completion progress.'}
+      />
 
-      <div className="rounded-2xl border border-[#E2E7FB] bg-white p-4 sm:p-5 shadow-[0_4px_20px_-6px_rgba(17,21,107,0.08)] space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EDF1FE] pb-3.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => navigate(listRoute)} className="shrink-0">
-              <ArrowLeft className="h-4 w-4" />
-              Back
-            </Button>
-            <span className="hidden sm:inline-block h-4 w-px bg-[#E2E7FB] mx-0.5" aria-hidden="true" />
-            {course.category?.name && <Badge tone="blue">{course.category.name}</Badge>}
-            <Badge tone="navy">
-              {modulesCount} {modulesCount === 1 ? 'Module' : 'Modules'}
-            </Badge>
-            <span className="inline-flex items-center rounded-full border border-[#E2E7FB] bg-[#F5F7FF] px-2.5 py-0.5 text-xs font-semibold text-[#11156B]">
-              {totalDurationDays} {totalDurationDays === 1 ? 'Day' : 'Days'}
-            </span>
-            <Badge status={course.status}>{course.status}</Badge>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {hasFullAccess && (
-              <Link to={discussionsRoute}>
-                <Button variant="outline" size="sm">
-                  <MessageSquare className="h-4 w-4" />
-                  Cohort Chat
-                </Button>
-              </Link>
-            )}
-            {canManage && (
-              <>
-                <Button variant="outline" size="sm" onClick={openEditCourseDetailsModal}>
-                  <Edit3 className="h-4 w-4" />
-                  Edit Course
-                </Button>
-                <Button variant="outline" size="sm" onClick={loadMonitor}>
-                  <Layers className="h-4 w-4" />
-                  Course Monitor
-                </Button>
-              </>
-            )}
-          </div>
+      <div className="rounded-2xl border border-[#E2E7FB] bg-white p-4 sm:p-5 shadow-[0_4px_20px_-6px_rgba(17,21,107,0.08)] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => navigate(listRoute)} className="shrink-0">
+            <ArrowLeft className="h-4 w-4" />
+            Back
+          </Button>
+          <span className="hidden sm:inline-block h-4 w-px bg-[#E2E7FB] mx-0.5" aria-hidden="true" />
+          {course.category?.name && <Badge tone="blue">{course.category.name}</Badge>}
+          <Badge tone="navy">
+            {modulesCount} {modulesCount === 1 ? 'Module' : 'Modules'}
+          </Badge>
+          <span className="inline-flex items-center rounded-full border border-[#E2E7FB] bg-[#F5F7FF] px-2.5 py-0.5 text-xs font-semibold text-[#11156B]">
+            {totalDurationDays} {totalDurationDays === 1 ? 'Day' : 'Days'}
+          </span>
+          <Badge status={course.status}>{course.status}</Badge>
         </div>
 
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <h1 className="font-display text-2xl sm:text-[26px] font-extrabold tracking-tight text-[#11156B]">
-            {course.title}
-          </h1>
-
-          <div className="shrink-0">
-            <Tabs
-              activeTab={viewMode}
-              onChange={switchMode}
-              tabs={[
-                { value: 'overview', label: 'Course Overview', icon: BookOpen },
-                { value: 'player', label: 'Study Workspace', icon: FileText },
-              ]}
-            />
-          </div>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {hasFullAccess && (
+            <Link to={discussionsRoute}>
+              <Button variant="outline" size="sm">
+                <MessageSquare className="h-4 w-4" />
+                Cohort Chat
+              </Button>
+            </Link>
+          )}
+          {canManage && (
+            <>
+              <Button variant="outline" size="sm" onClick={openEditCourseDetailsModal}>
+                <Edit3 className="h-4 w-4" />
+                Edit Course
+              </Button>
+              <Button variant="outline" size="sm" onClick={loadMonitor}>
+                <Layers className="h-4 w-4" />
+                Course Monitor
+              </Button>
+            </>
+          )}
+          <Tabs
+            activeTab={viewMode}
+            onChange={switchMode}
+            tabs={[
+              { value: 'overview', label: 'Course Overview', icon: BookOpen },
+              { value: 'player', label: 'Study Workspace', icon: FileText },
+            ]}
+          />
         </div>
       </div>
 
@@ -757,16 +750,20 @@ export function CourseDetailPlayerPage() {
                                   ) : (
                                     <FileText className="h-3.5 w-3.5 shrink-0 text-[#2638A8]" />
                                   )}
-                                  <span className="text-slate-400 shrink-0">
-                                    {lesson.day_number ? `Day ${lesson.day_number}` : `${lIdx + 1}.`}
-                                  </span>
-                                  <span className="truncate">{lesson.title}</span>
-                                  {lesson.subtopics?.length > 0 && (
-                                    <span className="hidden sm:inline truncate text-[11px] text-slate-400">
-                                      — {lesson.subtopics.join(', ')}
-                                    </span>
-                                  )}
-                                  {lesson.is_preview && !hasFullAccess && <Badge tone="blue">Preview</Badge>}
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="text-slate-400 shrink-0">
+                                        {lesson.day_number ? `Day ${lesson.day_number}` : `${lIdx + 1}.`}
+                                      </span>
+                                      <span className="truncate font-semibold text-[#11156B]">{lesson.title}</span>
+                                      {lesson.is_preview && !hasFullAccess && <Badge tone="blue">Preview</Badge>}
+                                    </div>
+                                    {(lesson.notes_content || lesson.content) && (
+                                      <p className="mt-0.5 truncate text-[11px] font-normal text-slate-500">
+                                        {lesson.notes_content || lesson.content}
+                                      </p>
+                                    )}
+                                  </div>
                                 </button>
                                 <div className="flex items-center gap-2 shrink-0">
                                   {lesson.is_completed ? (
@@ -1148,299 +1145,293 @@ export function CourseDetailPlayerPage() {
         </div>
       )}
 
-      {/* Add / Edit Structured Lesson Modal */}
+      {/* Add / Edit Daily Lesson Modal */}
       <Modal
         open={Boolean(lessonModalModule)}
         onClose={closeLessonModal}
-        title={editingLesson ? 'Edit Structured Lesson' : 'Add Structured Lesson'}
+        title={editingLesson ? 'Edit Daily Lesson' : 'Add Daily Lesson'}
         subtitle={lessonModalModule ? `Module ${lessonModalModule.module_number || ''} — ${lessonModalModule.title}` : ''}
         maxWidth="max-w-xl"
       >
-        <form onSubmit={handleSaveLesson} className="space-y-3.5">
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-            <Input
-              label="Day #"
-              type="number"
-              min="1"
-              placeholder="1"
-              value={lessonForm.day_number}
-              onChange={(e) => setLessonForm({ ...lessonForm, day_number: e.target.value })}
-            />
+        <form onSubmit={handleSaveLesson} noValidate className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
             <div className="sm:col-span-3">
               <Input
-                label="Lesson Title"
-                value={lessonForm.title}
-                onChange={(e) => setLessonForm({ ...lessonForm, title: e.target.value })}
+                label="Day Number"
+                type="number"
+                min="1"
+                placeholder="1"
+                value={lessonForm.day_number}
+                onChange={(e) => {
+                  setLessonErrors((prev) => ({ ...prev, day_number: undefined }));
+                  setLessonForm({ ...lessonForm, day_number: e.target.value });
+                }}
+                error={lessonErrors.day_number}
                 required
               />
             </div>
+            <div className="sm:col-span-6">
+              <Input
+                label="Lesson Topic / Title"
+                placeholder="e.g. Introduction to C Programming"
+                value={lessonForm.title}
+                onChange={(e) => {
+                  setLessonErrors((prev) => ({ ...prev, title: undefined }));
+                  setLessonForm({ ...lessonForm, title: e.target.value });
+                }}
+                error={lessonErrors.title}
+                required
+              />
+            </div>
+            <div className="sm:col-span-3">
+              <Input
+                label="Duration (mins)"
+                type="number"
+                min="1"
+                value={lessonForm.duration_minutes}
+                onChange={(e) => setLessonForm({ ...lessonForm, duration_minutes: e.target.value })}
+              />
+            </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <Select
-              label="Lesson Type"
-              value={lessonForm.lesson_type}
-              onChange={(e) => setLessonForm({ ...lessonForm, lesson_type: e.target.value })}
-            >
-              <option value="notes">Structured Notes</option>
-              <option value="document">Protected Document (PDF/PPT/DOC)</option>
-              <option value="text">Reading Guide</option>
-              <option value="link">External Learning Links</option>
-              <option value="task">Practice Exercise</option>
-            </Select>
-            <Input
-              label="Duration (minutes)"
-              type="number"
-              value={lessonForm.duration_minutes}
-              onChange={(e) => setLessonForm({ ...lessonForm, duration_minutes: e.target.value })}
-            />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
-              label="Learning Objectives"
-              value={lessonForm.learning_objectives}
-              onChange={(e) => setLessonForm({ ...lessonForm, learning_objectives: e.target.value })}
-            />
-            <Input
-              label="Expected Completion"
-              value={lessonForm.expected_completion}
-              onChange={(e) => setLessonForm({ ...lessonForm, expected_completion: e.target.value })}
-            />
-          </div>
+
           <Textarea
-            label="Lesson Summary / Notes Content (In-App Viewer)"
+            label="Lesson Description"
+            placeholder="Describe what will be covered in this lesson..."
             rows={4}
             value={lessonForm.notes_content}
-            onChange={(e) => setLessonForm({ ...lessonForm, notes_content: e.target.value, content: e.target.value })}
+            onChange={(e) => {
+              setLessonErrors((prev) => ({ ...prev, notes_content: undefined }));
+              setLessonForm({ ...lessonForm, notes_content: e.target.value, content: e.target.value });
+            }}
+            error={lessonErrors.notes_content}
             required
           />
-          <Textarea
-            label="Sub-Topics (One per line)"
-            rows={2}
-            placeholder={'Topic 1\nTopic 2'}
-            value={lessonForm.topics_text}
-            onChange={(e) => setLessonForm({ ...lessonForm, topics_text: e.target.value })}
-          />
-          <Textarea
-            label="External Resource Links (One URL per line, optional)"
-            rows={2}
-            placeholder="https://docs.python.org/..."
-            value={lessonForm.external_links_text}
-            onChange={(e) => setLessonForm({ ...lessonForm, external_links_text: e.target.value })}
-          />
-          <div>
-            <label className="block text-xs font-medium text-[#171A35] mb-1">
-              Attach Protected Document (PDF/PPT/DOC/Image)
-            </label>
-            <input
-              type="file"
-              accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.png,.jpg,.jpeg"
-              onChange={(e) => setLessonForm({ ...lessonForm, document_file: e.target.files?.[0] || null })}
-              className="text-xs"
-            />
+
+          <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3">
+            <button
+              type="button"
+              onClick={() => setShowAdvancedLessonOptions((v) => !v)}
+              className="flex w-full items-center justify-between text-xs font-semibold text-[#2638A8] cursor-pointer"
+            >
+              <span>Additional Lesson Options (Optional)</span>
+              <span>{showAdvancedLessonOptions ? 'Hide' : 'Show'}</span>
+            </button>
+
+            {showAdvancedLessonOptions && (
+              <div className="mt-3 space-y-3 border-t border-[#E2E7FB] pt-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Select
+                    label="Lesson Type"
+                    value={lessonForm.lesson_type}
+                    onChange={(e) => setLessonForm({ ...lessonForm, lesson_type: e.target.value })}
+                  >
+                    <option value="notes">Structured Notes</option>
+                    <option value="document">Protected Document (PDF/PPT/DOC)</option>
+                    <option value="text">Reading Guide</option>
+                    <option value="link">External Learning Links</option>
+                    <option value="task">Practice Exercise</option>
+                  </Select>
+                  <Input
+                    label="Expected Completion"
+                    value={lessonForm.expected_completion}
+                    onChange={(e) => setLessonForm({ ...lessonForm, expected_completion: e.target.value })}
+                  />
+                </div>
+                <Input
+                  label="Learning Objectives"
+                  value={lessonForm.learning_objectives}
+                  onChange={(e) => setLessonForm({ ...lessonForm, learning_objectives: e.target.value })}
+                />
+                <Textarea
+                  label="Sub-Topics (One per line)"
+                  rows={2}
+                  placeholder={'Topic 1\nTopic 2'}
+                  value={lessonForm.topics_text}
+                  onChange={(e) => setLessonForm({ ...lessonForm, topics_text: e.target.value })}
+                />
+                <Textarea
+                  label="External Resource Links (One URL per line)"
+                  rows={2}
+                  placeholder="https://docs.python.org/..."
+                  value={lessonForm.external_links_text}
+                  onChange={(e) => setLessonForm({ ...lessonForm, external_links_text: e.target.value })}
+                />
+                <div>
+                  <label className="block text-xs font-medium text-[#171A35] mb-1">
+                    Attach Protected Document (PDF/PPT/DOC/Image)
+                  </label>
+                  <input
+                    type="file"
+                    accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.png,.jpg,.jpeg"
+                    onChange={(e) => setLessonForm({ ...lessonForm, document_file: e.target.files?.[0] || null })}
+                    className="text-xs"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-4 text-xs">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={lessonForm.is_preview}
+                      onChange={(e) => setLessonForm({ ...lessonForm, is_preview: e.target.checked })}
+                    />
+                    <span>Free preview</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={lessonForm.is_mandatory}
+                      onChange={(e) => setLessonForm({ ...lessonForm, is_mandatory: e.target.checked })}
+                    />
+                    <span>Mandatory for certificate</span>
+                  </label>
+                </div>
+              </div>
+            )}
           </div>
-          <div className="flex flex-wrap gap-4 text-xs">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={lessonForm.is_preview}
-                onChange={(e) => setLessonForm({ ...lessonForm, is_preview: e.target.checked })}
-              />
-              <span>Free preview</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={lessonForm.is_mandatory}
-                onChange={(e) => setLessonForm({ ...lessonForm, is_mandatory: e.target.checked })}
-              />
-              <span>Mandatory for certificate</span>
-            </label>
-          </div>
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={closeLessonModal}>Cancel</Button>
-            <Button type="submit" loading={processing}>
-              {editingLesson ? 'Update Lesson' : 'Save Lesson'}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button type="button" variant="outline" onClick={closeLessonModal} disabled={processing}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={processing} disabled={processing}>
+              {editingLesson ? 'Save Lesson' : 'Add Lesson'}
             </Button>
           </div>
         </form>
       </Modal>
 
-      {/* Add / Edit Module & Daily Plan Modal */}
+      {/* Add / Edit Module Modal */}
       <Modal
         open={moduleModalOpen}
         onClose={closeModuleModal}
-        title={editingModule ? `Edit Module — ${editingModule.title}` : 'Add New Module'}
-        subtitle="Manage module name and its daily lesson plan."
-        maxWidth="max-w-3xl"
+        title={editingModule ? 'Edit Module' : 'Add New Module'}
+        subtitle={
+          editingModule
+            ? `Update details for "${editingModule.title}". Existing lessons remain preserved.`
+            : 'Add a new module and its daily lesson plan to this course.'
+        }
+        maxWidth={editingModule ? 'max-w-lg' : 'max-w-3xl'}
       >
-        <form onSubmit={handleSaveModule} className="space-y-4">
+        <form onSubmit={handleSaveModule} noValidate className="space-y-4">
           <Input
             label="Module Name"
-            placeholder="e.g. Python"
+            placeholder="e.g. Introduction to C Programming"
             value={moduleForm.title}
-            onChange={(e) => setModuleForm({ ...moduleForm, title: e.target.value })}
+            onChange={(e) => {
+              setModuleErrors((prev) => ({ ...prev, title: undefined }));
+              setModuleForm({ ...moduleForm, title: e.target.value });
+            }}
+            error={moduleErrors.title}
             required
           />
           <Textarea
-            label="Module Description (Optional)"
-            rows={2}
+            label="Module Description"
+            placeholder="Describe what learners will master in this module..."
+            rows={3}
             value={moduleForm.description}
-            onChange={(e) => setModuleForm({ ...moduleForm, description: e.target.value })}
+            onChange={(e) => {
+              setModuleErrors((prev) => ({ ...prev, description: undefined }));
+              setModuleForm({ ...moduleForm, description: e.target.value });
+            }}
+            error={moduleErrors.description}
+            required
           />
 
-          <div className="rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-bold text-[#11156B]">
-                Daily Lesson Plan ({moduleForm.daily_plan.length} {moduleForm.daily_plan.length === 1 ? 'Day' : 'Days'})
-              </p>
-              <Button type="button" size="sm" variant="outline" onClick={addModuleDayRow}>
-                <Plus className="h-3.5 w-3.5" /> Add Day
-              </Button>
-            </div>
+          {editingModule ? (
+            <p className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-3.5 py-2.5 text-xs text-slate-600">
+              All <strong className="text-[#11156B]">{editingModule.lessons?.length || 0}</strong> existing{' '}
+              {(editingModule.lessons?.length || 0) === 1 ? 'lesson' : 'lessons'} in this module will be preserved.
+            </p>
+          ) : (
+            <div className="rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-[#11156B]">
+                  Daily Lesson Plan ({moduleForm.daily_plan.length} {moduleForm.daily_plan.length === 1 ? 'Day' : 'Days'})
+                </p>
+                <Button type="button" size="sm" variant="outline" onClick={addModuleDayRow}>
+                  <Plus className="h-3.5 w-3.5" /> Add Day
+                </Button>
+              </div>
 
-            {moduleForm.daily_plan.length === 0 ? (
-              <p className="rounded-lg bg-white p-3 text-xs text-slate-500 border border-[#EDF1FE]">
-                No daily lessons yet. Click "+ Add Day" to add lessons to this module.
-              </p>
-            ) : (
-              <div className="max-h-64 overflow-y-auto rounded-lg border border-[#E2E7FB] bg-white">
-                <table className="w-full text-left text-xs">
-                  <thead className="sticky top-0 bg-[#F6F8FC] text-[#5c638a] border-b border-[#E2E7FB]">
-                    <tr>
-                      <th className="px-2.5 py-2 w-14">Day</th>
-                      <th className="px-2.5 py-2">Topic <span className="text-rose-600" aria-hidden="true">*</span></th>
-                      <th className="px-2.5 py-2">Subtopics</th>
-                      <th className="px-2.5 py-2 w-20">Mins</th>
-                      <th className="px-2.5 py-2">Notes</th>
-                      <th className="px-2 py-2 w-10"></th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#EDF1FE]">
-                    {moduleForm.daily_plan.map((row, idx) => (
-                      <tr key={row.id || `new-${idx}`}>
-                        <td className="p-1.5">
-                          <input
-                            type="number"
-                            min="1"
-                            value={row.day_number}
-                            onChange={(e) => updateModuleDayRow(idx, 'day_number', e.target.value)}
-                            className="w-12 rounded-md border border-[#D8E1FB] px-2 py-1 text-xs"
-                          />
-                        </td>
-                        <td className="p-1.5">
-                          <input
-                            type="text"
+              {moduleForm.daily_plan.length === 0 ? (
+                <p className="rounded-lg bg-white p-3 text-xs text-slate-500 border border-[#EDF1FE]">
+                  No daily lessons yet. Click &ldquo;Add Day&rdquo; to include lessons with this module.
+                </p>
+              ) : (
+                <div className="max-h-72 space-y-2.5 overflow-y-auto pr-1">
+                  {moduleForm.daily_plan.map((row, idx) => (
+                    <div key={row.uid} className="rounded-xl border border-[#E2E7FB] bg-white p-3 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="inline-flex items-center rounded-md bg-[#2638A8] px-2 py-0.5 text-[11px] font-bold text-white">
+                          Day {row.day_number || idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => removeModuleDayRow(row.uid)}
+                          className="rounded p-1 text-rose-500 hover:bg-rose-50 cursor-pointer"
+                          title="Remove day"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-start">
+                        <div className="sm:col-span-5">
+                          <Input
+                            label="Lesson Topic / Title"
                             placeholder="Lesson topic"
                             value={row.topic}
-                            onChange={(e) => updateModuleDayRow(idx, 'topic', e.target.value)}
-                            className="w-full rounded-md border border-[#D8E1FB] px-2 py-1 text-xs"
+                            onChange={(e) => updateModuleDayRow(row.uid, 'topic', e.target.value)}
+                            error={moduleErrors[`row_${row.uid}_topic`]}
+                            required
                           />
-                        </td>
-                        <td className="p-1.5">
-                          <input
-                            type="text"
-                            placeholder="Comma separated"
-                            value={row.subtopics_text}
-                            onChange={(e) => updateModuleDayRow(idx, 'subtopics_text', e.target.value)}
-                            className="w-full rounded-md border border-[#D8E1FB] px-2 py-1 text-xs"
-                          />
-                        </td>
-                        <td className="p-1.5">
-                          <input
-                            type="number"
-                            min="5"
-                            value={row.duration_minutes}
-                            onChange={(e) => updateModuleDayRow(idx, 'duration_minutes', e.target.value)}
-                            className="w-16 rounded-md border border-[#D8E1FB] px-2 py-1 text-xs"
-                          />
-                        </td>
-                        <td className="p-1.5">
-                          <input
-                            type="text"
-                            placeholder="Notes"
+                        </div>
+                        <div className="sm:col-span-5">
+                          <Textarea
+                            label="Lesson Description"
+                            placeholder="Lesson description"
+                            rows={1}
+                            className="min-h-[42px] resize-y"
                             value={row.notes_content}
-                            onChange={(e) => updateModuleDayRow(idx, 'notes_content', e.target.value)}
-                            className="w-full rounded-md border border-[#D8E1FB] px-2 py-1 text-xs"
+                            onChange={(e) => updateModuleDayRow(row.uid, 'notes_content', e.target.value)}
+                            error={moduleErrors[`row_${row.uid}_notes_content`]}
+                            required
                           />
-                        </td>
-                        <td className="p-1.5 text-center">
-                          <button
-                            type="button"
-                            onClick={() => removeModuleDayRow(idx)}
-                            className="rounded p-1 text-rose-500 hover:bg-rose-50 cursor-pointer"
-                            title="Remove day"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={closeModuleModal}>Cancel</Button>
-            <Button type="submit" loading={processing}>{editingModule ? 'Save Module' : 'Add Module'}</Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Edit Course Details Modal */}
-      <Modal
-        open={editCourseOpen}
-        onClose={() => setEditCourseOpen(false)}
-        title="Edit Course Details"
-        maxWidth="max-w-lg"
-      >
-        <form onSubmit={handleSaveCourseDetails} className="space-y-4">
-          <Input
-            label="Course Display Title"
-            value={courseEditForm.title}
-            onChange={(e) => setCourseEditForm({ ...courseEditForm, title: e.target.value })}
-            required
-          />
-          <Select
-            label="Category"
-            value={courseEditForm.category_id}
-            onChange={(e) => setCourseEditForm({ ...courseEditForm, category_id: e.target.value })}
-            required
-          >
-            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </Select>
-          <Textarea
-            label="Course Description"
-            rows={3}
-            value={courseEditForm.description}
-            onChange={(e) => setCourseEditForm({ ...courseEditForm, description: e.target.value })}
-            required
-          />
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-            <Input
-              label="Total Course Days"
-              type="number"
-              min="1"
-              value={courseEditForm.total_days}
-              onChange={(e) => setCourseEditForm({ ...courseEditForm, total_days: e.target.value })}
-            />
-            <div>
-              <label className="block text-xs font-medium text-[#171A35] mb-1">Course Thumbnail (Optional)</label>
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={(e) => setCourseEditForm({ ...courseEditForm, thumbnail: e.target.files?.[0] || null })}
-                className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#EEF2FF] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#2638A8]"
-              />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <Input
+                            label="Mins"
+                            type="number"
+                            min="1"
+                            value={row.duration_minutes}
+                            onChange={(e) => updateModuleDayRow(row.uid, 'duration_minutes', e.target.value)}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-          </div>
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setEditCourseOpen(false)}>Cancel</Button>
-            <Button type="submit" loading={processing}>Save Course</Button>
+          )}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button type="button" variant="outline" onClick={closeModuleModal} disabled={processing}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={processing} disabled={processing}>
+              {editingModule ? 'Save Module' : 'Add Module'}
+            </Button>
           </div>
         </form>
       </Modal>
+
+      {/* Unified Edit Course Modal */}
+      <EditCourseModal
+        open={editCourseOpen}
+        courseId={courseId}
+        onClose={() => setEditCourseOpen(false)}
+        onSaved={() => loadCourse()}
+      />
 
       {/* In-App Protected Material Preview Modal */}
       <Modal open={Boolean(viewerDoc)} onClose={closeViewerDoc} title={viewerDoc?.title || 'Protected Material'} subtitle="View-only document preview" maxWidth="max-w-4xl">

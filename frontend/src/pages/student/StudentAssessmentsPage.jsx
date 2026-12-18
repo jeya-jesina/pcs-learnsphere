@@ -89,7 +89,7 @@ export function StudentAssessmentsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Student Dashboard', to: '/student/dashboard' }, { label: 'Tasks' }]}
+        breadcrumbs={[{ label: 'Dashboard', to: '/student/dashboard' }, { label: 'Tasks' }]}
         title="Tasks"
         subtitle="Complete guided tasks and submit your work for trainer evaluation."
       />

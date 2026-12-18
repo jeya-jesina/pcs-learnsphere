@@ -631,11 +631,11 @@ class CourseController extends Controller
         $data = $request->validate([
             'title' => ['required_without:modules', 'nullable', 'string', 'max:255'],
             'course_code' => ['nullable', 'string', 'max:40', 'unique:courses,course_code'],
-            'description' => ['required', 'string'],
+            'description' => ['required_without:modules', 'nullable', 'string'],
             'prerequisites' => ['nullable', 'string'],
             'learning_objectives' => ['nullable', 'array'],
             'syllabus' => ['nullable', 'string'],
-            'category_id' => ['required', 'integer', 'exists:course_categories,id'],
+            'category_id' => ['nullable', 'integer', 'exists:course_categories,id'],
             'duration' => ['sometimes', 'nullable', 'string', 'max:60'],
             'total_days' => ['nullable', 'integer', 'min:1', 'max:730'],
             'total_hours' => ['nullable', 'integer', 'min:1', 'max:5000'],
@@ -659,6 +659,13 @@ class CourseController extends Controller
             'modules.*.description' => ['nullable', 'string'],
             'modules.*.unlock_rule' => ['nullable', Rule::in(['always', 'previous_module'])],
             'modules.*.lessons' => ['nullable', 'array'],
+            'modules.*.lessons.*.day_number' => ['nullable', 'integer', 'min:1', 'max:730'],
+            'modules.*.lessons.*.topic' => ['nullable', 'string', 'max:255'],
+            'modules.*.lessons.*.title' => ['nullable', 'string', 'max:255'],
+            'modules.*.lessons.*.notes_content' => ['nullable', 'string'],
+            'modules.*.lessons.*.content' => ['nullable', 'string'],
+            'modules.*.lessons.*.subtopics_text' => ['nullable', 'string'],
+            'modules.*.lessons.*.duration_minutes' => ['nullable', 'integer', 'min:1', 'max:600'],
             'daily_plan' => ['nullable', 'array'],
             'company_id' => ['nullable', 'integer', 'exists:companies,id'],
             'thumbnail' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp', 'max:3072'],
@@ -680,6 +687,37 @@ class CourseController extends Controller
             ], 422);
         }
         $data['title'] = $resolvedTitle;
+
+        $resolvedDescription = trim((string) ($data['description'] ?? ''));
+        if ($resolvedDescription === '' && ! empty($modulesInput)) {
+            $resolvedDescription = collect($modulesInput)
+                ->pluck('description')
+                ->map(fn ($d) => trim((string) $d))
+                ->filter()
+                ->implode("\n\n");
+        }
+        if ($resolvedDescription === '') {
+            return response()->json([
+                'message' => 'Module description is required.',
+                'errors' => ['description' => ['Module description is required.']],
+            ], 422);
+        }
+        $data['description'] = $resolvedDescription;
+
+        foreach ($modulesInput as $mIdx => $mod) {
+            foreach (($mod['lessons'] ?? []) as $lIdx => $lessonRow) {
+                $lessonTopic = trim((string) ($lessonRow['topic'] ?? $lessonRow['title'] ?? ''));
+                if ($lessonTopic === '') {
+                    $dayNum = $lIdx + 1;
+                    return response()->json([
+                        'message' => "Day {$dayNum}: Lesson topic is required.",
+                        'errors' => [
+                            "modules.{$mIdx}.lessons.{$lIdx}.topic" => ["Day {$dayNum}: Lesson topic is required."],
+                        ],
+                    ], 422);
+                }
+            }
+        }
 
         $companyId = $user->isSuperAdmin() && ! empty($data['company_id'])
             ? (int) $data['company_id']
@@ -709,9 +747,30 @@ class CourseController extends Controller
             : ($totalDays ? "{$totalDays} Days" : 'Online / Offline');
 
         $course = DB::transaction(function () use ($data, $companyId, $instructorId, $thumbnailPath, $isPublic, $user, $dailyPlan, $totalDays, $duration) {
+            $categoryId = ! empty($data['category_id']) ? (int) $data['category_id'] : null;
+            if (! $categoryId) {
+                $existingCategory = CourseCategory::where('is_active', true)
+                    ->whereRaw('LOWER(name) = ?', [mb_strtolower($data['title'])])
+                    ->first();
+
+                if (! $existingCategory) {
+                    $baseSlug = Str::slug($data['title']) ?: 'course';
+                    $existingCategory = CourseCategory::create([
+                        'company_id' => $companyId,
+                        'name' => $data['title'],
+                        'slug' => $baseSlug . '-' . Str::random(4),
+                        'description' => $data['description'],
+                        'icon' => 'BookOpen',
+                        'is_active' => true,
+                    ]);
+                }
+
+                $categoryId = $existingCategory->id;
+            }
+
             $course = Course::create([
                 'company_id' => $companyId,
-                'category_id' => $data['category_id'],
+                'category_id' => $categoryId,
                 'instructor_id' => $instructorId,
                 'title' => $data['title'],
                 'slug' => Str::slug($data['title']) . '-' . Str::random(5),
@@ -785,9 +844,9 @@ class CourseController extends Controller
         }
 
         $data = $request->validate([
-            'title' => ['sometimes', 'string', 'max:255'],
+            'title' => ['sometimes', 'required', 'string', 'max:255'],
             'course_code' => ['nullable', 'string', 'max:40', Rule::unique('courses', 'course_code')->ignore($course->id)],
-            'description' => ['sometimes', 'string'],
+            'description' => ['sometimes', 'required', 'string'],
             'prerequisites' => ['nullable', 'string'],
             'learning_objectives' => ['nullable', 'array'],
             'syllabus' => ['nullable', 'string'],
@@ -809,12 +868,52 @@ class CourseController extends Controller
             'trainer_ids.*' => ['integer', 'exists:users,id'],
             'offered_company_ids' => ['nullable', 'array'],
             'offered_company_ids.*' => ['integer', 'exists:companies,id'],
+            'sync_modules' => ['sometimes', 'boolean'],
+            'modules' => ['nullable', 'array'],
+            'modules.*.id' => ['nullable', 'integer'],
+            'modules.*.title' => ['required', 'string', 'max:255'],
+            'modules.*.description' => ['nullable', 'string'],
+            'modules.*.unlock_rule' => ['nullable', Rule::in(['always', 'previous_module'])],
+            'modules.*.lessons' => ['nullable', 'array'],
+            'modules.*.lessons.*.id' => ['nullable', 'integer'],
+            'modules.*.lessons.*.day_number' => ['nullable', 'integer', 'min:1', 'max:730'],
+            'modules.*.lessons.*.topic' => ['nullable', 'string', 'max:255'],
+            'modules.*.lessons.*.title' => ['nullable', 'string', 'max:255'],
+            'modules.*.lessons.*.notes_content' => ['nullable', 'string'],
+            'modules.*.lessons.*.content' => ['nullable', 'string'],
+            'modules.*.lessons.*.duration_minutes' => ['nullable', 'integer', 'min:1', 'max:600'],
             'daily_plan' => ['nullable', 'array'],
             'thumbnail' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp', 'max:3072'],
         ]);
 
         if (! $user->isSuperAdmin()) {
             unset($data['is_public'], $data['offered_company_ids']);
+        }
+
+        $syncModules = (bool) ($data['sync_modules'] ?? false);
+        $modulesInput = $data['modules'] ?? null;
+
+        if ($syncModules && is_array($modulesInput)) {
+            if (empty($modulesInput)) {
+                return response()->json([
+                    'message' => 'A course must have at least one module.',
+                    'errors' => ['modules' => ['At least one module is required.']],
+                ], 422);
+            }
+            foreach ($modulesInput as $mIdx => $mod) {
+                foreach (($mod['lessons'] ?? []) as $lIdx => $lessonRow) {
+                    $lessonTopic = trim((string) ($lessonRow['topic'] ?? $lessonRow['title'] ?? ''));
+                    if ($lessonTopic === '') {
+                        $dayNum = $lIdx + 1;
+                        return response()->json([
+                            'message' => "Day {$dayNum}: Lesson topic is required.",
+                            'errors' => [
+                                "modules.{$mIdx}.lessons.{$lIdx}.topic" => ["Day {$dayNum}: Lesson topic is required."],
+                            ],
+                        ], 422);
+                    }
+                }
+            }
         }
 
         if ($request->hasFile('thumbnail')) {
@@ -824,39 +923,133 @@ class CourseController extends Controller
         $trainerIds = $data['trainer_ids'] ?? null;
         $offeredCompanyIds = $data['offered_company_ids'] ?? null;
         $dailyPlan = $data['daily_plan'] ?? null;
-        unset($data['trainer_ids'], $data['offered_company_ids'], $data['daily_plan']);
+        unset($data['trainer_ids'], $data['offered_company_ids'], $data['daily_plan'], $data['modules'], $data['sync_modules']);
 
-        $course->update($data);
-
-        if (is_array($trainerIds)) {
-            $syncData = [];
-            foreach ($trainerIds as $idx => $tid) {
-                $syncData[(int) $tid] = [
-                    'role_type' => $idx === 0 ? 'lead' : 'co_trainer',
-                    'assigned_by' => $user->id,
-                ];
+        DB::transaction(function () use ($course, $data, $trainerIds, $offeredCompanyIds, $dailyPlan, $modulesInput, $syncModules, $user) {
+            if (! empty($data)) {
+                $course->update($data);
             }
-            $course->trainers()->sync($syncData);
-        }
 
-        if ($user->isSuperAdmin() && is_array($offeredCompanyIds)) {
-            foreach ($offeredCompanyIds as $cid) {
-                CompanyCourseOffering::firstOrCreate(
-                    ['company_id' => (int) $cid, 'course_id' => $course->id],
-                    ['requires_approval' => true, 'is_enabled' => true]
-                );
+            if (is_array($trainerIds)) {
+                $syncData = [];
+                foreach ($trainerIds as $idx => $tid) {
+                    $syncData[(int) $tid] = [
+                        'role_type' => $idx === 0 ? 'lead' : 'co_trainer',
+                        'assigned_by' => $user->id,
+                    ];
+                }
+                $course->trainers()->sync($syncData);
             }
-        }
 
-        if (is_array($dailyPlan) && ! empty($dailyPlan)) {
-            $this->syncInitialCurriculum($course, [], $dailyPlan);
-        }
+            if ($user->isSuperAdmin() && is_array($offeredCompanyIds)) {
+                foreach ($offeredCompanyIds as $cid) {
+                    CompanyCourseOffering::firstOrCreate(
+                        ['company_id' => (int) $cid, 'course_id' => $course->id],
+                        ['requires_approval' => true, 'is_enabled' => true]
+                    );
+                }
+            }
+
+            if ($syncModules && is_array($modulesInput)) {
+                $keptModuleIds = [];
+                foreach ($modulesInput as $mIdx => $modData) {
+                    $modId = ! empty($modData['id']) ? (int) $modData['id'] : null;
+                    $module = $modId
+                        ? CourseModule::where('course_id', $course->id)->where('id', $modId)->first()
+                        : null;
+
+                    if ($module) {
+                        $module->update([
+                            'title' => trim((string) $modData['title']),
+                            'description' => array_key_exists('description', $modData)
+                                ? (trim((string) ($modData['description'] ?? '')) ?: null)
+                                : $module->description,
+                            'sort_order' => $mIdx + 1,
+                            'unlock_rule' => $modData['unlock_rule'] ?? $module->unlock_rule ?? 'always',
+                        ]);
+                    } else {
+                        $module = CourseModule::create([
+                            'company_id' => $course->company_id,
+                            'course_id' => $course->id,
+                            'title' => trim((string) $modData['title']),
+                            'description' => trim((string) ($modData['description'] ?? '')) ?: null,
+                            'sort_order' => $mIdx + 1,
+                            'unlock_rule' => $modData['unlock_rule'] ?? 'always',
+                        ]);
+                    }
+                    $keptModuleIds[] = $module->id;
+
+                    if (array_key_exists('lessons', $modData)) {
+                        $keptLessonIds = [];
+                        foreach (($modData['lessons'] ?? []) as $lIdx => $lData) {
+                            $lessonId = ! empty($lData['id']) ? (int) $lData['id'] : null;
+                            $lesson = $lessonId
+                                ? Lesson::where('course_id', $course->id)->where('id', $lessonId)->first()
+                                : null;
+
+                            $lessonTitle = trim((string) ($lData['topic'] ?? $lData['title'] ?? ''));
+                            $notes = array_key_exists('notes_content', $lData)
+                                ? (string) ($lData['notes_content'] ?? '')
+                                : (array_key_exists('content', $lData) ? (string) ($lData['content'] ?? '') : '');
+                            $dayNumber = isset($lData['day_number']) && $lData['day_number'] !== ''
+                                ? (int) $lData['day_number']
+                                : ($lIdx + 1);
+                            $durationMinutes = isset($lData['duration_minutes']) && $lData['duration_minutes'] !== ''
+                                ? max(1, (int) $lData['duration_minutes'])
+                                : ($lesson?->duration_minutes ?? 60);
+
+                            if ($lesson) {
+                                $lesson->update([
+                                    'module_id' => $module->id,
+                                    'title' => $lessonTitle,
+                                    'day_number' => $dayNumber,
+                                    'notes_content' => $notes,
+                                    'content' => $lData['content'] ?? $notes,
+                                    'duration_minutes' => $durationMinutes,
+                                    'sort_order' => $lIdx + 1,
+                                ]);
+                            } else {
+                                $lesson = Lesson::create([
+                                    'company_id' => $course->company_id,
+                                    'course_id' => $course->id,
+                                    'module_id' => $module->id,
+                                    'title' => $lessonTitle,
+                                    'day_number' => $dayNumber,
+                                    'topics' => [],
+                                    'subtopics' => [],
+                                    'notes_content' => $notes,
+                                    'content' => $lData['content'] ?? $notes,
+                                    'lesson_type' => 'notes',
+                                    'duration_minutes' => $durationMinutes,
+                                    'sort_order' => $lIdx + 1,
+                                    'is_mandatory' => true,
+                                ]);
+                            }
+                            $keptLessonIds[] = $lesson->id;
+                        }
+
+                        Lesson::where('module_id', $module->id)
+                            ->when(! empty($keptLessonIds), fn ($q) => $q->whereNotIn('id', $keptLessonIds))
+                            ->delete();
+                    }
+                }
+
+                CourseModule::where('course_id', $course->id)
+                    ->whereNotIn('id', $keptModuleIds)
+                    ->delete();
+
+                $this->recalculateCourseDays($course);
+            } elseif (is_array($dailyPlan) && ! empty($dailyPlan)) {
+                $this->syncInitialCurriculum($course, [], $dailyPlan);
+                $this->recalculateCourseDays($course);
+            }
+        });
 
         AuditLogService::record('course.updated', "Course '{$course->title}' updated.", $user->id, $course->company_id, Course::class, $course->id, [], $request);
 
         return response()->json([
             'message' => 'Course updated.',
-            'course' => $course->fresh(['category', 'instructor:id,name', 'trainers:id,user_code,name,email', 'modules.lessons']),
+            'course' => $course->fresh(['category', 'instructor:id,name', 'trainers:id,user_code,name,email', 'modules.lessons', 'company:id,company_name']),
         ]);
     }
 
@@ -890,8 +1083,8 @@ class CourseController extends Controller
         $module = CourseModule::create([
             'company_id' => $course->company_id,
             'course_id' => $course->id,
-            'title' => $data['title'],
-            'description' => $data['description'] ?? null,
+            'title' => trim($data['title']),
+            'description' => isset($data['description']) ? (trim((string) $data['description']) ?: null) : null,
             'sort_order' => $data['sort_order'] ?? ($course->modules()->count() + 1),
             'unlock_rule' => $data['unlock_rule'] ?? 'always',
         ]);
@@ -915,12 +1108,14 @@ class CourseController extends Controller
 
         $module->update([
             'title' => trim($data['title']),
-            'description' => array_key_exists('description', $data) ? $data['description'] : $module->description,
+            'description' => array_key_exists('description', $data)
+                ? (trim((string) ($data['description'] ?? '')) ?: null)
+                : $module->description,
             'sort_order' => $data['sort_order'] ?? $module->sort_order,
             'unlock_rule' => $data['unlock_rule'] ?? $module->unlock_rule,
         ]);
 
-        return response()->json(['message' => 'Module updated.', 'module' => $module->fresh()]);
+        return response()->json(['message' => 'Module updated.', 'module' => $module->fresh('lessons')]);
     }
 
     public function destroyModule(Request $request, CourseModule $module): JsonResponse
@@ -930,7 +1125,24 @@ class CourseController extends Controller
             return response()->json(['message' => 'Only PCS Super Admin can manage course modules.'], 403);
         }
 
-        $module->delete();
+        $course = $module->course;
+        if ($course && $course->modules()->count() <= 1) {
+            return response()->json(['message' => 'A course must keep at least one module.'], 422);
+        }
+
+        DB::transaction(function () use ($module, $course) {
+            $module->delete();
+
+            if ($course) {
+                $remainingModules = $course->modules()->orderBy('sort_order')->orderBy('id')->get();
+                foreach ($remainingModules->values() as $idx => $mod) {
+                    if ((int) $mod->sort_order !== $idx + 1) {
+                        $mod->update(['sort_order' => $idx + 1]);
+                    }
+                }
+                $this->recalculateCourseDays($course);
+            }
+        });
 
         return response()->json(['message' => 'Module deleted.']);
     }
@@ -938,8 +1150,8 @@ class CourseController extends Controller
     private function validateLessonRequest(Request $request, bool $isUpdate = false): array
     {
         return $request->validate([
-            'title' => [$isUpdate ? 'sometimes' : 'required', 'string', 'max:255'],
-            'day_number' => ['nullable', 'integer', 'min:1', 'max:365'],
+            'title' => $isUpdate ? ['sometimes', 'required', 'string', 'max:255'] : ['required', 'string', 'max:255'],
+            'day_number' => ['nullable', 'integer', 'min:1', 'max:730'],
             'content' => ['nullable', 'string'],
             'notes_content' => ['nullable', 'string'],
             'topics' => ['nullable', 'array'],
@@ -949,7 +1161,7 @@ class CourseController extends Controller
             'learning_objectives' => ['nullable', 'string'],
             'expected_completion' => ['nullable', 'string', 'max:255'],
             'external_links' => ['nullable', 'array'],
-            'lesson_type' => [$isUpdate ? 'sometimes' : 'required', Rule::in(['text', 'notes', 'document', 'link', 'task', 'quiz'])],
+            'lesson_type' => [$isUpdate ? 'sometimes' : 'nullable', Rule::in(['text', 'notes', 'document', 'link', 'task', 'quiz'])],
             'document_file' => ['nullable', 'file', 'mimes:pdf,doc,docx,ppt,pptx,txt,png,jpg,jpeg', 'max:20480'],
             'duration_minutes' => ['nullable', 'integer', 'min:1', 'max:600'],
             'is_preview' => ['sometimes', 'boolean'],
@@ -964,23 +1176,26 @@ class CourseController extends Controller
             $documentPath = $request->file('document_file')->store('lesson_documents', 'local');
         }
 
+        $nextDay = $module->lessons()->count() + 1;
+        $notes = $data['notes_content'] ?? $data['content'] ?? null;
+
         return Lesson::create([
             'company_id' => $course->company_id,
             'course_id' => $course->id,
             'module_id' => $module->id,
-            'title' => $data['title'],
-            'day_number' => $data['day_number'] ?? null,
-            'content' => $data['content'] ?? null,
-            'notes_content' => $data['notes_content'] ?? $data['content'] ?? null,
+            'title' => trim((string) $data['title']),
+            'day_number' => $data['day_number'] ?? $nextDay,
+            'content' => $data['content'] ?? $notes,
+            'notes_content' => $notes,
             'topics' => $data['topics'] ?? [],
             'subtopics' => $data['subtopics'] ?? [],
             'learning_objectives' => $data['learning_objectives'] ?? null,
             'expected_completion' => $data['expected_completion'] ?? null,
             'external_links' => $data['external_links'] ?? [],
-            'lesson_type' => $data['lesson_type'],
+            'lesson_type' => $data['lesson_type'] ?? 'notes',
             'document_path' => $documentPath,
-            'duration_minutes' => $data['duration_minutes'] ?? 15,
-            'sort_order' => $course->lessons()->count() + 1,
+            'duration_minutes' => $data['duration_minutes'] ?? 60,
+            'sort_order' => $nextDay,
             'is_preview' => $data['is_preview'] ?? false,
             'is_mandatory' => $data['is_mandatory'] ?? true,
         ]);
@@ -1005,10 +1220,12 @@ class CourseController extends Controller
                 'unlock_rule' => 'always',
             ]);
 
-            return $this->createLessonInModule($request, $course, $module, $data);
+            $created = $this->createLessonInModule($request, $course, $module, $data);
+            $this->recalculateCourseDays($course);
+            return $created;
         });
 
-        return response()->json(['message' => 'Lesson added.', 'lesson' => $lesson], 201);
+        return response()->json(['message' => 'Lesson added.', 'lesson' => $lesson->fresh()], 201);
     }
 
     public function storeLesson(Request $request, CourseModule $module): JsonResponse
@@ -1021,9 +1238,13 @@ class CourseController extends Controller
         }
 
         $data = $this->validateLessonRequest($request);
-        $lesson = $this->createLessonInModule($request, $course, $module, $data);
+        $lesson = DB::transaction(function () use ($request, $course, $module, $data) {
+            $created = $this->createLessonInModule($request, $course, $module, $data);
+            $this->recalculateCourseDays($course);
+            return $created;
+        });
 
-        return response()->json(['message' => 'Lesson added.', 'lesson' => $lesson], 201);
+        return response()->json(['message' => 'Lesson added.', 'lesson' => $lesson->fresh()], 201);
     }
 
     public function updateLesson(Request $request, Lesson $lesson): JsonResponse
@@ -1040,26 +1261,36 @@ class CourseController extends Controller
             $documentPath = $request->file('document_file')->store('lesson_documents', 'local');
         }
 
-        $lesson->update([
-            'title' => $data['title'] ?? $lesson->title,
-            'day_number' => array_key_exists('day_number', $data) ? $data['day_number'] : $lesson->day_number,
-            'content' => array_key_exists('content', $data) ? $data['content'] : $lesson->content,
-            'notes_content' => array_key_exists('notes_content', $data)
-                ? ($data['notes_content'] ?? $data['content'] ?? $lesson->notes_content)
-                : $lesson->notes_content,
-            'topics' => array_key_exists('topics', $data) ? ($data['topics'] ?? []) : $lesson->topics,
-            'subtopics' => array_key_exists('subtopics', $data) ? ($data['subtopics'] ?? []) : $lesson->subtopics,
-            'learning_objectives' => array_key_exists('learning_objectives', $data) ? $data['learning_objectives'] : $lesson->learning_objectives,
-            'expected_completion' => array_key_exists('expected_completion', $data) ? $data['expected_completion'] : $lesson->expected_completion,
-            'external_links' => array_key_exists('external_links', $data) ? ($data['external_links'] ?? []) : $lesson->external_links,
-            'lesson_type' => $data['lesson_type'] ?? $lesson->lesson_type,
-            'document_path' => $documentPath,
-            'duration_minutes' => $data['duration_minutes'] ?? $lesson->duration_minutes,
-            'is_preview' => array_key_exists('is_preview', $data) ? (bool) $data['is_preview'] : $lesson->is_preview,
-            'is_mandatory' => array_key_exists('is_mandatory', $data) ? (bool) $data['is_mandatory'] : $lesson->is_mandatory,
-        ]);
+        $updatedLesson = DB::transaction(function () use ($lesson, $data, $documentPath) {
+            $resolvedNotes = array_key_exists('notes_content', $data)
+                ? ($data['notes_content'] ?? $data['content'] ?? '')
+                : (array_key_exists('content', $data) ? $data['content'] : $lesson->notes_content);
 
-        return response()->json(['message' => 'Lesson updated.', 'lesson' => $lesson->fresh()]);
+            $lesson->update([
+                'title' => array_key_exists('title', $data) ? trim((string) $data['title']) : $lesson->title,
+                'day_number' => array_key_exists('day_number', $data) ? $data['day_number'] : $lesson->day_number,
+                'content' => array_key_exists('content', $data) ? ($data['content'] ?? $resolvedNotes) : $resolvedNotes,
+                'notes_content' => $resolvedNotes,
+                'topics' => array_key_exists('topics', $data) ? ($data['topics'] ?? []) : $lesson->topics,
+                'subtopics' => array_key_exists('subtopics', $data) ? ($data['subtopics'] ?? []) : $lesson->subtopics,
+                'learning_objectives' => array_key_exists('learning_objectives', $data) ? $data['learning_objectives'] : $lesson->learning_objectives,
+                'expected_completion' => array_key_exists('expected_completion', $data) ? $data['expected_completion'] : $lesson->expected_completion,
+                'external_links' => array_key_exists('external_links', $data) ? ($data['external_links'] ?? []) : $lesson->external_links,
+                'lesson_type' => $data['lesson_type'] ?? $lesson->lesson_type,
+                'document_path' => $documentPath,
+                'duration_minutes' => $data['duration_minutes'] ?? $lesson->duration_minutes,
+                'is_preview' => array_key_exists('is_preview', $data) ? (bool) $data['is_preview'] : $lesson->is_preview,
+                'is_mandatory' => array_key_exists('is_mandatory', $data) ? (bool) $data['is_mandatory'] : $lesson->is_mandatory,
+            ]);
+
+            if ($lesson->course) {
+                $this->recalculateCourseDays($lesson->course);
+            }
+
+            return $lesson->fresh();
+        });
+
+        return response()->json(['message' => 'Lesson updated.', 'lesson' => $updatedLesson]);
     }
 
     public function destroyLesson(Request $request, Lesson $lesson): JsonResponse
@@ -1069,7 +1300,19 @@ class CourseController extends Controller
             return response()->json(['message' => 'Only PCS Super Admin can manage course lessons.'], 403);
         }
 
-        $lesson->delete();
+        $course = $lesson->course;
+        $module = $lesson->module;
+
+        DB::transaction(function () use ($lesson, $module, $course) {
+            $lesson->delete();
+
+            if ($module) {
+                $this->resequenceModuleLessons($module);
+            }
+            if ($course) {
+                $this->recalculateCourseDays($course);
+            }
+        });
 
         return response()->json(['message' => 'Lesson deleted.']);
     }
@@ -1291,6 +1534,34 @@ class CourseController extends Controller
                 : null;
             return $arr;
         });
+    }
+
+    private function recalculateCourseDays(Course $course): void
+    {
+        $totalLessons = $course->lessons()->count();
+        $course->update([
+            'total_days' => $totalLessons > 0 ? $totalLessons : null,
+            'duration' => $totalLessons > 0 ? "{$totalLessons} Days" : 'Online / Offline',
+        ]);
+    }
+
+    private function resequenceModuleLessons(CourseModule $module): void
+    {
+        $remaining = $module->lessons()
+            ->orderByRaw('COALESCE(day_number, sort_order, id) ASC')
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get();
+
+        foreach ($remaining->values() as $idx => $item) {
+            $nextDay = $idx + 1;
+            if ((int) $item->day_number !== $nextDay || (int) $item->sort_order !== $nextDay) {
+                $item->update([
+                    'day_number' => $nextDay,
+                    'sort_order' => $nextDay,
+                ]);
+            }
+        }
     }
 
     private function syncInitialCurriculum(Course $course, array $modules, array $dailyPlan): void

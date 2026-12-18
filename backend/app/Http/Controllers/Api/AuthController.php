@@ -228,7 +228,7 @@ class AuthController extends Controller
             'New Organization Verification Request',
             "{$company->company_name} ({$company->organization_type}) submitted an organization application for verification.",
             'warning',
-            '/super-admin/companies'
+            '/super-admin/institutions'
         );
 
         $superAdmins = User::whereHas('role', fn ($q) => $q->where('name', Role::SUPER_ADMIN))

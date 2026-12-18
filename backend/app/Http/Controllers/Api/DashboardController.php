@@ -52,12 +52,14 @@ class DashboardController extends Controller
         $rawDateTo = trim((string) $request->query('date_to', ''));
         $rawMonth = trim((string) $request->query('month', ''));
 
-        $parseIsoDate = static function (string $value): ?Carbon {
+        $tz = MeetingScheduleService::DEFAULT_TIMEZONE;
+
+        $parseIsoDate = static function (string $value) use ($tz): ?Carbon {
             if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) {
                 return null;
             }
             try {
-                $parsed = Carbon::createFromFormat('Y-m-d', $value);
+                $parsed = Carbon::createFromFormat('Y-m-d', $value, $tz);
                 return $parsed && $parsed->format('Y-m-d') === $value ? $parsed : null;
             } catch (\Throwable) {
                 return null;
@@ -95,7 +97,7 @@ class DashboardController extends Controller
             }
         } elseif (preg_match('/^\d{4}-\d{2}$/', $rawMonth)) {
             try {
-                $parsedMonth = Carbon::createFromFormat('Y-m', $rawMonth)->startOfMonth();
+                $parsedMonth = Carbon::createFromFormat('Y-m', $rawMonth, $tz)->startOfMonth();
                 if ($parsedMonth->format('Y-m') === $rawMonth) {
                     $activeMonth = $rawMonth;
                     $rangeStart = $parsedMonth->copy()->startOfMonth();
@@ -123,11 +125,11 @@ class DashboardController extends Controller
     private function applyDateRange($query, ?Carbon $rangeStart, ?Carbon $rangeEnd, string $column = 'created_at')
     {
         if ($rangeStart && $rangeEnd) {
-            $query->whereBetween($column, [$rangeStart, $rangeEnd]);
+            $query->whereBetween($column, [$rangeStart->copy()->utc(), $rangeEnd->copy()->utc()]);
         } elseif ($rangeStart) {
-            $query->where($column, '>=', $rangeStart);
+            $query->where($column, '>=', $rangeStart->copy()->utc());
         } elseif ($rangeEnd) {
-            $query->where($column, '<=', $rangeEnd);
+            $query->where($column, '<=', $rangeEnd->copy()->utc());
         }
         return $query;
     }

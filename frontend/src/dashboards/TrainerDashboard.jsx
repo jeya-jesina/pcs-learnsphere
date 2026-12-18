@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom';
 import { BookOpen, Building2, ClipboardCheck, GraduationCap, Layers } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
-  CustomizeCardsButton,
-  CustomizeCardsModal,
+  CustomizeCardsPanel,
+  DashboardCollapsibleSection,
+  DashboardCommandToggles,
   DisabledCardsEmptyState,
 } from '../components/dashboard/DashboardCardCustomizer';
 import { DashboardChartCard } from '../components/dashboard/DashboardChartCard';
@@ -41,6 +42,7 @@ export function TrainerDashboard() {
   const [loadedKey, setLoadedKey] = useState(null);
   const [error, setError] = useState(null);
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
 
   const resetCompany = useCallback(() => setCompanyFilter(''), []);
   const {
@@ -71,10 +73,11 @@ export function TrainerDashboard() {
   const {
     activeMap,
     defaultMap,
+    order,
+    defaultOrder,
     isActive,
     saveSelection,
     activeCount,
-    totalCount,
   } = useDashboardCards('trainer', TRAINER_DASHBOARD_CARDS);
 
   const loadDashboard = useCallback(() => {
@@ -153,38 +156,55 @@ export function TrainerDashboard() {
         title="Trainer Workspace"
         subtitle="Manage assigned courses, cross-company cohorts, live sessions, and student evaluations."
         actions={
-          <CustomizeCardsButton
-            activeCount={activeCount}
-            totalCount={totalCount}
-            onClick={() => setCustomizeOpen(true)}
+          <DashboardCommandToggles
+            idPrefix="trainer-dashboard"
+            customizeOpen={customizeOpen}
+            onToggleCustomize={() => setCustomizeOpen((prev) => !prev)}
+            showFilters={showFilters}
+            onToggleFilters={() => setShowFilters((prev) => !prev)}
+            hasActiveFilters={hasActiveFilters}
           />
         }
       />
 
-      <DashboardDateFilter
-        datePreset={datePreset}
-        dateFrom={dateFrom}
-        dateTo={dateTo}
-        onPresetSelect={handlePresetSelect}
-        onDateFromChange={handleDateFromChange}
-        onDateToChange={handleDateToChange}
-        onReset={handleResetFilters}
-        hasActiveFilters={hasActiveFilters}
-        activeRangeSummary={activeRangeSummary}
-        activeScopeTitle={`${activeRangeSummary}${selectedCompanyName ? ` · ${selectedCompanyName}` : ''}`}
-        refreshing={refreshing}
-        extraSelect={
-          <Select
-            label="Company"
-            value={companyFilter}
-            onChange={(e) => setCompanyFilter(e.target.value)}
-            aria-label="Assigned company selector"
-          >
-            <option value="">All Assigned Companies</option>
-            {uniqueCompanies.map((c) => <option key={c.id} value={c.id}>{c.company_name}</option>)}
-          </Select>
-        }
-      />
+      <DashboardCollapsibleSection open={customizeOpen} panelKey="trainer-customize-panel">
+        <CustomizeCardsPanel
+          cards={TRAINER_DASHBOARD_CARDS}
+          activeMap={activeMap}
+          defaultMap={defaultMap}
+          order={order}
+          defaultOrder={defaultOrder}
+          onSave={saveSelection}
+          onClose={() => setCustomizeOpen(false)}
+        />
+      </DashboardCollapsibleSection>
+
+      <DashboardCollapsibleSection open={showFilters} panelKey="trainer-filter-panel">
+        <DashboardDateFilter
+          datePreset={datePreset}
+          dateFrom={dateFrom}
+          dateTo={dateTo}
+          onPresetSelect={handlePresetSelect}
+          onDateFromChange={handleDateFromChange}
+          onDateToChange={handleDateToChange}
+          onReset={handleResetFilters}
+          hasActiveFilters={hasActiveFilters}
+          activeRangeSummary={activeRangeSummary}
+          activeScopeTitle={`${activeRangeSummary}${selectedCompanyName ? ` · ${selectedCompanyName}` : ''}`}
+          refreshing={refreshing}
+          extraSelect={
+            <Select
+              label="Company"
+              value={companyFilter}
+              onChange={(e) => setCompanyFilter(e.target.value)}
+              aria-label="Assigned company selector"
+            >
+              <option value="">All Assigned Companies</option>
+              {uniqueCompanies.map((c) => <option key={c.id} value={c.id}>{c.company_name}</option>)}
+            </Select>
+          }
+        />
+      </DashboardCollapsibleSection>
 
       {activeCount === 0 && (
         <DisabledCardsEmptyState onOpenCustomize={() => setCustomizeOpen(true)} />
@@ -361,7 +381,7 @@ export function TrainerDashboard() {
                         <Badge status={cls.status}>{cls.status}</Badge>
                       </div>
                       <p className="mt-1 text-xs text-slate-500">
-                        {cls.company?.company_name} · {cls.course?.title} · {formatDate(cls.scheduled_at, true)}
+                        {cls.company?.company_name} · {cls.course?.title} · {formatDate(cls.scheduled_at, true, cls.timezone || 'Asia/Kolkata')}
                       </p>
                     </Link>
                   ))}
@@ -401,15 +421,6 @@ export function TrainerDashboard() {
       )}
 
       </div>
-
-      <CustomizeCardsModal
-        open={customizeOpen}
-        onClose={() => setCustomizeOpen(false)}
-        cards={TRAINER_DASHBOARD_CARDS}
-        activeMap={activeMap}
-        defaultMap={defaultMap}
-        onSave={saveSelection}
-      />
     </div>
   );
 }

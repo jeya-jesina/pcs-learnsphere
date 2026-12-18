@@ -18,19 +18,20 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
-  CustomizeCardsButton,
-  CustomizeCardsModal,
+  CustomizeCardsPanel,
+  DashboardCollapsibleSection,
+  DashboardCommandToggles,
   DisabledCardsEmptyState,
 } from '../components/dashboard/DashboardCardCustomizer';
 import { DashboardChartCard } from '../components/dashboard/DashboardChartCard';
 import { DashboardDateFilter } from '../components/dashboard/DashboardDateFilter';
 import { useDashboardDateFilter } from '../hooks/useDashboardDateFilter';
 import { Badge } from '../components/ui/Badge';
-import { Breadcrumbs } from '../components/ui/Breadcrumbs';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorState } from '../components/ui/ErrorState';
+import { PageHeader } from '../components/ui/PageHeader';
 import { ProgressBar } from '../components/ui/ProgressBar';
 import { PageLoader } from '../components/ui/Skeleton';
 import { StatCard } from '../components/ui/StatCard';
@@ -66,6 +67,7 @@ export function StudentDashboard() {
   const [loadedKey, setLoadedKey] = useState(null);
   const [error, setError] = useState(null);
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
 
   const {
     datePreset,
@@ -86,10 +88,11 @@ export function StudentDashboard() {
   const {
     activeMap,
     defaultMap,
+    order,
+    defaultOrder,
     isActive,
     saveSelection,
     activeCount,
-    totalCount,
   } = useDashboardCards('student', STUDENT_DASHBOARD_CARDS);
 
   const loadDashboard = useCallback(async () => {
@@ -210,29 +213,48 @@ export function StudentDashboard() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="[&>nav]:mb-0">
-          <Breadcrumbs items={[{ label: 'Student Dashboard' }]} />
-        </div>
-        <CustomizeCardsButton
-          activeCount={activeCount}
-          totalCount={totalCount}
-          onClick={() => setCustomizeOpen(true)}
-        />
-      </div>
-
-      <DashboardDateFilter
-        datePreset={datePreset}
-        dateFrom={dateFrom}
-        dateTo={dateTo}
-        onPresetSelect={handlePresetSelect}
-        onDateFromChange={handleDateFromChange}
-        onDateToChange={handleDateToChange}
-        onReset={handleResetFilters}
-        hasActiveFilters={hasActiveFilters}
-        activeRangeSummary={activeRangeSummary}
-        refreshing={refreshing}
+      <PageHeader
+        breadcrumbs={[{ label: 'Student Dashboard' }]}
+        title="Student Workspace"
+        subtitle="Track your active courses, upcoming live classes, assignments, and verified certificates."
+        actions={
+          <DashboardCommandToggles
+            idPrefix="student-dashboard"
+            customizeOpen={customizeOpen}
+            onToggleCustomize={() => setCustomizeOpen((prev) => !prev)}
+            showFilters={showFilters}
+            onToggleFilters={() => setShowFilters((prev) => !prev)}
+            hasActiveFilters={hasActiveFilters}
+          />
+        }
       />
+
+      <DashboardCollapsibleSection open={customizeOpen} panelKey="student-customize-panel">
+        <CustomizeCardsPanel
+          cards={STUDENT_DASHBOARD_CARDS}
+          activeMap={activeMap}
+          defaultMap={defaultMap}
+          order={order}
+          defaultOrder={defaultOrder}
+          onSave={saveSelection}
+          onClose={() => setCustomizeOpen(false)}
+        />
+      </DashboardCollapsibleSection>
+
+      <DashboardCollapsibleSection open={showFilters} panelKey="student-filter-panel">
+        <DashboardDateFilter
+          datePreset={datePreset}
+          dateFrom={dateFrom}
+          dateTo={dateTo}
+          onPresetSelect={handlePresetSelect}
+          onDateFromChange={handleDateFromChange}
+          onDateToChange={handleDateToChange}
+          onReset={handleResetFilters}
+          hasActiveFilters={hasActiveFilters}
+          activeRangeSummary={activeRangeSummary}
+          refreshing={refreshing}
+        />
+      </DashboardCollapsibleSection>
 
       {activeCount === 0 && (
         <DisabledCardsEmptyState onOpenCustomize={() => setCustomizeOpen(true)} />
@@ -257,9 +279,9 @@ export function StudentDashboard() {
                       <Sparkles className="h-3.5 w-3.5" />
                       {user?.company?.company_name || 'PCS LearnSphere'}
                     </span>
-                    <h1 className="mt-3 font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+                    <h2 className="mt-3 font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
                       Welcome back, {user?.name}
-                    </h1>
+                    </h2>
                     <p className="mt-1.5 max-w-xl text-sm text-[#E9EDFF]/90 leading-relaxed">
                       {pending_assignments.length > 0
                         ? `You have ${pending_assignments.length} pending task(s) and ${upcoming_classes.length} upcoming live session(s). Pick up right where you left off.`
@@ -667,7 +689,7 @@ export function StudentDashboard() {
                           <p className="mt-0.5 text-[11px] text-slate-500">{cls.course?.title}</p>
                           <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#2638A8]">
                             <Video className="h-3.5 w-3.5" />
-                            {formatDate(cls.scheduled_at, true)}
+                            {formatDate(cls.scheduled_at, true, cls.timezone || 'Asia/Kolkata')}
                           </p>
                         </Link>
                       ))}
@@ -719,15 +741,6 @@ export function StudentDashboard() {
       )}
 
       </div>
-
-      <CustomizeCardsModal
-        open={customizeOpen}
-        onClose={() => setCustomizeOpen(false)}
-        cards={STUDENT_DASHBOARD_CARDS}
-        activeMap={activeMap}
-        defaultMap={defaultMap}
-        onSave={saveSelection}
-      />
     </div>
   );
 }

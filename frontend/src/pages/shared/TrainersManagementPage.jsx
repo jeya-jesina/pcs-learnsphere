@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Download, Edit3, Eye, FileText, Loader2, MailWarning, Plus, RefreshCw, Search, UserCheck } from 'lucide-react';
+import { Download, Eye, FileText, Loader2, MailWarning, Plus, RefreshCw, Search, UserCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { AllocateTrainerModal } from '../../components/trainers/AllocateTrainerModal';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
-import { Input, Select } from '../../components/ui/Input';
+import { Input } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Pagination } from '../../components/ui/Pagination';
 import { PageLoader } from '../../components/ui/Skeleton';
+import { Tabs } from '../../components/ui/Tabs';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { getApiErrorMessage } from '../../utils/formatters';
@@ -32,15 +32,13 @@ export function TrainersManagementPage() {
   const basePath = isSuperAdmin ? '/super-admin' : '/organization';
 
   const [trainers, setTrainers] = useState([]);
-  const [employmentFilter, setEmploymentFilter] = useState('');
-  const [allocationFilter, setAllocationFilter] = useState('');
+  const [tab, setTab] = useState('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [docViewer, setDocViewer] = useState(null);
   const docUrlRef = useRef(null);
-  const [allocateTarget, setAllocateTarget] = useState(null);
   const [emailAlert, setEmailAlert] = useState(() => location.state?.emailAlert || null);
   const [resending, setResending] = useState(false);
 
@@ -66,17 +64,18 @@ export function TrainersManagementPage() {
 
   const isPendingAllocation = (t) => !t.is_trainer_allocated || t.status === 'pending';
 
+  const fullTimeCount = trainers.filter((t) => t.employment_type === 'full_time').length;
+  const partTimeCount = trainers.filter((t) => t.employment_type === 'part_time').length;
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return trainers.filter((t) => {
-      if (employmentFilter && t.employment_type !== employmentFilter) return false;
-      if (allocationFilter === 'pending' && !isPendingAllocation(t)) return false;
-      if (allocationFilter === 'allocated' && (isPendingAllocation(t) || t.status !== 'active')) return false;
-      if (allocationFilter === 'inactive' && t.status !== 'inactive') return false;
-      if (q && !`${t.name} ${t.email} ${t.user_code || ''} ${t.expertise || ''}`.toLowerCase().includes(q)) return false;
+      if (tab === 'full_time' && t.employment_type !== 'full_time') return false;
+      if (tab === 'part_time' && t.employment_type !== 'part_time') return false;
+      if (q && !`${t.name} ${t.email} ${t.phone || ''} ${t.user_code || ''} ${t.expertise || ''}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [trainers, employmentFilter, allocationFilter, search]);
+  }, [trainers, tab, search]);
 
   const pageSize = 10;
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
@@ -157,17 +156,6 @@ export function TrainersManagementPage() {
     setDocViewer(null);
   };
 
-  const toggleStatus = async (t) => {
-    const nextStatus = t.status === 'active' ? 'inactive' : 'active';
-    try {
-      await api.patch(`${baseApi}/users/${t.id}/status`, { status: nextStatus });
-      toast.success(`Trainer marked ${nextStatus}.`);
-      loadData();
-    } catch (err) {
-      toast.error(getApiErrorMessage(err));
-    }
-  };
-
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadData} />;
 
@@ -207,27 +195,30 @@ export function TrainersManagementPage() {
         </Card>
       )}
 
-      <Card className="p-4">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-          <div className="md:col-span-2">
+      <Card className="p-3 sm:p-4">
+        <div className="flex flex-col md:flex-row md:items-center gap-3">
+          <Tabs
+            activeKey={tab}
+            onChange={(nextTab) => {
+              setTab(nextTab);
+              setPage(1);
+            }}
+            className="shrink-0"
+            items={[
+              { key: 'all', label: `All (${trainers.length})` },
+              { key: 'full_time', label: `Full Time (${fullTimeCount})` },
+              { key: 'part_time', label: `Part Time (${partTimeCount})` },
+            ]}
+          />
+          <div className="w-full md:flex-1 min-w-0">
             <Input
               icon={Search}
-              placeholder="Search trainer name, Trainer ID (TRN-...), email, or skills..."
+              placeholder="Search trainer name, Trainer ID (TRN-...), email, or phone..."
               value={search}
               onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+              aria-label="Search trainers"
             />
           </div>
-          <Select value={employmentFilter} onChange={(e) => { setEmploymentFilter(e.target.value); setPage(1); }}>
-            <option value="">All Employment Types</option>
-            <option value="full_time">Full-Time</option>
-            <option value="part_time">Part-Time</option>
-          </Select>
-          <Select value={allocationFilter} onChange={(e) => { setAllocationFilter(e.target.value); setPage(1); }}>
-            <option value="">All Allocation Statuses</option>
-            <option value="pending">Pending Allocation</option>
-            <option value="allocated">Allocated (Active)</option>
-            <option value="inactive">Inactive</option>
-          </Select>
         </div>
       </Card>
 
@@ -240,29 +231,38 @@ export function TrainersManagementPage() {
               <thead className="bg-[#F6F8FC] text-[#5c638a] border-b border-[#E2E7FB]">
                 <tr>
                   <th className="px-4 py-3 font-semibold">Trainer & ID</th>
+                  <th className="px-4 py-3 font-semibold">Email</th>
+                  <th className="px-4 py-3 font-semibold">Phone Number</th>
                   <th className="px-4 py-3 font-semibold">Employment Type</th>
-                  <th className="px-4 py-3 font-semibold">Skills & Expertise</th>
                   <th className="px-4 py-3 font-semibold">Documents</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDF1FE]">
-                {paged.map((t) => (
+                {paged.map((t, idx) => {
+                  const tooltipPosClass =
+                    idx >= paged.length - 1 && paged.length > 1
+                      ? 'bottom-full mb-1.5'
+                      : 'top-full mt-1.5';
+                  return (
                   <tr key={t.id} className="hover:bg-[#F8FAFF]">
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 whitespace-nowrap">
                       <p className="font-bold text-[#11156B]">{t.name}</p>
                       <p className="font-mono text-[11px] text-[#2638A8]">{t.user_code}</p>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 text-[#171A35] whitespace-nowrap">
+                      {t.email || '—'}
+                    </td>
+                    <td className="px-4 py-3 text-[#171A35] whitespace-nowrap">
+                      {t.phone || '—'}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
                       <Badge tone={t.employment_type === 'part_time' ? 'warning' : 'blue'}>
                         {formatEmploymentType(t.employment_type)}
                       </Badge>
                     </td>
-                    <td className="px-4 py-3">
-                      <p className="font-medium text-[#171A35]">{t.expertise || 'General Faculty'}</p>
-                    </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 whitespace-nowrap">
                       {(() => {
                         const uploadedDocs = TRAINER_DOCUMENT_FIELDS.filter((doc) => t[doc.hasKey]);
                         if (uploadedDocs.length === 0) {
@@ -289,49 +289,40 @@ export function TrainersManagementPage() {
                         );
                       })()}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 whitespace-nowrap">
                       {isPendingAllocation(t) ? (
-                        <Badge tone="warning">Pending Allocation</Badge>
+                        <Badge tone="warning">Pending</Badge>
                       ) : (
                         <Badge status={t.status}>{t.status === 'active' ? 'Allocated' : t.status}</Badge>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        <Link to={`${basePath}/trainers/${t.id}`}>
-                          <Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> Details</Button>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <div className="relative inline-flex justify-end">
+                        <Link
+                          to={`${basePath}/trainers/${t.id}`}
+                          title="View Details"
+                          aria-label={`View details for ${t.name}`}
+                          className="peer inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#d7defa] bg-white text-[#2638A8] transition-all duration-150 hover:border-[#4F6BED] hover:bg-[#F5F7FF] hover:text-[#11156B] focus:outline-none focus:ring-2 focus:ring-[#4F6BED]/40"
+                        >
+                          <Eye className="h-4 w-4" />
                         </Link>
-                        <Link to={`${basePath}/trainers/${t.id}/edit`}>
-                          <Button size="sm" variant="outline">
-                            <Edit3 className="h-3.5 w-3.5" /> Edit
-                          </Button>
-                        </Link>
-                        {isPendingAllocation(t) ? (
-                          <Button size="sm" onClick={() => setAllocateTarget(t)}>
-                            <UserCheck className="h-3.5 w-3.5" /> Allocate as Trainer
-                          </Button>
-                        ) : (
-                          <Button size="sm" variant="outline" onClick={() => toggleStatus(t)}>
-                            {t.status === 'active' ? 'Deactivate' : 'Activate'}
-                          </Button>
-                        )}
+                        <span
+                          role="tooltip"
+                          className={`pointer-events-none absolute right-0 ${tooltipPosClass} z-30 whitespace-nowrap rounded-lg bg-[#11156B] px-2.5 py-1 text-[11px] font-semibold text-white opacity-0 shadow-md transition-opacity duration-150 peer-hover:opacity-100 peer-focus-visible:opacity-100`}
+                        >
+                          View Details
+                        </span>
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
           <Pagination currentPage={page} totalItems={filtered.length} pageSize={pageSize} onPageChange={setPage} />
         </Card>
       )}
-
-      <AllocateTrainerModal
-        trainer={allocateTarget}
-        onClose={() => setAllocateTarget(null)}
-        onAllocated={() => loadData()}
-        onEmailFailed={(alert) => setEmailAlert(alert)}
-      />
 
       <Modal
         open={Boolean(docViewer)}

@@ -2,10 +2,13 @@
 
 namespace App\Services;
 
+use App\Mail\PlatformNotificationMail;
 use App\Models\Batch;
+use App\Models\Enrollment;
 use App\Models\Lesson;
 use App\Models\LiveClass;
 use App\Models\MeetingLinkJob;
+use App\Models\Notification;
 use App\Models\ScheduleChangeLog;
 use App\Models\User;
 use Illuminate\Support\Carbon;
@@ -41,15 +44,21 @@ class MeetingScheduleService
      */
     public static function syncBatchSchedule(Batch $batch, int $horizonDays = self::DEFAULT_HORIZON_DAYS): array
     {
+        $tz = $batch->timezone ?: self::DEFAULT_TIMEZONE;
+
         if (empty($batch->meeting_url) || ! in_array($batch->status, ['upcoming', 'active'], true)) {
+            $reason = empty($batch->meeting_url)
+                ? 'Batch meeting link removed'
+                : "Batch marked {$batch->status}";
+            self::cancelObsoleteBatchSessions($batch, [], null, null, [], $tz, true, $reason);
             return [];
         }
 
         $batch->loadMissing(['course.category', 'trainers']);
 
-        $tz = $batch->timezone ?: self::DEFAULT_TIMEZONE;
         $classDays = Batch::normalizeClassDays($batch->class_days ?? []) ?? [];
         if (empty($classDays)) {
+            self::cancelObsoleteBatchSessions($batch, [], null, null, [], $tz, true, 'Batch class days cleared');
             return [];
         }
 
@@ -137,6 +146,9 @@ class MeetingScheduleService
                 [$scheduledAt, $endAt] = self::buildUtcBounds($dateStr, $startTimeStr, $endTimeStr, $tz);
                 [$activateAt, $deactivateAt] = self::computeActivationWindow($scheduledAt, $endAt);
 
+                $timeChanged = ! $existing->scheduled_at?->eq($scheduledAt)
+                    || ! $existing->end_time?->eq($endAt);
+
                 $existing->update([
                     'class_date' => $dateStr,
                     'trainer_id' => $existing->trainer_id ?: $primaryTrainerId,
@@ -149,8 +161,9 @@ class MeetingScheduleService
                     'timezone' => $tz,
                     'duration_minutes' => max(15, (int) $scheduledAt->diffInMinutes($endAt)),
                     'is_auto_scheduled' => true,
-                    'original_scheduled_at' => $existing->original_scheduled_at ?? $scheduledAt,
-                    'original_end_time' => $existing->original_end_time ?? $endAt,
+                    'original_scheduled_at' => $scheduledAt,
+                    'original_end_time' => $endAt,
+                    ...($timeChanged ? ['reminder_sent_at' => null] : []),
                 ]);
                 self::upsertSessionJobs($existing->fresh());
                 $synced[] = $existing->fresh();
@@ -201,7 +214,78 @@ class MeetingScheduleService
             $cursor->addDay();
         }
 
+        self::cancelObsoleteBatchSessions($batch, $classDays, $batchStartLocal, $batchEndLocal, $holidays, $tz);
+
         return $synced;
+    }
+
+    /**
+     * Cancel future regular auto-scheduled sessions and pending jobs that no longer belong to the batch schedule.
+     */
+    public static function cancelObsoleteBatchSessions(
+        Batch $batch,
+        array $classDays,
+        ?Carbon $batchStartLocal,
+        ?Carbon $batchEndLocal,
+        array $holidays,
+        string $tz = self::DEFAULT_TIMEZONE,
+        bool $cancelAllUnstarted = false,
+        ?string $customReason = null
+    ): int {
+        $todayStr = Carbon::now($tz)->startOfDay()->toDateString();
+
+        $query = LiveClass::where('batch_id', $batch->id)
+            ->whereIn('status', ['scheduled', 'rescheduled'])
+            ->where(function ($q) use ($todayStr, $tz) {
+                $q->whereDate('class_date', '>=', $todayStr)
+                    ->orWhere(function ($sub) use ($todayStr, $tz) {
+                        $sub->whereNull('class_date')
+                            ->where('scheduled_at', '>=', Carbon::parse($todayStr . ' 00:00:00', $tz)->utc());
+                    });
+            });
+
+        if (! $cancelAllUnstarted) {
+            $query->where('is_one_day_override', false)
+                ->where('is_special_class', false);
+        }
+
+        $cancelled = 0;
+        foreach ($query->get() as $session) {
+            $dateStr = $session->class_date?->toDateString()
+                ?? $session->scheduled_at?->copy()->timezone($tz)->toDateString();
+            if (! $dateStr) {
+                continue;
+            }
+
+            $sessionDay = Carbon::parse($dateStr, $tz)->startOfDay();
+            $dayShort = $sessionDay->format('D');
+            $isHoliday = in_array($dateStr, $holidays, true);
+
+            $shouldCancel = $cancelAllUnstarted
+                || $isHoliday
+                || empty($classDays)
+                || ! in_array($dayShort, $classDays, true)
+                || ($batchStartLocal && $sessionDay->lt($batchStartLocal))
+                || ($batchEndLocal && $sessionDay->gt($batchEndLocal));
+
+            if (! $shouldCancel) {
+                continue;
+            }
+
+            $nextStatus = $isHoliday ? 'holiday' : 'cancelled';
+            $reason = $customReason
+                ?? ($isHoliday ? 'Scheduled holiday' : 'Removed from batch recurring schedule');
+
+            $session->update([
+                'status' => $nextStatus,
+                'meeting_status' => LiveClass::MEETING_STATUS_CANCELLED,
+                'cancellation_reason' => $reason,
+            ]);
+            self::upsertSessionJobs($session->fresh());
+            $cancelled++;
+        }
+
+        return $cancelled;
     }
 
     /**
@@ -212,6 +296,8 @@ class MeetingScheduleService
         $byClassDate = LiveClass::where('batch_id', $batchId)
             ->whereDate('class_date', $dateStr)
             ->orderByRaw("CASE WHEN status IN ('cancelled', 'holiday') THEN 1 ELSE 0 END")
+            ->orderBy('is_special_class')
+            ->orderBy('id')
             ->first();
 
         if ($byClassDate) {
@@ -224,6 +310,8 @@ class MeetingScheduleService
         return LiveClass::where('batch_id', $batchId)
             ->whereBetween('scheduled_at', [$dayStartUtc, $dayEndUtc])
             ->orderByRaw("CASE WHEN status IN ('cancelled', 'holiday') THEN 1 ELSE 0 END")
+            ->orderBy('is_special_class')
+            ->orderBy('id')
             ->first();
     }
 
@@ -560,7 +648,7 @@ class MeetingScheduleService
     }
 
     /**
-     * Create a special one-off class session for a batch and schedule its activation/deactivation jobs.
+     * Create a special or cross-date rescheduled class session for a batch and schedule its activation/deactivation jobs.
      */
     public static function createSpecialClass(
         Batch $batch,
@@ -571,7 +659,8 @@ class MeetingScheduleService
         string $source = 'chatbot',
         ?string $chatbotMessage = null,
         ?string $reason = null,
-        ?int $trainerId = null
+        ?int $trainerId = null,
+        array $options = []
     ): LiveClass {
         return DB::transaction(function () use (
             $batch,
@@ -582,23 +671,29 @@ class MeetingScheduleService
             $source,
             $chatbotMessage,
             $reason,
-            $trainerId
+            $trainerId,
+            $options
         ) {
             $batch->loadMissing(['course.category', 'trainers']);
             $tz = $batch->timezone ?: self::DEFAULT_TIMEZONE;
             [$activateAt, $deactivateAt] = self::computeActivationWindow($startUtc, $endUtc);
             $effectiveTrainerId = $trainerId ?? $batch->trainers->first()?->id ?? $batch->course?->instructor_id ?? $actor->id;
             $courseLabel = $batch->course?->category?->name ?? $batch->course?->title ?? 'Batch';
+            $sessionStatus = $options['status'] ?? 'scheduled';
+            $changeType = $options['change_type'] ?? 'special_class';
 
             $liveClass = LiveClass::create([
                 'company_id' => $batch->owner_company_id,
                 'course_id' => $batch->course_id,
                 'batch_id' => $batch->id,
                 'class_date' => $dateStr,
+                'lesson_id' => $options['lesson_id'] ?? null,
+                'topic_title' => $options['topic_title'] ?? null,
                 'trainer_id' => $effectiveTrainerId,
-                'title' => "{$courseLabel} — Special Class (" . Carbon::parse($dateStr, $tz)->format('d M') . ')',
+                'replacement_trainer_id' => $options['replacement_trainer_id'] ?? null,
+                'title' => $options['title'] ?? "{$courseLabel} — Special Class (" . Carbon::parse($dateStr, $tz)->format('d M') . ')',
                 'platform' => $batch->platform ?: 'zoom',
-                'meeting_url' => $batch->meeting_url,
+                'meeting_url' => $options['meeting_url'] ?? $batch->meeting_url,
                 'scheduled_at' => $startUtc->copy()->utc(),
                 'end_time' => $endUtc->copy()->utc(),
                 'activate_at' => $activateAt,
@@ -607,13 +702,13 @@ class MeetingScheduleService
                 'duration_minutes' => max(15, (int) $startUtc->diffInMinutes($endUtc)),
                 'attendance_required' => true,
                 'reminder_minutes_before' => 15,
-                'status' => 'scheduled',
+                'status' => $sessionStatus,
                 'meeting_status' => LiveClass::MEETING_STATUS_SCHEDULED,
                 'is_auto_scheduled' => true,
                 'is_one_day_override' => true,
                 'is_special_class' => true,
-                'original_scheduled_at' => $startUtc->copy()->utc(),
-                'original_end_time' => $endUtc->copy()->utc(),
+                'original_scheduled_at' => $options['original_scheduled_at'] ?? $startUtc->copy()->utc(),
+                'original_end_time' => $options['original_end_time'] ?? $endUtc->copy()->utc(),
                 'cancellation_reason' => $reason,
             ]);
 
@@ -625,26 +720,26 @@ class MeetingScheduleService
                 'live_class_id' => $fresh->id,
                 'trainer_id' => $effectiveTrainerId,
                 'changed_by' => $actor->id,
-                'change_type' => 'special_class',
+                'change_type' => $changeType,
                 'source' => $source,
                 'class_date' => $dateStr,
-                'original_scheduled_at' => null,
-                'original_end_time' => null,
+                'original_scheduled_at' => $options['log_original_scheduled_at'] ?? null,
+                'original_end_time' => $options['log_original_end_time'] ?? null,
                 'updated_scheduled_at' => $fresh->scheduled_at,
                 'updated_end_time' => $fresh->end_time,
                 'activate_at' => $fresh->activate_at,
                 'deactivate_at' => $fresh->deactivate_at,
-                'previous_status' => null,
+                'previous_status' => $options['previous_status'] ?? null,
                 'new_status' => $fresh->meeting_status,
                 'chatbot_message' => $chatbotMessage,
                 'cancellation_reason' => $reason,
-                'metadata' => ['timezone' => $tz, 'is_special_class' => true],
+                'metadata' => ['timezone' => $tz, 'is_special_class' => true, ...($options['metadata'] ?? [])],
                 'modified_at' => now(),
             ]);
 
             AuditLogService::record(
-                'meeting_schedule.special_class',
-                "Special class scheduled for batch #{$batch->id} on {$dateStr}.",
+                "meeting_schedule.{$changeType}",
+                "Session scheduled ({$changeType}) for batch #{$batch->id} on {$dateStr}.",
                 $actor->id,
                 $batch->owner_company_id,
                 LiveClass::class,
@@ -654,6 +749,298 @@ class MeetingScheduleService
 
             return $fresh;
         });
+    }
+
+    /**
+     * Move or reschedule a session cleanly: same-day updates modify in place, while cross-date moves mark the
+     * regular source session cancelled/overridden (so syncBatchSchedule never recreates it) and create/update target date.
+     *
+     * @return array{session: LiveClass, original_session: LiveClass, moved: bool, changed: bool}
+     */
+    public static function moveSessionToDate(
+        LiveClass $liveClass,
+        Carbon $newStartUtc,
+        Carbon $newEndUtc,
+        User $actor,
+        string $source = 'super_admin',
+        ?string $reason = null,
+        ?string $newDateStr = null
+    ): array {
+        $tz = $liveClass->timezone ?: self::DEFAULT_TIMEZONE;
+        $origDateStr = $liveClass->class_date?->toDateString()
+            ?? $liveClass->scheduled_at?->copy()->timezone($tz)->toDateString();
+        $targetDateStr = $newDateStr ?? $newStartUtc->copy()->timezone($tz)->toDateString();
+
+        $sameTimes = $liveClass->scheduled_at?->eq($newStartUtc)
+            && $liveClass->end_time?->eq($newEndUtc)
+            && ! in_array($liveClass->status, ['cancelled', 'holiday'], true);
+
+        if ($origDateStr === $targetDateStr && $sameTimes) {
+            return [
+                'session' => $liveClass,
+                'original_session' => $liveClass,
+                'moved' => false,
+                'changed' => false,
+            ];
+        }
+
+        if ($origDateStr === $targetDateStr || $liveClass->is_special_class || ! $liveClass->batch_id) {
+            $updated = self::applyOneDayReschedule(
+                $liveClass,
+                $newStartUtc,
+                $newEndUtc,
+                $actor,
+                $source === 'super_admin' ? 'super_admin_override' : 'one_day_time_change',
+                $source,
+                null,
+                $reason,
+                $liveClass->trainer_id,
+                $targetDateStr
+            );
+
+            return [
+                'session' => $updated,
+                'original_session' => $updated,
+                'moved' => $origDateStr !== $targetDateStr,
+                'changed' => true,
+            ];
+        }
+
+        return DB::transaction(function () use (
+            $liveClass,
+            $newStartUtc,
+            $newEndUtc,
+            $actor,
+            $source,
+            $reason,
+            $tz,
+            $origDateStr,
+            $targetDateStr
+        ) {
+            $batch = $liveClass->batch()->with(['course.category', 'trainers'])->firstOrFail();
+            $prevStart = $liveClass->scheduled_at?->copy();
+            $prevEnd = $liveClass->end_time?->copy();
+            $prevStatus = $liveClass->status;
+
+            $timeSummary = $newStartUtc->copy()->timezone($tz)->format('h:i A') . ' - ' . $newEndUtc->copy()->timezone($tz)->format('h:i A');
+            $moveNote = trim(($reason ? "{$reason} — " : '') . "Rescheduled to {$targetDateStr} ({$timeSummary})");
+
+            $cancelledOrig = self::applyCancellation(
+                $liveClass,
+                $actor,
+                'rescheduled',
+                $source,
+                $moveNote,
+                null,
+                $liveClass->trainer_id
+            );
+
+            $courseLabel = $batch->course?->category?->name ?? $batch->course?->title ?? 'Batch';
+            $targetDateLabel = Carbon::parse($targetDateStr, $tz)->format('d M');
+            $targetReason = $reason ?: "Rescheduled from {$origDateStr}";
+
+            // Only reuse an existing CANCELLED special session on targetDateStr; never overwrite another date's active regular class.
+            $reusableTarget = LiveClass::where('batch_id', $batch->id)
+                ->whereDate('class_date', $targetDateStr)
+                ->where('is_special_class', true)
+                ->whereIn('status', ['cancelled', 'holiday'])
+                ->first();
+
+            if ($reusableTarget) {
+                $targetSession = self::applyOneDayReschedule(
+                    $reusableTarget,
+                    $newStartUtc,
+                    $newEndUtc,
+                    $actor,
+                    'super_admin_override',
+                    $source,
+                    null,
+                    $targetReason,
+                    $liveClass->trainer_id,
+                    $targetDateStr
+                );
+            } else {
+                $targetSession = self::createSpecialClass(
+                    $batch,
+                    $targetDateStr,
+                    $newStartUtc,
+                    $newEndUtc,
+                    $actor,
+                    $source,
+                    null,
+                    $targetReason,
+                    $liveClass->trainer_id,
+                    [
+                        'status' => 'rescheduled',
+                        'change_type' => 'super_admin_override',
+                        'title' => "{$courseLabel} — {$batch->name} ({$targetDateLabel}, Rescheduled)",
+                        'lesson_id' => $liveClass->lesson_id,
+                        'topic_title' => $liveClass->topic_title,
+                        'meeting_url' => $liveClass->meeting_url ?: $batch->meeting_url,
+                        'replacement_trainer_id' => $liveClass->replacement_trainer_id,
+                        'log_original_scheduled_at' => $prevStart,
+                        'log_original_end_time' => $prevEnd,
+                        'previous_status' => $prevStatus,
+                        'metadata' => ['moved_from_date' => $origDateStr, 'moved_from_live_class_id' => $liveClass->id],
+                    ]
+                );
+            }
+
+            return [
+                'session' => $targetSession,
+                'original_session' => $cancelledOrig,
+                'moved' => true,
+                'changed' => true,
+            ];
+        });
+    }
+
+    /**
+     * Notify assigned trainers and active enrolled students for a batch/session schedule update with duplicate prevention.
+     */
+    public static function notifyBatchScheduleParticipants(
+        Batch $batch,
+        ?LiveClass $session,
+        string $eventType,
+        string $title,
+        string $message,
+        array $options = []
+    ): array {
+        $batch->loadMissing([
+            'course:id,title',
+            'trainers:id,name,email,company_id,notification_preferences',
+        ]);
+
+        $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
+        $sendEmail = (bool) ($options['send_email'] ?? true);
+        $highlightBox = $options['highlight_box'] ?? null;
+        $relatedType = $session ? LiveClass::class : Batch::class;
+        $relatedId = $session?->id ?? $batch->id;
+
+        $trainerIds = collect($options['trainer_ids'] ?? [])
+            ->merge($batch->trainers->pluck('id'))
+            ->when($session?->trainer_id, fn ($c) => $c->push($session->trainer_id))
+            ->when($session?->replacement_trainer_id, fn ($c) => $c->push($session->replacement_trainer_id))
+            ->filter()
+            ->unique()
+            ->values();
+
+        $studentIds = Enrollment::where('batch_id', $batch->id)
+            ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+            ->pluck('user_id')
+            ->filter()
+            ->unique()
+            ->values();
+
+        $notifiedTrainerIds = [];
+        $notifiedStudentIds = [];
+
+        foreach ($trainerIds as $tid) {
+            $trainer = User::find($tid);
+            if ($trainer && self::dispatchUniqueNotification(
+                $trainer,
+                $title,
+                $message,
+                $eventType,
+                '/trainer/live-classes',
+                $trainer->company_id ?? $batch->owner_company_id,
+                $sendEmail,
+                "{$frontendUrl}/trainer/live-classes",
+                $highlightBox,
+                $relatedType,
+                $relatedId
+            )) {
+                $notifiedTrainerIds[] = $trainer->id;
+            }
+        }
+
+        foreach ($studentIds as $sid) {
+            $student = User::find($sid);
+            if ($student && self::dispatchUniqueNotification(
+                $student,
+                $title,
+                $message,
+                $eventType,
+                '/student/live-classes',
+                $student->company_id ?? $batch->owner_company_id,
+                $sendEmail,
+                "{$frontendUrl}/student/live-classes",
+                $highlightBox,
+                $relatedType,
+                $relatedId
+            )) {
+                $notifiedStudentIds[] = $student->id;
+            }
+        }
+
+        return [
+            'trainer_ids' => $notifiedTrainerIds,
+            'student_ids' => $notifiedStudentIds,
+        ];
+    }
+
+    /**
+     * Dispatch an in-app notification + optional email only if an identical notification was not already sent recently.
+     */
+    public static function dispatchUniqueNotification(
+        User $recipient,
+        string $title,
+        string $message,
+        string $eventType,
+        string $actionPath,
+        ?int $companyId,
+        bool $sendEmail,
+        string $fullActionUrl,
+        ?string $highlightBox = null,
+        ?string $relatedType = null,
+        ?int $relatedId = null,
+        int $dedupWindowMinutes = 10
+    ): bool {
+        $alreadySent = Notification::where('user_id', $recipient->id)
+            ->where('type', $eventType)
+            ->where('title', $title)
+            ->where('message', $message)
+            ->where('created_at', '>=', now()->subMinutes($dedupWindowMinutes))
+            ->exists();
+
+        if ($alreadySent) {
+            return false;
+        }
+
+        TenantAccessService::notify(
+            $recipient->id,
+            $title,
+            $message,
+            $eventType,
+            $actionPath,
+            $companyId,
+            false
+        );
+
+        $emailEnabled = $recipient->notification_preferences['email'] ?? true;
+        if ($sendEmail && $emailEnabled && ! empty($recipient->email)) {
+            TenantAccessService::sendMailSafe(
+                $recipient->email,
+                new PlatformNotificationMail(
+                    mailSubject: "PCS LearnSphere — {$title}",
+                    recipientName: $recipient->name,
+                    heading: $title,
+                    lines: [$message],
+                    actionLabel: 'View Class Schedule',
+                    actionUrl: $fullActionUrl,
+                    highlightBox: $highlightBox
+                ),
+                $eventType,
+                [
+                    'company_id' => $companyId,
+                    'recipient_user_id' => $recipient->id,
+                    'related_type' => $relatedType,
+                    'related_id' => $relatedId,
+                ]
+            );
+        }
+
+        return true;
     }
 
     /**

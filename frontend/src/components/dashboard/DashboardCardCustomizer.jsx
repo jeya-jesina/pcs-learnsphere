@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   Check,
   ChevronDown,
   ChevronUp,
   Eye,
   EyeOff,
+  Filter,
   GripVertical,
   RotateCcw,
   Shuffle,
@@ -13,6 +15,7 @@ import {
 import toast from 'react-hot-toast';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
+import { Card } from '../ui/Card';
 import { EmptyState } from '../ui/EmptyState';
 import { Modal } from '../ui/Modal';
 
@@ -356,6 +359,130 @@ function CustomizeCardsBody({
         </Button>
       </div>
     </div>
+  );
+}
+
+export function DashboardIconToggle({
+  id,
+  label,
+  active,
+  hasIndicator = false,
+  tooltipAlign = 'right',
+  onClick,
+  icon: Icon,
+}) {
+  const tooltipId = `${id}-tooltip`;
+  const tooltipPosClass =
+    tooltipAlign === 'left' ? 'left-0' : 'left-0 sm:left-auto sm:right-0';
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={label}
+        aria-pressed={active}
+        aria-expanded={active}
+        aria-describedby={tooltipId}
+        className={`peer relative inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#4F6BED] focus:ring-offset-1 active:scale-[0.98] ${
+          active
+            ? 'border-[#2638A8] bg-[#2638A8] text-white shadow-sm shadow-[#2638A8]/25 hover:border-[#11156B] hover:bg-[#11156B]'
+            : 'border-[#d7defa] bg-white text-[#2638A8] hover:border-[#4F6BED] hover:bg-[#F5F7FF] hover:text-[#11156B]'
+        }`}
+      >
+        <Icon className="h-4 w-4" />
+        {hasIndicator && !active && (
+          <span
+            aria-hidden="true"
+            className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#4F6BED] ring-2 ring-white"
+          />
+        )}
+      </button>
+      <span
+        id={tooltipId}
+        role="tooltip"
+        className={`pointer-events-none absolute ${tooltipPosClass} top-full z-30 mt-2 whitespace-nowrap rounded-lg bg-[#11156B] px-2.5 py-1 text-[11px] font-semibold text-white opacity-0 shadow-md transition-opacity duration-150 peer-hover:opacity-100 peer-focus-visible:opacity-100`}
+      >
+        {label}
+      </span>
+    </div>
+  );
+}
+
+export function DashboardCommandToggles({
+  idPrefix = 'dashboard',
+  customizeOpen,
+  onToggleCustomize,
+  showFilters,
+  onToggleFilters,
+  hasActiveFilters = false,
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <DashboardIconToggle
+        id={`${idPrefix}-cards`}
+        label="Customized Cards"
+        active={customizeOpen}
+        onClick={onToggleCustomize}
+        icon={SlidersHorizontal}
+      />
+      <DashboardIconToggle
+        id={`${idPrefix}-filters`}
+        label="Filters"
+        active={showFilters}
+        hasIndicator={hasActiveFilters}
+        onClick={onToggleFilters}
+        icon={Filter}
+      />
+    </div>
+  );
+}
+
+export function DashboardCollapsibleSection({ open, panelKey, children }) {
+  const reduced = useReducedMotion();
+
+  return (
+    <AnimatePresence initial={false}>
+      {open && (
+        <motion.div
+          key={panelKey}
+          initial={reduced ? false : { opacity: 0, height: 0, y: -6 }}
+          animate={{ opacity: 1, height: 'auto', y: 0 }}
+          exit={reduced ? undefined : { opacity: 0, height: 0, y: -6 }}
+          transition={{ duration: 0.22, ease: 'easeOut' }}
+          className="overflow-hidden -mx-1 px-1 py-1"
+        >
+          {children}
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+export function CustomizeCardsPanel({
+  cards,
+  activeMap,
+  defaultMap,
+  order,
+  defaultOrder,
+  onSave,
+  onClose,
+}) {
+  return (
+    <Card className="p-4 sm:p-5">
+      <div className="flex max-h-[32rem] flex-col overflow-hidden">
+        <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
+          <CustomizeCardsBody
+            cards={cards}
+            activeMap={activeMap}
+            defaultMap={defaultMap}
+            order={order}
+            defaultOrder={defaultOrder}
+            onSave={onSave}
+            onClose={onClose}
+          />
+        </div>
+      </div>
+    </Card>
   );
 }
 

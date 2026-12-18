@@ -1,20 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   Award,
   BookOpen,
   Building2,
   Calendar,
   CheckCircle2,
+  Filter,
   GraduationCap,
   Layers,
   Share2,
+  SlidersHorizontal,
   Users,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
-  CustomizeCardsButton,
-  CustomizeCardsModal,
+  CustomizeCardsPanel,
   DisabledCardsEmptyState,
 } from '../components/dashboard/DashboardCardCustomizer';
 import { DashboardChartCard } from '../components/dashboard/DashboardChartCard';
@@ -54,7 +56,51 @@ const formatPlatformLabel = (platform) => {
   return String(platform).replace(/_/g, ' ');
 };
 
+function CommandCenterIconToggle({
+  id,
+  label,
+  active,
+  hasIndicator = false,
+  onClick,
+  icon: Icon,
+}) {
+  const tooltipId = `${id}-tooltip`;
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={label}
+        aria-pressed={active}
+        aria-expanded={active}
+        aria-describedby={tooltipId}
+        className={`peer relative inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#4F6BED] focus:ring-offset-1 active:scale-[0.98] ${
+          active
+            ? 'border-[#2638A8] bg-[#2638A8] text-white shadow-sm shadow-[#2638A8]/25 hover:border-[#11156B] hover:bg-[#11156B]'
+            : 'border-[#d7defa] bg-white text-[#2638A8] hover:border-[#4F6BED] hover:bg-[#F5F7FF] hover:text-[#11156B]'
+        }`}
+      >
+        <Icon className="h-4 w-4" />
+        {hasIndicator && !active && (
+          <span
+            aria-hidden="true"
+            className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#4F6BED] ring-2 ring-white"
+          />
+        )}
+      </button>
+      <span
+        id={tooltipId}
+        role="tooltip"
+        className="pointer-events-none absolute left-0 sm:left-auto sm:right-0 top-full z-30 mt-2 whitespace-nowrap rounded-lg bg-[#11156B] px-2.5 py-1 text-[11px] font-semibold text-white opacity-0 shadow-md transition-opacity duration-150 peer-hover:opacity-100 peer-focus-visible:opacity-100"
+      >
+        {label}
+      </span>
+    </div>
+  );
+}
+
 export function SuperAdminDashboard() {
+  const reduced = useReducedMotion();
   const [data, setData] = useState(null);
   const [companies, setCompanies] = useState([]);
   const [companyFilter, setCompanyFilter] = useState('');
@@ -62,6 +108,7 @@ export function SuperAdminDashboard() {
   const [loadedKey, setLoadedKey] = useState(null);
   const [error, setError] = useState(null);
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
 
   const resetCompany = useCallback(() => setCompanyFilter(''), []);
   const {
@@ -89,7 +136,6 @@ export function SuperAdminDashboard() {
     isActive,
     saveSelection,
     activeCount,
-    totalCount,
   } = useDashboardCards('super_admin', SUPER_ADMIN_DASHBOARD_CARDS);
 
   const dashboardParams = useMemo(() => {
@@ -208,7 +254,7 @@ export function SuperAdminDashboard() {
         subtitle={`${stats.active_organizations ?? 0} active · ${stats.suspended_organizations ?? 0} suspended`}
         icon={Building2}
         delay={idx * 0.04}
-        to="/super-admin/companies"
+        to="/super-admin/institutions"
       />
     ),
     trainers_students: (idx) => (
@@ -291,6 +337,7 @@ export function SuperAdminDashboard() {
         linkLabel="Full Reports →"
         cardTo="/super-admin/reports"
         className={isActive('action_queue') ? 'lg:col-span-8' : 'lg:col-span-12'}
+        inlineDataView
         datasets={[
           {
             key: 'organizations',
@@ -351,7 +398,7 @@ export function SuperAdminDashboard() {
           <p className="mt-1 text-xs text-slate-500">Approvals required across Organizations, Daily Classes, Leaves & Reallocations</p>
           <div className="mt-5 space-y-3">
             {[
-              { label: 'Organization Applications', val: stats.pending_organization_applications || 0, tone: 'warning', to: '/super-admin/companies' },
+              { label: 'Organizations', val: stats.institutions_count || 0, tone: 'blue', to: '/super-admin/institutions' },
               { label: 'Class Completion Updates', val: stats.pending_class_updates || 0, tone: 'blue', to: '/super-admin/class-updates' },
               { label: 'Student Reallocations', val: stats.pending_reallocation_requests || 0, tone: 'danger', to: '/super-admin/reallocation-requests' },
               { label: 'Trainer Leave Requests', val: stats.pending_trainer_leaves || 0, tone: 'slate', to: '/super-admin/batches' },
@@ -384,12 +431,12 @@ export function SuperAdminDashboard() {
     recent_organizations: () => (
       <Card
         key="recent_organizations"
-        to="/super-admin/companies"
+        to="/super-admin/institutions"
         className={`p-6 ${isActive('upcoming_schedules') ? 'lg:col-span-6' : 'lg:col-span-12'}`}
       >
         <div className="mb-4 flex items-center justify-between">
           <h2 className="font-display text-base font-bold text-[#11156B]">Organizations</h2>
-          <Link to="/super-admin/companies" className="text-xs font-semibold text-[#2638A8] hover:underline">
+          <Link to="/super-admin/institutions" className="text-xs font-semibold text-[#2638A8] hover:underline">
             View All →
           </Link>
         </div>
@@ -400,7 +447,7 @@ export function SuperAdminDashboard() {
             {recent_registrations.map((comp) => (
               <Link
                 key={comp.id}
-                to="/super-admin/companies"
+                to="/super-admin/institutions"
                 className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#EDF1FE] p-3.5 transition hover:border-[#4F6BED] hover:bg-[#F8FAFF]"
               >
                 <div>
@@ -466,42 +513,90 @@ export function SuperAdminDashboard() {
       <PageHeader
         breadcrumbs={[{ label: 'Super Admin Dashboard' }]}
         title="PCS Super Admin Command Center"
-        subtitle="Platform-wide analytics across Courses, Organizations, Institutions/Internships, Trainers, Batches, Schedules, and Outcomes."
+        subtitle="Platform-wide analytics across Courses, Organizations, Trainers, Batches, Schedules, and Outcomes."
         actions={
-          <CustomizeCardsButton
-            activeCount={activeCount}
-            totalCount={totalCount}
-            onClick={() => setCustomizeOpen(true)}
-          />
+          <div className="flex items-center gap-2">
+            <CommandCenterIconToggle
+              id="command-center-cards"
+              label="Customized Cards"
+              active={customizeOpen}
+              onClick={() => setCustomizeOpen((prev) => !prev)}
+              icon={SlidersHorizontal}
+            />
+            <CommandCenterIconToggle
+              id="command-center-filters"
+              label="Filters"
+              active={showFilters}
+              hasIndicator={hasActiveFilters}
+              onClick={() => setShowFilters((prev) => !prev)}
+              icon={Filter}
+            />
+          </div>
         }
       />
 
-      <DashboardDateFilter
-        datePreset={datePreset}
-        dateFrom={dateFrom}
-        dateTo={dateTo}
-        onPresetSelect={handlePresetSelect}
-        onDateFromChange={handleDateFromChange}
-        onDateToChange={handleDateToChange}
-        onReset={handleResetFilters}
-        hasActiveFilters={hasActiveFilters}
-        activeRangeSummary={activeRangeSummary}
-        activeScopeTitle={`${activeRangeSummary}${selectedCompanyName ? ` · ${selectedCompanyName}` : ''}`}
-        refreshing={refreshing}
-        extraSelect={
-          <Select
-            label="Organization"
-            value={companyFilter}
-            onChange={(e) => setCompanyFilter(e.target.value)}
-            aria-label="Filter dashboard by company"
+      <AnimatePresence initial={false}>
+        {customizeOpen && (
+          <motion.div
+            key="command-center-customize-panel"
+            initial={reduced ? false : { opacity: 0, height: 0, y: -6 }}
+            animate={{ opacity: 1, height: 'auto', y: 0 }}
+            exit={reduced ? undefined : { opacity: 0, height: 0, y: -6 }}
+            transition={{ duration: 0.22, ease: 'easeOut' }}
+            className="overflow-hidden -mx-1 px-1 py-1"
           >
-            <option value="">All Companies (Platform View)</option>
-            {companies.map((c) => (
-              <option key={c.id} value={c.id}>{c.company_name}</option>
-            ))}
-          </Select>
-        }
-      />
+            <CustomizeCardsPanel
+              cards={SUPER_ADMIN_DASHBOARD_CARDS}
+              activeMap={activeMap}
+              defaultMap={defaultMap}
+              order={order}
+              defaultOrder={defaultOrder}
+              onSave={saveSelection}
+              onClose={() => setCustomizeOpen(false)}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence initial={false}>
+        {showFilters && (
+          <motion.div
+            key="command-center-filter-panel"
+            initial={reduced ? false : { opacity: 0, height: 0, y: -6 }}
+            animate={{ opacity: 1, height: 'auto', y: 0 }}
+            exit={reduced ? undefined : { opacity: 0, height: 0, y: -6 }}
+            transition={{ duration: 0.22, ease: 'easeOut' }}
+            className="overflow-hidden -mx-1 px-1 py-1"
+          >
+            <DashboardDateFilter
+              datePreset={datePreset}
+              dateFrom={dateFrom}
+              dateTo={dateTo}
+              onPresetSelect={handlePresetSelect}
+              onDateFromChange={handleDateFromChange}
+              onDateToChange={handleDateToChange}
+              onReset={handleResetFilters}
+              hasActiveFilters={hasActiveFilters}
+              activeRangeSummary={activeRangeSummary}
+              activeScopeTitle={`${activeRangeSummary}${selectedCompanyName ? ` · ${selectedCompanyName}` : ''}`}
+              refreshing={refreshing}
+              extraSelect={
+                <Select
+                  label="Organization"
+                  value={companyFilter}
+                  onChange={(e) => setCompanyFilter(e.target.value)}
+                  aria-label="Filter dashboard by company"
+                >
+                  <option value="">All Companies (Platform View)</option>
+                  {companies.map((c) => (
+                    <option key={c.id} value={c.id}>{c.company_name}</option>
+                  ))}
+                </Select>
+              }
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {activeCount === 0 && (
         <DisabledCardsEmptyState onOpenCustomize={() => setCustomizeOpen(true)} />
@@ -520,17 +615,6 @@ export function SuperAdminDashboard() {
           </div>
         )}
       </div>
-
-      <CustomizeCardsModal
-        open={customizeOpen}
-        onClose={() => setCustomizeOpen(false)}
-        cards={SUPER_ADMIN_DASHBOARD_CARDS}
-        activeMap={activeMap}
-        defaultMap={defaultMap}
-        order={order}
-        defaultOrder={defaultOrder}
-        onSave={saveSelection}
-      />
     </div>
   );
 }

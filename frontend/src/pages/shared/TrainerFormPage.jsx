@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, FileText, Save, UserPlus } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Button } from '../../components/ui/Button';
@@ -27,12 +27,14 @@ const EMPTY_FORM = {
 
 export function TrainerFormPage() {
   const { user } = useAuth();
+  const location = useLocation();
   const navigate = useNavigate();
   const { userId } = useParams();
   const isEdit = Boolean(userId);
   const isSuperAdmin = user?.role === 'super_admin';
   const baseApi = isSuperAdmin ? '/super-admin' : '/organization';
   const basePath = isSuperAdmin ? '/super-admin' : '/organization';
+  const editReturnPath = location.state?.returnTo || `${basePath}/trainers/${userId}`;
 
   const [existingTrainer, setExistingTrainer] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -130,7 +132,7 @@ export function TrainerFormPage() {
       if (isEdit) {
         const { data } = await api.post(`${baseApi}/users/${userId}`, fd);
         toast.success(data.message);
-        navigate(`${basePath}/trainers`);
+        navigate(editReturnPath);
         return;
       }
 
@@ -162,9 +164,9 @@ export function TrainerFormPage() {
             : 'Save trainer details and documents first. Allocate them as a Trainer later to send login credentials.'
         }
         actions={
-          <Link to={`${basePath}/trainers`}>
+          <Link to={isEdit ? editReturnPath : `${basePath}/trainers`}>
             <Button variant="outline">
-              <ArrowLeft className="h-4 w-4" /> Back to Trainers
+              <ArrowLeft className="h-4 w-4" /> {isEdit ? 'Back to Details' : 'Back to Trainers'}
             </Button>
           </Link>
         }
@@ -255,7 +257,7 @@ export function TrainerFormPage() {
         </Card>
 
         <div className="flex flex-wrap items-center justify-end gap-3">
-          <Link to={`${basePath}/trainers`}>
+          <Link to={isEdit ? editReturnPath : `${basePath}/trainers`}>
             <Button type="button" variant="outline">Cancel</Button>
           </Link>
           <Button type="submit" loading={saving}>

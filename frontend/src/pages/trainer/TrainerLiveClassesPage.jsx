@@ -77,15 +77,18 @@ export function TrainerLiveClassesPage() {
         status: !r.status || r.status === 'joined_pending' ? 'present' : r.status,
       })));
       setCompleteModal(liveClass);
+      const sessionTz = liveClass.timezone || liveClass.access_state?.timezone || 'Asia/Kolkata';
       const startDt = liveClass.scheduled_at ? new Date(liveClass.scheduled_at) : new Date();
+      const formatLocalDate = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: sessionTz }).format(d);
+      const formatLocalTime = (d) => new Intl.DateTimeFormat('en-GB', { timeZone: sessionTz, hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
       const dayNum = liveClass.current_day_number || liveClass.lesson?.day_number || '';
       const topicTitle = liveClass.current_topic_title || liveClass.topic_title || liveClass.lesson?.title || liveClass.title || '';
       setCompleteForm({
         topic_covered: topicTitle,
         day_number: dayNum ? String(dayNum) : '',
-        class_date: startDt.toISOString().slice(0, 10),
-        actual_start_time: startDt.toTimeString().slice(0, 5),
-        actual_end_time: liveClass.end_time ? new Date(liveClass.end_time).toTimeString().slice(0, 5) : '',
+        class_date: liveClass.class_date ? String(liveClass.class_date).slice(0, 10) : formatLocalDate(startDt),
+        actual_start_time: formatLocalTime(startDt),
+        actual_end_time: liveClass.end_time ? formatLocalTime(new Date(liveClass.end_time)) : '',
         class_summary: '',
         note_title: dayNum ? `Day ${dayNum} Notes — ${topicTitle}` : `Notes — ${topicTitle}`,
         note_content: '',
@@ -301,7 +304,7 @@ export function TrainerLiveClassesPage() {
                       {cls.current_topic_title || cls.title}
                     </h3>
                     <p className="text-xs text-slate-500">
-                      {formatDate(cls.scheduled_at, true)} ({cls.duration_minutes}m)
+                      {formatDate(cls.scheduled_at, true, cls.timezone || access.timezone || 'Asia/Kolkata')} ({cls.duration_minutes}m)
                       {cls.batch ? ` · ${cls.batch.name}` : ''}
                     </p>
                     {cls.current_topics?.length > 0 && (
@@ -327,7 +330,7 @@ export function TrainerLiveClassesPage() {
                 {cls.cancellation_reason && <p className="text-xs text-rose-700">Note: {cls.cancellation_reason}</p>}
                 {access.activate_at && access.deactivate_at && (
                   <p className="text-[11px] text-slate-500">
-                    Link Window: {formatDate(access.activate_at, true)} – {formatDate(access.deactivate_at, true)}
+                    Link Window: {formatDate(access.activate_at, true, cls.timezone || access.timezone || 'Asia/Kolkata')} – {formatDate(access.deactivate_at, true, cls.timezone || access.timezone || 'Asia/Kolkata')}
                   </p>
                 )}
 

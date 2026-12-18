@@ -4,6 +4,7 @@ import {
   Activity,
   BarChart2,
   BarChartHorizontal,
+  Check,
   CircleDot,
   PieChart as PieChartIcon,
   Settings,
@@ -120,6 +121,7 @@ export function DashboardChartCard({
   datasets = [],
   defaultDesign = 'bar',
   heightClass = 'h-68',
+  inlineDataView = false,
 }) {
   const initialPref = useMemo(() => (storageKey ? readSavedPref(storageKey) : {}), [storageKey]);
   const [design, setDesign] = useState(initialPref.design || defaultDesign);
@@ -157,8 +159,17 @@ export function DashboardChartCard({
         setSettingsOpen(false);
       }
     };
+    const handleKey = (e) => {
+      if (e.key === 'Escape') {
+        setSettingsOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
   }, [settingsOpen]);
 
   const updatePref = (patch) => {
@@ -469,33 +480,95 @@ export function DashboardChartCard({
 
   return (
     <Card to={cardTo} className={`min-w-0 flex flex-col p-6 ${className}`}>
-      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+      <div className={`${inlineDataView ? 'mb-3 flex items-start justify-between gap-3' : 'mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'}`}>
         <div className="min-w-0 flex-1">
           <h2 className="font-display text-base font-bold text-[#11156B]">{title}</h2>
           {subtitle && <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>}
         </div>
 
         <div
-          className="flex shrink-0 items-center justify-between sm:justify-end gap-2"
+          className={`flex shrink-0 items-center gap-2 ${inlineDataView ? 'justify-end' : 'justify-between sm:justify-end'}`}
           onClick={(e) => e.stopPropagation()}
         >
           <div className="relative" ref={popoverRef}>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen((prev) => !prev)}
-              aria-label="Chart settings and designs"
-              aria-expanded={settingsOpen}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-                settingsOpen
-                  ? 'border-[#2638A8] bg-[#EEF2FF] text-[#11156B]'
-                  : 'border-[#E2E7FB] bg-[#F8FAFF] text-[#2638A8] hover:border-[#4F6BED] hover:bg-[#EEF2FF]'
-              }`}
-            >
-              <Settings className="h-3.5 w-3.5 shrink-0" />
-              <span>{activeDesignMeta.label}</span>
-            </button>
+            {inlineDataView ? (
+              <button
+                type="button"
+                onClick={() => setSettingsOpen((prev) => !prev)}
+                aria-label={`Chart design: ${activeDesignMeta.label}`}
+                aria-expanded={settingsOpen}
+                aria-haspopup="menu"
+                title={`Chart Design: ${activeDesignMeta.label}`}
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-xl border transition cursor-pointer ${
+                  settingsOpen
+                    ? 'border-[#2638A8] bg-[#2638A8] text-white shadow-sm shadow-[#2638A8]/20'
+                    : 'border-[#E2E7FB] bg-[#F8FAFF] text-[#2638A8] hover:border-[#4F6BED] hover:bg-[#EEF2FF] hover:text-[#11156B]'
+                }`}
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSettingsOpen((prev) => !prev)}
+                aria-label="Chart settings and designs"
+                aria-expanded={settingsOpen}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                  settingsOpen
+                    ? 'border-[#2638A8] bg-[#EEF2FF] text-[#11156B]'
+                    : 'border-[#E2E7FB] bg-[#F8FAFF] text-[#2638A8] hover:border-[#4F6BED] hover:bg-[#EEF2FF]'
+                }`}
+              >
+                <Settings className="h-3.5 w-3.5 shrink-0" />
+                <span>{activeDesignMeta.label}</span>
+              </button>
+            )}
 
-            {settingsOpen && (
+            {settingsOpen && (inlineDataView ? (
+              <div
+                role="menu"
+                aria-label="Chart design options"
+                className="absolute right-0 top-full z-30 mt-1.5 w-52 rounded-2xl border border-[#E2E7FB] bg-white p-2.5 shadow-[0_14px_34px_-10px_rgba(17,21,107,0.22)]"
+              >
+                <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Chart Design
+                  </span>
+                  <span className="truncate rounded-md bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#2638A8]">
+                    {activeDesignMeta.label}
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {CHART_DESIGNS.map((d) => {
+                    const Icon = d.icon;
+                    const active = design === d.id;
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        onClick={() => {
+                          updatePref({ design: d.id });
+                          setSettingsOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                          active
+                            ? 'border-[#2638A8] bg-[#2638A8] text-white shadow-xs'
+                            : 'border-transparent bg-[#F8FAFF] text-[#171A35] hover:border-[#E2E7FB] hover:bg-[#EEF2FF]/70'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Icon className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{d.label}</span>
+                        </span>
+                        {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
               <div className="absolute left-0 sm:left-auto sm:right-0 z-30 mt-2 w-[min(18rem,calc(100vw-4.5rem))] sm:w-72 rounded-2xl border border-[#E2E7FB] bg-white p-3.5 shadow-[0_14px_34px_-10px_rgba(17,21,107,0.22)] space-y-3">
                 <div>
                   <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
@@ -578,7 +651,7 @@ export function DashboardChartCard({
                   </div>
                 )}
               </div>
-            )}
+            ))}
           </div>
 
           {linkTo && linkLabel && (
@@ -588,6 +661,65 @@ export function DashboardChartCard({
           )}
         </div>
       </div>
+
+      {inlineDataView && (datasets.length > 1 || (isPieVariant && series.length > 1)) && (
+        <div
+          className="mb-4 flex flex-col gap-2 rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-3 py-2.5"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {datasets.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Data View
+              </span>
+              {datasets.map((ds) => {
+                const active = activeDataset.key === ds.key;
+                return (
+                  <button
+                    key={ds.key}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => updatePref({ datasetKey: ds.key, pieSeriesKey: '' })}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                      active
+                        ? 'border-[#2638A8] bg-[#2638A8] text-white shadow-xs shadow-[#2638A8]/20'
+                        : 'border-[#E2E7FB] bg-white text-[#171A35] hover:border-[#4F6BED] hover:bg-[#EEF2FF]/70 hover:text-[#11156B]'
+                    }`}
+                  >
+                    {ds.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {isPieVariant && series.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-[#E2E7FB]/80 pt-2">
+              <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Slice Metric
+              </span>
+              {series.map((s) => {
+                const active = activeSeries.dataKey === s.dataKey;
+                return (
+                  <button
+                    key={s.dataKey}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => updatePref({ pieSeriesKey: s.dataKey })}
+                    className={`rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition cursor-pointer ${
+                      active
+                        ? 'border-[#2638A8] bg-[#EEF2FF] text-[#11156B]'
+                        : 'border-[#E2E7FB] bg-white text-slate-600 hover:border-[#4F6BED]'
+                    }`}
+                  >
+                    {s.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       <div ref={chartContainerRef} className="min-w-0 w-full" onClick={(e) => e.stopPropagation()}>
         {renderChartBody()}

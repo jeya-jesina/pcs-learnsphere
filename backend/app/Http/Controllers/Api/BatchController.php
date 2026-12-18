@@ -55,7 +55,7 @@ class BatchController extends Controller
             'ownerCompany:id,company_name,organization_number,organization_code,vendor_code',
             'institution:id,institution_code,name,institution_type',
             'participatingCompanies:id,company_name,organization_number,organization_code,vendor_code',
-            'trainers:id,user_code,name,email,expertise,company_id',
+            'trainers:id,user_code,name,email,phone,expertise,company_id',
         ])->withCount(['enrollments', 'liveClasses', 'dailyTasks']);
 
         if ($user->isOrganization()) {
@@ -490,6 +490,19 @@ class BatchController extends Controller
         $addedTrainerIds = $trainerIds->diff($existingTrainerIds)->values();
         $addedStudentIds = $studentIds->diff($existingStudentIds)->values();
 
+        $prevScheduleSnapshot = [
+            'class_days' => Batch::normalizeClassDays($batch->class_days ?? []) ?? [],
+            'start_time' => $batch->start_time ? substr(trim((string) $batch->start_time), 0, 5) : null,
+            'end_time' => $batch->end_time ? substr(trim((string) $batch->end_time), 0, 5) : null,
+            'timezone' => $batch->timezone ?: MeetingScheduleService::DEFAULT_TIMEZONE,
+            'platform' => $batch->platform ?: 'zoom',
+            'meeting_url' => $batch->meeting_url ? trim((string) $batch->meeting_url) : null,
+            'start_date' => $batch->start_date?->toDateString(),
+            'end_date' => $batch->end_date?->toDateString(),
+            'holidays' => collect($batch->holidays ?? [])->map(fn ($d) => substr(trim((string) $d), 0, 10))->sort()->values()->all(),
+            'status' => $batch->status,
+        ];
+
         DB::transaction(function () use (
             $batch,
             $data,
@@ -587,13 +600,74 @@ class BatchController extends Controller
                 'title' => $discussionTitle,
             ]);
 
-            if (! empty($batch->meeting_url) && $trainerIds->isNotEmpty()) {
-                MeetingScheduleService::syncBatchSchedule($batch->fresh());
+            $freshBatch = $batch->fresh();
+            if ((! empty($freshBatch->meeting_url) && $trainerIds->isNotEmpty())
+                || ! empty($prevScheduleSnapshot['meeting_url'])
+                || in_array($status, ['cancelled', 'completed'], true)
+            ) {
+                MeetingScheduleService::syncBatchSchedule($freshBatch);
             }
         });
 
         $batch->refresh();
         $this->notifyBatchAssignments($batch, $course, $scheduleSummary, $addedTrainerIds, $addedStudentIds);
+
+        $newScheduleSnapshot = [
+            'class_days' => Batch::normalizeClassDays($batch->class_days ?? []) ?? [],
+            'start_time' => $batch->start_time ? substr(trim((string) $batch->start_time), 0, 5) : null,
+            'end_time' => $batch->end_time ? substr(trim((string) $batch->end_time), 0, 5) : null,
+            'timezone' => $batch->timezone ?: MeetingScheduleService::DEFAULT_TIMEZONE,
+            'platform' => $batch->platform ?: 'zoom',
+            'meeting_url' => $batch->meeting_url ? trim((string) $batch->meeting_url) : null,
+            'start_date' => $batch->start_date?->toDateString(),
+            'end_date' => $batch->end_date?->toDateString(),
+            'holidays' => collect($batch->holidays ?? [])->map(fn ($d) => substr(trim((string) $d), 0, 10))->sort()->values()->all(),
+            'status' => $batch->status,
+        ];
+
+        $scheduleFieldsChanged = $prevScheduleSnapshot['class_days'] !== $newScheduleSnapshot['class_days']
+            || $prevScheduleSnapshot['start_time'] !== $newScheduleSnapshot['start_time']
+            || $prevScheduleSnapshot['end_time'] !== $newScheduleSnapshot['end_time']
+            || $prevScheduleSnapshot['timezone'] !== $newScheduleSnapshot['timezone']
+            || $prevScheduleSnapshot['platform'] !== $newScheduleSnapshot['platform']
+            || $prevScheduleSnapshot['meeting_url'] !== $newScheduleSnapshot['meeting_url']
+            || $prevScheduleSnapshot['start_date'] !== $newScheduleSnapshot['start_date']
+            || $prevScheduleSnapshot['end_date'] !== $newScheduleSnapshot['end_date']
+            || $prevScheduleSnapshot['holidays'] !== $newScheduleSnapshot['holidays']
+            || (
+                $prevScheduleSnapshot['status'] !== $newScheduleSnapshot['status']
+                && (in_array($newScheduleSnapshot['status'], ['cancelled', 'completed'], true) || in_array($prevScheduleSnapshot['status'], ['cancelled', 'completed'], true))
+            );
+
+        if ($scheduleFieldsChanged) {
+            if (in_array($batch->status, ['cancelled', 'completed'], true) || empty($batch->meeting_url)) {
+                $reasonMsg = empty($batch->meeting_url)
+                    ? "Scheduled classes for batch {$batch->name} ({$batch->batch_code}) have been paused because the meeting link was removed."
+                    : "Upcoming scheduled classes for batch {$batch->name} ({$batch->batch_code}) have been stopped because the batch status is now {$batch->status}.";
+                MeetingScheduleService::notifyBatchScheduleParticipants(
+                    $batch,
+                    null,
+                    'batch_schedule_cancelled',
+                    empty($batch->meeting_url) ? 'Batch Meeting Link Removed' : 'Batch Schedule Stopped',
+                    $reasonMsg,
+                    [
+                        'highlight_box' => "Batch: {$batch->name} ({$batch->batch_code})\nStatus: {$batch->status}",
+                    ]
+                );
+            } else {
+                $linkText = $batch->meeting_url ? " Meeting Link: {$batch->meeting_url}" : '';
+                MeetingScheduleService::notifyBatchScheduleParticipants(
+                    $batch,
+                    null,
+                    'batch_schedule_updated',
+                    'Batch Schedule Updated',
+                    "Schedule updated for batch {$batch->name} ({$batch->batch_code}): {$scheduleSummary}.{$linkText}",
+                    [
+                        'highlight_box' => "Batch: {$batch->name} ({$batch->batch_code})\nUpdated Schedule: {$scheduleSummary}" . ($batch->meeting_url ? "\nMeeting Link: {$batch->meeting_url}" : ''),
+                    ]
+                );
+            }
+        }
 
         AuditLogService::record('batch.updated', "Batch '{$batch->name}' ({$batch->batch_code}) updated.", $user->id, $batch->owner_company_id, Batch::class, $batch->id, [], $request);
 
@@ -885,7 +959,7 @@ class BatchController extends Controller
             'ownerCompany:id,company_name,organization_number,organization_code,vendor_code',
             'institution:id,institution_code,name,institution_type',
             'participatingCompanies:id,company_name,organization_number,organization_code,vendor_code',
-            'trainers:id,user_code,name,email,expertise,company_id',
+            'trainers:id,user_code,name,email,phone,expertise,company_id',
         ]);
 
         // Strict company data isolation & student privacy on student list & analytics

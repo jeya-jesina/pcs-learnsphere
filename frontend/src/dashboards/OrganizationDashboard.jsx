@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom';
 import { Award, BookOpen, Calendar, CheckCircle2, GraduationCap, Layers, TrendingUp, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
-  CustomizeCardsButton,
-  CustomizeCardsModal,
+  CustomizeCardsPanel,
+  DashboardCollapsibleSection,
+  DashboardCommandToggles,
   DisabledCardsEmptyState,
 } from '../components/dashboard/DashboardCardCustomizer';
 import { DashboardChartCard } from '../components/dashboard/DashboardChartCard';
@@ -111,6 +112,7 @@ export function OrganizationDashboard() {
   const [loadedKey, setLoadedKey] = useState(null);
   const [error, setError] = useState(null);
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
 
   const {
     datePreset,
@@ -137,7 +139,6 @@ export function OrganizationDashboard() {
     isActive,
     saveSelection,
     activeCount,
-    totalCount,
   } = useDashboardCards('organization_v2', ORGANIZATION_DASHBOARD_CARDS);
 
   const loadData = useCallback(() => {
@@ -513,11 +514,14 @@ export function OrganizationDashboard() {
         title={`${company?.company_name || 'Organization'}${company?.organization_label ? ` (${company.organization_label})` : ''} — Learning Workspace`}
         subtitle="Manage your Organization Students, view Super Admin assigned Batches, track attendance and progress, and deliver certificates."
         actions={
-          <div className="flex flex-wrap gap-2">
-            <CustomizeCardsButton
-              activeCount={activeCount}
-              totalCount={totalCount}
-              onClick={() => setCustomizeOpen(true)}
+          <div className="flex flex-wrap items-center gap-2">
+            <DashboardCommandToggles
+              idPrefix="organization-dashboard"
+              customizeOpen={customizeOpen}
+              onToggleCustomize={() => setCustomizeOpen((prev) => !prev)}
+              showFilters={showFilters}
+              onToggleFilters={() => setShowFilters((prev) => !prev)}
+              hasActiveFilters={hasActiveFilters}
             />
             <Link to="/organization/batches">
               <Button size="sm" variant="outline">
@@ -535,18 +539,32 @@ export function OrganizationDashboard() {
         }
       />
 
-      <DashboardDateFilter
-        datePreset={datePreset}
-        dateFrom={dateFrom}
-        dateTo={dateTo}
-        onPresetSelect={handlePresetSelect}
-        onDateFromChange={handleDateFromChange}
-        onDateToChange={handleDateToChange}
-        onReset={handleResetFilters}
-        hasActiveFilters={hasActiveFilters}
-        activeRangeSummary={activeRangeSummary}
-        refreshing={refreshing}
-      />
+      <DashboardCollapsibleSection open={customizeOpen} panelKey="org-customize-panel">
+        <CustomizeCardsPanel
+          cards={ORGANIZATION_DASHBOARD_CARDS}
+          activeMap={activeMap}
+          defaultMap={defaultMap}
+          order={order}
+          defaultOrder={defaultOrder}
+          onSave={saveSelection}
+          onClose={() => setCustomizeOpen(false)}
+        />
+      </DashboardCollapsibleSection>
+
+      <DashboardCollapsibleSection open={showFilters} panelKey="org-filter-panel">
+        <DashboardDateFilter
+          datePreset={datePreset}
+          dateFrom={dateFrom}
+          dateTo={dateTo}
+          onPresetSelect={handlePresetSelect}
+          onDateFromChange={handleDateFromChange}
+          onDateToChange={handleDateToChange}
+          onReset={handleResetFilters}
+          hasActiveFilters={hasActiveFilters}
+          activeRangeSummary={activeRangeSummary}
+          refreshing={refreshing}
+        />
+      </DashboardCollapsibleSection>
 
       {activeCount === 0 && (
         <DisabledCardsEmptyState onOpenCustomize={() => setCustomizeOpen(true)} />
@@ -565,18 +583,6 @@ export function OrganizationDashboard() {
           </div>
         )}
       </div>
-
-      <CustomizeCardsModal
-        open={customizeOpen}
-        onClose={() => setCustomizeOpen(false)}
-        cards={ORGANIZATION_DASHBOARD_CARDS}
-        activeMap={activeMap}
-        defaultMap={defaultMap}
-        order={order}
-        defaultOrder={defaultOrder}
-        onSave={saveSelection}
-        subtitle="Toggle or reorder summary cards, charts, and workspace sections for your Organization Dashboard."
-      />
     </div>
   );
 }

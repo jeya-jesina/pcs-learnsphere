@@ -1,21 +1,76 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, BookOpen, Calendar, FileText, Layers, UserCheck, Users } from 'lucide-react';
+import {
+  ArrowLeft,
+  BookOpen,
+  Briefcase,
+  Building2,
+  Calendar,
+  CheckCircle2,
+  Edit3,
+  FileText,
+  Layers,
+  Mail,
+  Phone,
+  Power,
+  Sparkles,
+  User,
+  UserCheck,
+  Users,
+} from 'lucide-react';
 import toast from 'react-hot-toast';
 import { AllocateTrainerModal } from '../../components/trainers/AllocateTrainerModal';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { ErrorState } from '../../components/ui/ErrorState';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
-import { ProgressBar } from '../../components/ui/ProgressBar';
 import { PageLoader } from '../../components/ui/Skeleton';
-import { Tabs } from '../../components/ui/Tabs';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 import { TRAINER_DOCUMENT_FIELDS } from '../../utils/trainerDocuments';
+
+function getInitials(name) {
+  if (!name) return 'TR';
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function formatEmploymentType(type) {
+  if (type === 'full_time') return 'Full-Time';
+  if (type === 'part_time') return 'Part-Time';
+  return '—';
+}
+
+function parseSkillsList(skillsValue, expertiseValue) {
+  const rawValues = [skillsValue, expertiseValue];
+  const seen = new Set();
+  const result = [];
+
+  for (const raw of rawValues) {
+    if (!raw) continue;
+    const parts = Array.isArray(raw)
+      ? raw.map((item) => String(item ?? '').trim())
+      : String(raw)
+          .split(/[,;|\n]+/)
+          .map((item) => item.trim());
+
+    for (const part of parts) {
+      if (!part) continue;
+      const key = part.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        result.push(part);
+      }
+    }
+  }
+
+  return result;
+}
 
 export function TrainerDetailsPage() {
   const { userId } = useParams();
@@ -25,11 +80,12 @@ export function TrainerDetailsPage() {
   const basePath = isSuperAdmin ? '/super-admin' : '/organization';
 
   const [data, setData] = useState(null);
-  const [tab, setTab] = useState('overview');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [docViewer, setDocViewer] = useState(null);
   const [allocateTarget, setAllocateTarget] = useState(null);
+  const [confirmStatusTarget, setConfirmStatusTarget] = useState(null);
+  const [statusUpdating, setStatusUpdating] = useState(false);
 
   const loadDetails = useCallback(async () => {
     setLoading(true);
@@ -77,47 +133,179 @@ export function TrainerDetailsPage() {
     setDocViewer(null);
   };
 
+  const handleConfirmStatusChange = async () => {
+    if (!confirmStatusTarget) return;
+    setStatusUpdating(true);
+    try {
+      const { trainer: targetTrainer, nextStatus } = confirmStatusTarget;
+      await api.patch(`${baseApi}/users/${targetTrainer.id}/status`, { status: nextStatus });
+      toast.success(
+        nextStatus === 'active'
+          ? `${targetTrainer.name} has been activated.`
+          : `${targetTrainer.name} has been deactivated.`
+      );
+      setConfirmStatusTarget(null);
+      await loadDetails();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to update trainer status.'));
+    } finally {
+      setStatusUpdating(false);
+    }
+  };
+
   if (loading) return <PageLoader />;
   if (error || !data) return <ErrorState message={error || 'Trainer not found'} onRetry={loadDetails} />;
 
   const trainer = data.user;
   const isPendingAllocation = !trainer.is_trainer_allocated || trainer.status === 'pending';
-  const tabs = [
-    { key: 'overview', label: 'Overview' },
-    { key: 'courses', label: `Courses (${data.courses?.length || 0})` },
-    { key: 'batches', label: `Batches (${data.batches?.length || 0})` },
-    { key: 'schedule', label: `Schedule (${data.schedule?.length || 0})` },
-    { key: 'leaves', label: `Attendance & Leave (${data.leaves?.length || 0})` },
-    { key: 'progress', label: `Student Progress (${data.student_progress?.length || 0})` },
+  const isInactive = trainer.status === 'inactive';
+  const courses = data.courses || [];
+  const batches = data.batches || [];
+  const schedule = data.schedule || [];
+  const studentProgress = data.student_progress || [];
+
+  const personalFields = [
+    { label: 'Full Name', value: trainer.name },
+    { label: 'Email', value: trainer.email },
+    { label: 'Phone Number', value: trainer.phone || '—' },
+    ...(trainer.date_of_birth ? [{ label: 'Date of Birth', value: formatDate(trainer.date_of_birth) }] : []),
+    ...(trainer.gender ? [{ label: 'Gender', value: trainer.gender }] : []),
+    ...(trainer.address ? [{ label: 'Address', value: trainer.address }] : []),
+    ...(trainer.timezone ? [{ label: 'Timezone', value: trainer.timezone }] : []),
+  ];
+
+  const skillsList = parseSkillsList(trainer.skills, trainer.expertise);
+
+  const professionalFields = [
+    { label: 'Employment Type', value: formatEmploymentType(trainer.employment_type) },
+    ...(trainer.job_title ? [{ label: 'Designation / Role', value: trainer.job_title }] : []),
+    ...(trainer.qualification ? [{ label: 'Qualification', value: trainer.qualification }] : []),
+    ...(trainer.experience ? [{ label: 'Experience', value: trainer.experience }] : []),
+    { label: 'Organization', value: trainer.company?.company_name || '—' },
+    ...(trainer.trainer_allocated_at
+      ? [{ label: 'Allocated On', value: formatDate(trainer.trainer_allocated_at) }]
+      : []),
+    ...(trainer.availability_notes ? [{ label: 'Availability', value: trainer.availability_notes }] : []),
+  ];
+
+  const statItems = [
+    { label: 'Assigned Courses', value: courses.length, icon: BookOpen, bg: 'bg-[#EEF2FF] text-[#2638A8]' },
+    { label: 'Assigned Batches', value: batches.length, icon: Layers, bg: 'bg-sky-50 text-sky-700' },
+    { label: 'Scheduled Classes', value: schedule.length, icon: Calendar, bg: 'bg-amber-50 text-amber-700' },
+    { label: 'Allocated Students', value: studentProgress.length, icon: Users, bg: 'bg-emerald-50 text-emerald-700' },
   ];
 
   return (
     <div className="space-y-6">
       <PageHeader
         breadcrumbs={[
-          { label: 'Trainers', to: `${basePath}/trainers` },
+          { label: 'Dashboard', to: `${basePath}/dashboard` },
+          { label: 'Trainer Management', to: `${basePath}/trainers` },
           { label: trainer.name },
         ]}
-        title={trainer.name}
-        subtitle={`Trainer ID: ${trainer.user_code} · ${trainer.email} · ${trainer.company?.company_name || ''}`}
+        title="Trainer Profile"
+        subtitle="View trainer profile, skills, assigned batches, and manage account status."
         actions={
-          <div className="flex gap-2">
-            <Link to={`${basePath}/trainers`}><Button variant="outline"><ArrowLeft className="h-4 w-4" /> Back to List</Button></Link>
-            <Link to={`${basePath}/trainers/${trainer.id}/edit`}><Button variant="secondary">Edit Trainer</Button></Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link to={`${basePath}/trainers`}>
+              <Button variant="outline">
+                <ArrowLeft className="h-4 w-4" /> Back to Trainer List
+              </Button>
+            </Link>
+            <Link
+              to={`${basePath}/trainers/${trainer.id}/edit`}
+              state={{ returnTo: `${basePath}/trainers/${trainer.id}` }}
+            >
+              <Button variant="secondary">
+                <Edit3 className="h-4 w-4" /> Edit
+              </Button>
+            </Link>
             {isSuperAdmin && isPendingAllocation && (
               <Button onClick={() => setAllocateTarget(trainer)}>
                 <UserCheck className="h-4 w-4" /> Allocate as Trainer
               </Button>
             )}
+            {isSuperAdmin && !isPendingAllocation && (
+              isInactive ? (
+                <Button
+                  variant="primary"
+                  onClick={() => setConfirmStatusTarget({ trainer, nextStatus: 'active' })}
+                >
+                  <CheckCircle2 className="h-4 w-4" /> Activate
+                </Button>
+              ) : (
+                <Button
+                  variant="danger"
+                  onClick={() => setConfirmStatusTarget({ trainer, nextStatus: 'inactive' })}
+                >
+                  <Power className="h-4 w-4" /> Deactivate
+                </Button>
+              )
+            )}
           </div>
         }
       />
 
-      <Tabs items={tabs} activeKey={tab} onChange={setTab} />
+      {/* A. Profile Header */}
+      <Card className="overflow-hidden border-[#DCE3FA] shadow-sm">
+        <div className="h-2 bg-gradient-to-r from-[#11156B] via-[#2638A8] to-[#4F6BED]" />
+        <div className="p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4 min-w-0">
+            {trainer.avatar ? (
+              <img
+                src={trainer.avatar}
+                alt={trainer.name}
+                className="h-16 w-16 sm:h-20 sm:w-20 rounded-2xl object-cover border-2 border-[#E2E7FB] shrink-0 shadow-sm"
+              />
+            ) : (
+              <div className="h-16 w-16 sm:h-20 sm:w-20 rounded-2xl bg-gradient-to-br from-[#11156B] to-[#4F6BED] text-white flex items-center justify-center text-xl sm:text-2xl font-bold tracking-tight shrink-0 shadow-sm">
+                {getInitials(trainer.name)}
+              </div>
+            )}
 
-      {tab === 'overview' && (
-        <div className="space-y-4">
-          {isSuperAdmin && isPendingAllocation && (
+            <div className="min-w-0 space-y-2">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="text-xl sm:text-2xl font-bold text-[#11156B] truncate">{trainer.name}</h2>
+                <span className="inline-flex items-center rounded-lg bg-[#EEF2FF] px-2.5 py-0.5 font-mono text-xs font-semibold text-[#2638A8] border border-[#DCE3FA]">
+                  {trainer.user_code || `TR-${trainer.id}`}
+                </span>
+                {isPendingAllocation ? (
+                  <Badge tone="warning">Pending Allocation</Badge>
+                ) : (
+                  <Badge status={trainer.status}>
+                    {trainer.status === 'active' ? 'Active' : trainer.status === 'inactive' ? 'Inactive' : trainer.status}
+                  </Badge>
+                )}
+                {trainer.employment_type && (
+                  <Badge tone={trainer.employment_type === 'full_time' ? 'primary' : 'info'}>
+                    {formatEmploymentType(trainer.employment_type)}
+                  </Badge>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs sm:text-sm text-slate-600">
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <Mail className="h-3.5 w-3.5 text-[#4F6BED] shrink-0" />
+                  <span className="truncate">{trainer.email}</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Phone className="h-3.5 w-3.5 text-[#4F6BED] shrink-0" />
+                  <span>{trainer.phone || '—'}</span>
+                </span>
+                {trainer.company?.company_name && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Building2 className="h-3.5 w-3.5 text-[#4F6BED] shrink-0" />
+                    <span>{trainer.company.company_name}</span>
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <div className="space-y-5">
+        {isSuperAdmin && isPendingAllocation && (
             <Card className="p-4 border-amber-300 bg-amber-50 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-amber-950">
                 <p className="font-bold">Saved — Pending Trainer Allocation</p>
@@ -130,170 +318,199 @@ export function TrainerDetailsPage() {
               </Button>
             </Card>
           )}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          <Card className="p-5 md:col-span-2 space-y-3 text-sm">
-            <div className="flex items-center gap-2 text-[#11156B] font-bold">
-              <UserCheck className="h-5 w-5 text-[#2638A8]" /> Trainer Profile
+
+          {/* Summary Metrics */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {statItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <Card key={item.label} className="p-4 border-[#E2E7FB] flex items-center gap-3.5 shadow-sm">
+                  <div className={`h-11 w-11 rounded-xl flex items-center justify-center shrink-0 ${item.bg}`}>
+                    <Icon className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-medium text-slate-500 truncate">{item.label}</p>
+                    <p className="text-xl font-bold text-[#11156B]">{item.value}</p>
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {/* B. Personal Information */}
+            <Card className="p-5 sm:p-6 border-[#E2E7FB] shadow-sm space-y-4">
+              <div className="flex items-center gap-2.5 pb-3 border-b border-[#EEF2FF]">
+                <div className="h-8 w-8 rounded-lg bg-[#EEF2FF] text-[#2638A8] flex items-center justify-center">
+                  <User className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-[#11156B]">Personal Information</h3>
+                  <p className="text-[11px] text-slate-500">Contact and personal account details</p>
+                </div>
+              </div>
+
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                {personalFields.map((field) => (
+                  <div key={field.label} className="rounded-xl bg-[#F8FAFF] border border-[#EEF2FF] px-3.5 py-2.5">
+                    <dt className="text-[11px] font-medium text-slate-500">{field.label}</dt>
+                    <dd className="mt-0.5 text-sm font-semibold text-slate-800 break-words">{field.value}</dd>
+                  </div>
+                ))}
+              </dl>
+
+              {trainer.bio && (
+                <div className="rounded-xl bg-[#F8FAFF] border border-[#EEF2FF] px-3.5 py-3 text-xs">
+                  <p className="text-[11px] font-medium text-slate-500">Bio / About</p>
+                  <p className="mt-1 text-slate-700 leading-relaxed whitespace-pre-line">{trainer.bio}</p>
+                </div>
+              )}
+            </Card>
+
+            {/* C. Professional Information */}
+            <Card className="p-5 sm:p-6 border-[#E2E7FB] shadow-sm space-y-4">
+              <div className="flex items-center gap-2.5 pb-3 border-b border-[#EEF2FF]">
+                <div className="h-8 w-8 rounded-lg bg-[#EEF2FF] text-[#2638A8] flex items-center justify-center">
+                  <Briefcase className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-[#11156B]">Professional Information</h3>
+                  <p className="text-[11px] text-slate-500">Role, specialization, courses, and batches</p>
+                </div>
+              </div>
+
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                {professionalFields.map((field) => (
+                  <div key={field.label} className="rounded-xl bg-[#F8FAFF] border border-[#EEF2FF] px-3.5 py-2.5">
+                    <dt className="text-[11px] font-medium text-slate-500">{field.label}</dt>
+                    <dd className="mt-0.5 text-sm font-semibold text-slate-800 break-words">{field.value}</dd>
+                  </div>
+                ))}
+              </dl>
+
+              <div className="space-y-3 pt-1">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1.5">
+                    Assigned Courses ({courses.length})
+                  </p>
+                  {courses.length === 0 ? (
+                    <p className="text-xs text-slate-400">No courses assigned yet.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {courses.map((course) => (
+                        <span
+                          key={course.id}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#EEF2FF] px-2.5 py-1 text-xs font-semibold text-[#11156B] border border-[#DCE3FA]"
+                        >
+                          <BookOpen className="h-3 w-3 text-[#2638A8]" />
+                          {course.title}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1.5">
+                    Assigned Batches ({batches.length})
+                  </p>
+                  {batches.length === 0 ? (
+                    <p className="text-xs text-slate-400">No batches assigned yet.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {batches.map((batch) => (
+                        <Link
+                          key={batch.id}
+                          to={`${basePath}/batches/${batch.id}`}
+                          className="inline-flex items-center gap-1 rounded-lg bg-slate-50 hover:bg-[#EEF2FF] px-2.5 py-1 text-xs font-semibold text-slate-700 hover:text-[#11156B] border border-slate-200 transition-colors"
+                        >
+                          <Layers className="h-3 w-3 text-[#2638A8]" />
+                          {batch.name}
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </Card>
+          </div>
+
+          {/* Skills & Expertise */}
+          <Card className="p-5 sm:p-6 border-[#E2E7FB] shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#EEF2FF]">
+              <div className="flex items-center gap-2.5">
+                <div className="h-8 w-8 rounded-lg bg-[#EEF2FF] text-[#2638A8] flex items-center justify-center">
+                  <Sparkles className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-[#11156B]">Skills & Expertise</h3>
+                  <p className="text-[11px] text-slate-500">Core subjects, technical domains, and training specialties</p>
+                </div>
+              </div>
+              {skillsList.length > 0 && (
+                <Badge tone="blue">{skillsList.length} {skillsList.length === 1 ? 'Skill' : 'Skills'}</Badge>
+              )}
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div><span className="text-slate-500">Trainer ID:</span> <span className="font-mono font-bold text-[#11156B]">{trainer.user_code}</span></div>
-              <div>
-                <span className="text-slate-500">Status:</span>{' '}
-                {isPendingAllocation ? (
-                  <Badge tone="warning">Pending Allocation</Badge>
-                ) : (
-                  <Badge status={trainer.status}>{trainer.status === 'active' ? 'Allocated' : trainer.status}</Badge>
-                )}
+
+            {skillsList.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#DCE3FA] bg-[#F8FAFF] px-4 py-4 text-xs text-slate-500">
+                No skills or expertise added yet.
               </div>
-              <div><span className="text-slate-500">Email:</span> <span className="font-semibold">{trainer.email}</span></div>
-              <div><span className="text-slate-500">Phone:</span> <span className="font-semibold">{trainer.phone || '—'}</span></div>
-              <div>
-                <span className="text-slate-500">Employment Type:</span>{' '}
-                <span className="font-semibold">
-                  {trainer.employment_type === 'part_time' ? 'Part-Time' : trainer.employment_type === 'full_time' ? 'Full-Time' : '—'}
-                </span>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {skillsList.map((skill) => (
+                  <span
+                    key={skill}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF2FF] px-3.5 py-1.5 text-xs font-semibold text-[#11156B] border border-[#DCE3FA] shadow-2xs"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#4F6BED]" />
+                    {skill}
+                  </span>
+                ))}
               </div>
-              <div><span className="text-slate-500">Expertise:</span> <span className="font-semibold">{trainer.expertise || '—'}</span></div>
+            )}
+          </Card>
+
+          {/* Trainer Documents */}
+          <Card className="p-5 sm:p-6 border-[#E2E7FB] shadow-sm space-y-4">
+            <div className="flex items-center gap-2.5 pb-3 border-b border-[#EEF2FF]">
+              <div className="h-8 w-8 rounded-lg bg-[#EEF2FF] text-[#2638A8] flex items-center justify-center">
+                <FileText className="h-4 w-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-[#11156B]">Documents & Verification</h3>
+                <p className="text-[11px] text-slate-500">Uploaded identification and credential files</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
               {TRAINER_DOCUMENT_FIELDS.map((doc) => (
-                <div key={doc.key} className="flex items-center gap-2">
-                  <span className="text-slate-500">{doc.label}:</span>
+                <div
+                  key={doc.key}
+                  className="rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] p-3.5 flex flex-col justify-between gap-2"
+                >
+                  <span className="text-[11px] font-medium text-slate-500">{doc.label}</span>
                   {trainer[doc.hasKey] ? (
                     isSuperAdmin ? (
                       <button
                         type="button"
                         onClick={() => openDocument(trainer, doc)}
-                        className="inline-flex items-center gap-1 font-semibold text-[#2638A8] hover:underline cursor-pointer"
+                        className="inline-flex items-center gap-1.5 font-semibold text-[#2638A8] hover:underline cursor-pointer text-left break-all"
                       >
-                        <FileText className="h-3.5 w-3.5" />
-                        {trainer[doc.nameKey] || 'View'}
+                        <FileText className="h-3.5 w-3.5 shrink-0" />
+                        <span>{trainer[doc.nameKey] || 'View Document'}</span>
                       </button>
                     ) : (
-                      <span className="font-semibold">{trainer[doc.nameKey] || 'Uploaded'}</span>
+                      <span className="font-semibold text-slate-800 break-all">{trainer[doc.nameKey] || 'Uploaded'}</span>
                     )
                   ) : (
-                    <span className="font-semibold">—</span>
+                    <span className="font-medium text-slate-400">Not uploaded</span>
                   )}
                 </div>
               ))}
             </div>
           </Card>
-          <Card className="p-5 space-y-2 text-xs">
-            <p className="font-bold text-[#11156B]">Quick Totals</p>
-            <p>Eligible Courses: <strong>{data.courses?.length || 0}</strong></p>
-            <p>Assigned Batches: <strong>{data.batches?.length || 0}</strong></p>
-            <p>Scheduled Classes: <strong>{data.schedule?.length || 0}</strong></p>
-            <p>Allocated Students: <strong>{data.student_progress?.length || 0}</strong></p>
-          </Card>
-        </div>
-        </div>
-      )}
-
-      {tab === 'courses' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {(data.courses || []).map((c) => (
-            <Card key={c.id} className="p-4 flex items-center justify-between">
-              <div>
-                <p className="font-bold text-[#11156B] flex items-center gap-2"><BookOpen className="h-4 w-4 text-[#2638A8]" /> {c.title}</p>
-                <p className="text-xs text-slate-500 mt-1">{c.course_code || ''} · {c.duration} · {c.lessons_count} lessons</p>
-              </div>
-              <Badge status={c.status}>{c.status}</Badge>
-            </Card>
-          ))}
-        </div>
-      )}
-
-      {tab === 'batches' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {(data.batches || []).map((b) => (
-            <Card key={b.id} className="p-4 flex items-center justify-between">
-              <div>
-                <Link to={`${basePath}/batches/${b.id}`} className="font-bold text-[#11156B] hover:underline flex items-center gap-2">
-                  <Layers className="h-4 w-4 text-[#2638A8]" /> {b.name}
-                </Link>
-                <p className="text-xs text-slate-500 mt-1">{b.batch_code} · {b.course?.title} · {b.enrollments_count} students</p>
-              </div>
-              <Badge status={b.status}>{b.status}</Badge>
-            </Card>
-          ))}
-        </div>
-      )}
-
-      {tab === 'schedule' && (
-        <Card className="overflow-hidden">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#F6F8FC] text-[#5c638a] border-b border-[#E2E7FB]">
-              <tr>
-                <th className="px-4 py-3">Class</th>
-                <th className="px-4 py-3">Batch & Course</th>
-                <th className="px-4 py-3">Scheduled Time</th>
-                <th className="px-4 py-3">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#EDF1FE]">
-              {(data.schedule || []).map((s) => (
-                <tr key={s.id}>
-                  <td className="px-4 py-3 font-semibold text-[#11156B]">{s.title}</td>
-                  <td className="px-4 py-3">{s.batch?.name || '—'} · {s.course?.title}</td>
-                  <td className="px-4 py-3 flex items-center gap-1.5"><Calendar className="h-3.5 w-3.5 text-[#2638A8]" /> {formatDate(s.scheduled_at, true)}</td>
-                  <td className="px-4 py-3"><Badge status={s.status}>{s.status}</Badge></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
-      )}
-
-      {tab === 'leaves' && (
-        <Card className="overflow-hidden">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#F6F8FC] text-[#5c638a] border-b border-[#E2E7FB]">
-              <tr>
-                <th className="px-4 py-3">Dates</th>
-                <th className="px-4 py-3">Reason</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Notes</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#EDF1FE]">
-              {(data.leaves || []).map((l) => (
-                <tr key={l.id}>
-                  <td className="px-4 py-3 font-semibold">{formatDate(l.from_date)} - {formatDate(l.to_date)}</td>
-                  <td className="px-4 py-3">{l.reason}</td>
-                  <td className="px-4 py-3"><Badge status={l.status}>{l.status}</Badge></td>
-                  <td className="px-4 py-3 text-slate-500">{l.response_reason || '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
-      )}
-
-      {tab === 'progress' && (
-        <Card className="overflow-hidden">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#F6F8FC] text-[#5c638a] border-b border-[#E2E7FB]">
-              <tr>
-                <th className="px-4 py-3">Student</th>
-                <th className="px-4 py-3">Course / Batch</th>
-                <th className="px-4 py-3">Progress</th>
-                <th className="px-4 py-3">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#EDF1FE]">
-              {(data.student_progress || []).map((en) => (
-                <tr key={en.id}>
-                  <td className="px-4 py-3 font-semibold text-[#11156B] flex items-center gap-1.5">
-                    <Users className="h-3.5 w-3.5 text-[#2638A8]" /> {en.user?.name} ({en.user?.user_code})
-                  </td>
-                  <td className="px-4 py-3">{en.course?.title} · {en.batch?.name}</td>
-                  <td className="px-4 py-3 w-48"><ProgressBar value={en.progress_percent} /></td>
-                  <td className="px-4 py-3"><Badge status={en.status}>{en.status}</Badge></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
-      )}
+      </div>
       <AllocateTrainerModal
         trainer={allocateTarget}
         onClose={() => setAllocateTarget(null)}
@@ -319,6 +536,21 @@ export function TrainerDetailsPage() {
           </div>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(confirmStatusTarget)}
+        onClose={() => !statusUpdating && setConfirmStatusTarget(null)}
+        onConfirm={handleConfirmStatusChange}
+        loading={statusUpdating}
+        variant={confirmStatusTarget?.nextStatus === 'inactive' ? 'danger' : 'primary'}
+        title={confirmStatusTarget?.nextStatus === 'inactive' ? 'Deactivate Trainer' : 'Activate Trainer'}
+        message={
+          confirmStatusTarget?.nextStatus === 'inactive'
+            ? `Are you sure you want to deactivate ${confirmStatusTarget?.trainer?.name}? They will no longer be able to access the trainer portal until reactivated.`
+            : `Are you sure you want to activate ${confirmStatusTarget?.trainer?.name}? They will regain access to the trainer portal.`
+        }
+        confirmLabel={confirmStatusTarget?.nextStatus === 'inactive' ? 'Deactivate' : 'Activate'}
+      />
     </div>
   );
 }

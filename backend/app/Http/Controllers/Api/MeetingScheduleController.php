@@ -102,9 +102,21 @@ class MeetingScheduleController extends Controller
             'reason' => ['nullable', 'string', 'max:500'],
         ]);
 
-        $tz = $liveClass->timezone ?: MeetingScheduleService::DEFAULT_TIMEZONE;
+        $tz = $liveClass->timezone ?: $liveClass->batch?->timezone ?: MeetingScheduleService::DEFAULT_TIMEZONE;
+        $liveClass->loadMissing('batch');
 
         if ($data['action'] === 'cancel') {
+            if (
+                $liveClass->status === 'cancelled'
+                && $liveClass->meeting_status === LiveClass::MEETING_STATUS_CANCELLED
+            ) {
+                return response()->json([
+                    'message' => 'Class session is already cancelled.',
+                    'live_class' => $liveClass->fresh(),
+                    'changed' => false,
+                ]);
+            }
+
             $updated = MeetingScheduleService::applyCancellation(
                 $liveClass,
                 $admin,
@@ -115,9 +127,30 @@ class MeetingScheduleController extends Controller
                 $liveClass->trainer_id
             );
 
+            if ($updated->batch) {
+                $dateLabel = $updated->class_date?->format('d M Y')
+                    ?? $updated->scheduled_at?->copy()->timezone($tz)->format('d M Y');
+                $timeLabel = $updated->scheduled_at && $updated->end_time
+                    ? ($updated->scheduled_at->copy()->timezone($tz)->format('h:i A') . ' - ' . $updated->end_time->copy()->timezone($tz)->format('h:i A'))
+                    : '';
+                $reasonText = $updated->cancellation_reason ? " Reason: {$updated->cancellation_reason}." : '';
+
+                MeetingScheduleService::notifyBatchScheduleParticipants(
+                    $updated->batch,
+                    $updated,
+                    'class_cancelled',
+                    'Class Session Cancelled',
+                    "The class session for {$updated->batch->name} scheduled on {$dateLabel}" . ($timeLabel ? " ({$timeLabel} {$tz})" : '') . " has been cancelled.{$reasonText}",
+                    [
+                        'highlight_box' => "Batch: {$updated->batch->name}\nDate: {$dateLabel}\nTime: {$timeLabel} ({$tz})\nStatus: Cancelled{$reasonText}",
+                    ]
+                );
+            }
+
             return response()->json([
                 'message' => 'Class session cancelled and meeting link disabled.',
                 'live_class' => $updated,
+                'changed' => true,
             ]);
         }
 
@@ -126,6 +159,19 @@ class MeetingScheduleController extends Controller
             $origEnd = $liveClass->original_end_time ?? $liveClass->end_time;
             if (! $origStart || ! $origEnd) {
                 return response()->json(['message' => 'Original schedule timestamps are unavailable for restore.'], 422);
+            }
+
+            if (
+                $liveClass->status === 'scheduled'
+                && ! $liveClass->is_one_day_override
+                && $liveClass->scheduled_at?->eq($origStart)
+                && $liveClass->end_time?->eq($origEnd)
+            ) {
+                return response()->json([
+                    'message' => 'Schedule is already at its original batch timing.',
+                    'live_class' => $liveClass->fresh(),
+                    'changed' => false,
+                ]);
             }
 
             $updated = MeetingScheduleService::applyOneDayReschedule(
@@ -141,10 +187,30 @@ class MeetingScheduleController extends Controller
             );
             $updated->update(['status' => 'scheduled', 'is_one_day_override' => false]);
             MeetingScheduleService::upsertSessionJobs($updated->fresh());
+            $restored = $updated->fresh(['batch']);
+
+            if ($restored->batch) {
+                $dateLabel = $restored->scheduled_at->copy()->timezone($tz)->format('d M Y');
+                $startLabel = $restored->scheduled_at->copy()->timezone($tz)->format('h:i A');
+                $endLabel = $restored->end_time->copy()->timezone($tz)->format('h:i A');
+                $linkInfo = $restored->meeting_url ? " Meeting Link: {$restored->meeting_url}" : '';
+
+                MeetingScheduleService::notifyBatchScheduleParticipants(
+                    $restored->batch,
+                    $restored,
+                    'class_restored',
+                    'Class Schedule Restored',
+                    "The class schedule for {$restored->batch->name} has been restored to {$dateLabel}, {$startLabel} - {$endLabel} ({$tz}).{$linkInfo}",
+                    [
+                        'highlight_box' => "Batch: {$restored->batch->name}\nDate: {$dateLabel}\nTime: {$startLabel} - {$endLabel} ({$tz})" . ($restored->meeting_url ? "\nMeeting Link: {$restored->meeting_url}" : ''),
+                    ]
+                );
+            }
 
             return response()->json([
                 'message' => 'Schedule restored to original batch timing.',
-                'live_class' => $updated->fresh(),
+                'live_class' => $restored,
+                'changed' => true,
             ]);
         }
 
@@ -154,11 +220,12 @@ class MeetingScheduleController extends Controller
             $endUtc = ! empty($data['end_at'])
                 ? Carbon::parse($data['end_at'], $tz)->utc()
                 : $startUtc->copy()->addMinutes((int) ($liveClass->duration_minutes ?? 60));
+            $targetDateStr = $startUtc->copy()->timezone($tz)->toDateString();
         } elseif (! empty($data['start_time']) && ! empty($data['end_time'])) {
-            $dateStr = $data['class_date']
+            $targetDateStr = $data['class_date']
                 ?? $liveClass->class_date?->toDateString()
                 ?? $liveClass->scheduled_at->copy()->timezone($tz)->toDateString();
-            [$startUtc, $endUtc] = MeetingScheduleService::buildUtcBounds($dateStr, $data['start_time'], $data['end_time'], $tz);
+            [$startUtc, $endUtc] = MeetingScheduleService::buildUtcBounds($targetDateStr, $data['start_time'], $data['end_time'], $tz);
         } else {
             return response()->json(['message' => 'Provide either scheduled_at or start_time and end_time to reschedule.'], 422);
         }
@@ -167,21 +234,46 @@ class MeetingScheduleController extends Controller
             return response()->json(['message' => 'End time must be after start time.'], 422);
         }
 
-        $updated = MeetingScheduleService::applyOneDayReschedule(
+        $result = MeetingScheduleService::moveSessionToDate(
             $liveClass,
             $startUtc,
             $endUtc,
             $admin,
-            'super_admin_override',
             'super_admin',
-            null,
             $data['reason'] ?? 'Updated by Super Admin',
-            $liveClass->trainer_id
+            $targetDateStr
         );
 
+        $updatedSession = $result['session']->fresh(['batch']);
+
+        if ($result['changed'] && $updatedSession->batch) {
+            $dateLabel = $updatedSession->scheduled_at->copy()->timezone($tz)->format('d M Y');
+            $startLabel = $updatedSession->scheduled_at->copy()->timezone($tz)->format('h:i A');
+            $endLabel = $updatedSession->end_time->copy()->timezone($tz)->format('h:i A');
+            $actLabel = $updatedSession->activate_at?->copy()->timezone($tz)->format('h:i A');
+            $deactLabel = $updatedSession->deactivate_at?->copy()->timezone($tz)->format('h:i A');
+            $linkInfo = $updatedSession->meeting_url ? " Meeting Link: {$updatedSession->meeting_url}" : '';
+
+            MeetingScheduleService::notifyBatchScheduleParticipants(
+                $updatedSession->batch,
+                $updatedSession,
+                'class_rescheduled',
+                'Class Session Rescheduled',
+                "Class for {$updatedSession->batch->name} has been rescheduled to {$dateLabel}, {$startLabel} - {$endLabel} ({$tz})." . ($actLabel && $deactLabel ? " Link active {$actLabel} - {$deactLabel}." : '') . $linkInfo,
+                [
+                    'highlight_box' => "Batch: {$updatedSession->batch->name}\nUpdated Date: {$dateLabel}\nUpdated Time: {$startLabel} - {$endLabel} ({$tz})" . ($updatedSession->meeting_url ? "\nMeeting Link: {$updatedSession->meeting_url}" : ''),
+                ]
+            );
+        }
+
         return response()->json([
-            'message' => 'Class schedule updated and activation/deactivation times recalculated.',
-            'live_class' => $updated,
+            'message' => $result['changed']
+                ? 'Class schedule updated and activation/deactivation times recalculated.'
+                : 'No schedule changes were detected.',
+            'live_class' => $updatedSession,
+            'original_live_class' => $result['moved'] ? $result['original_session'] : null,
+            'moved' => $result['moved'],
+            'changed' => $result['changed'],
         ]);
     }
 

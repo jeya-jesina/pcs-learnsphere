@@ -19,8 +19,7 @@ const EXTRA_PAGES_BY_ROLE = {
   super_admin: [
     { label: 'Create Course', to: '/super-admin/courses/new', keywords: 'new course add curriculum category' },
     { label: 'Add Trainer', to: '/super-admin/trainers/new', keywords: 'new trainer instructor mentor' },
-    { label: 'Add Institution / College', to: '/super-admin/institutions/new', keywords: 'new college institute' },
-    { label: 'Companies & Organizations', to: '/super-admin/companies', keywords: 'organizations companies' },
+    { label: 'Add Institution / College', to: '/super-admin/institutions/new', keywords: 'new college institute organization' },
   ],
   organization: [
     { label: 'Customize Certificate', to: '/organization/certificates/customize', keywords: 'certificate design template logo branding' },

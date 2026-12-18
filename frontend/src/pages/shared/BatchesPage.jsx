@@ -1,25 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Building2, Calendar, Edit3, Eye, Layers, Plus, Trash2, UserPlus, Users } from 'lucide-react';
+import { BookOpen, Calendar, Eye, Layers, Plus, RotateCcw, Search, UserCheck, UserPlus, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
-import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
-import { FilterBar } from '../../components/ui/FilterBar';
 import { Input, Select } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Pagination } from '../../components/ui/Pagination';
-import { ProgressBar } from '../../components/ui/ProgressBar';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
-import { getActiveTimezone, resolveUserTimezone } from '../../utils/timezone';
+import { getActiveTimezone } from '../../utils/timezone';
 
 const WEEK_DAYS = [
   { value: 'Mon', label: 'Monday (Mon)' },
@@ -39,7 +36,7 @@ const getDefaultCategoryId = (groups) => {
 const buildDefaultForm = (categoryId = '', defaultTimezone = getActiveTimezone()) => ({
   category_id: categoryId,
   name: '',
-  start_date: new Date().toISOString().slice(0, 10),
+  start_date: new Intl.DateTimeFormat('en-CA', { timeZone: defaultTimezone || 'Asia/Kolkata' }).format(new Date()),
   end_date: '',
   class_days: ['Mon', 'Wed', 'Fri'],
   start_time: '10:00',
@@ -52,6 +49,14 @@ const buildDefaultForm = (categoryId = '', defaultTimezone = getActiveTimezone()
   trainer_ids: [],
   student_ids: [],
 });
+
+const formatBatchStatus = (status) => {
+  const s = String(status || '').toLowerCase();
+  if (s === 'cancelled' || s === 'inactive') return 'Inactive';
+  if (s === 'completed') return 'Completed';
+  if (s === 'upcoming') return 'Upcoming';
+  return 'Active';
+};
 
 export function BatchesPage() {
   const { user } = useAuth();
@@ -73,13 +78,9 @@ export function BatchesPage() {
   const [error, setError] = useState(null);
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [editingBatch, setEditingBatch] = useState(null);
-  const [deleteTarget, setDeleteTarget] = useState(null);
-  const [deleting, setDeleting] = useState(false);
   const [studentSearch, setStudentSearch] = useState('');
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
-  const [typeFilter, setTypeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [page, setPage] = useState(1);
   const [saving, setSaving] = useState(false);
@@ -122,15 +123,13 @@ export function BatchesPage() {
   }, [loadData]);
 
   useEffect(() => {
-    if (!isAdmin || (!form.category_id && !editingBatch?.course_id)) {
+    if (!isAdmin || !form.category_id) {
       setEligibleTrainers([]);
       setEligibleStudents([]);
       return;
     }
     const scheduleParams = {
       category_id: form.category_id || undefined,
-      course_id: !form.category_id && editingBatch?.course_id ? editingBatch.course_id : undefined,
-      exclude_batch_id: editingBatch?.id || undefined,
       start_date: form.start_date || undefined,
       end_date: form.end_date || undefined,
       class_days: (form.class_days || []).join(',') || undefined,
@@ -158,8 +157,6 @@ export function BatchesPage() {
     form.start_time,
     form.end_time,
     form.timezone,
-    editingBatch?.id,
-    editingBatch?.course_id,
     isAdmin,
   ]);
 
@@ -180,44 +177,20 @@ export function BatchesPage() {
   };
 
   const openCreateModal = () => {
-    setEditingBatch(null);
     setStudentSearch('');
     setForm(buildDefaultForm(getDefaultCategoryId(categoryGroups)));
     setCreateOpen(true);
   };
 
-  const openEditModal = (batch) => {
-    setEditingBatch(batch);
-    setStudentSearch('');
-    setForm({
-      category_id: String(batch.course?.category_id || batch.course?.category?.id || getDefaultCategoryId(categoryGroups)),
-      name: batch.name || '',
-      start_date: batch.start_date ? String(batch.start_date).slice(0, 10) : new Date().toISOString().slice(0, 10),
-      end_date: batch.end_date ? String(batch.end_date).slice(0, 10) : '',
-      class_days: Array.isArray(batch.class_days) && batch.class_days.length > 0 ? batch.class_days : ['Mon', 'Wed', 'Fri'],
-      start_time: batch.start_time ? String(batch.start_time).slice(0, 5) : '10:00',
-      end_time: batch.end_time ? String(batch.end_time).slice(0, 5) : '11:30',
-      timezone: batch.timezone || resolveUserTimezone(user),
-      platform: batch.platform || 'google_meet',
-      meeting_url: batch.meeting_url || '',
-      max_capacity: String(batch.max_capacity ?? 50),
-      status: batch.status || 'active',
-      trainer_ids: (batch.trainers || []).map((t) => String(t.id)),
-      student_ids: (batch.student_ids || []).map((id) => String(id)),
-    });
-    setCreateOpen(true);
-  };
-
   const closeFormModal = () => {
     setCreateOpen(false);
-    setEditingBatch(null);
     setStudentSearch('');
   };
 
   const handleSaveBatch = async (e) => {
     e.preventDefault();
     const selectedCategory = categoryGroups.find((g) => String(g.id) === String(form.category_id));
-    if ((!editingBatch || form.category_id) && (!form.category_id || !selectedCategory || (selectedCategory.courses || []).length === 0)) {
+    if (!form.category_id || !selectedCategory || (selectedCategory.courses || []).length === 0) {
       toast.error('Please select a category that has at least one course.');
       return;
     }
@@ -238,9 +211,7 @@ export function BatchesPage() {
         student_ids: form.student_ids.map(Number),
       };
 
-      const { data } = editingBatch
-        ? await api.put(`/batches/${editingBatch.id}`, payload)
-        : await api.post('/batches', payload);
+      const { data } = await api.post('/batches', payload);
 
       toast.success(data.message);
       closeFormModal();
@@ -250,21 +221,6 @@ export function BatchesPage() {
       toast.error(getApiErrorMessage(err));
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleDeleteBatch = async () => {
-    if (!deleteTarget) return;
-    setDeleting(true);
-    try {
-      const { data } = await api.delete(`/batches/${deleteTarget.id}`);
-      toast.success(data.message || 'Batch deleted successfully.');
-      setDeleteTarget(null);
-      loadData();
-    } catch (err) {
-      toast.error(getApiErrorMessage(err));
-    } finally {
-      setDeleting(false);
     }
   };
 
@@ -292,7 +248,6 @@ export function BatchesPage() {
       if (categoryFilter && String(b.course?.category?.id ?? b.course?.category_id ?? '') !== String(categoryFilter)) {
         return false;
       }
-      if (typeFilter && b.batch_type !== typeFilter) return false;
       if (statusFilter && b.status !== statusFilter) return false;
       return matchesSearch(
         [
@@ -308,7 +263,9 @@ export function BatchesPage() {
         search
       );
     });
-  }, [batches, categoryFilter, typeFilter, statusFilter, search]);
+  }, [batches, categoryFilter, statusFilter, search]);
+
+  const hasActiveFilters = Boolean(search.trim() || categoryFilter || statusFilter);
 
   const pageSize = 9;
   const pagedBatches = filteredBatches.slice((page - 1) * pageSize, page * pageSize);
@@ -333,52 +290,69 @@ export function BatchesPage() {
       />
 
       {batches.length > 0 && (
-        <FilterBar
-          search={search}
-          onSearchChange={(val) => { setSearch(val); setPage(1); }}
-          searchPlaceholder="Search batch name, code, course, trainer, or organization..."
-          selects={[
-            {
-              key: 'category',
-              value: categoryFilter,
-              onChange: (val) => { setCategoryFilter(val); setPage(1); },
-              allLabel: 'All Categories',
-              options: categoryOptions,
-            },
-            {
-              key: 'type',
-              value: typeFilter,
-              onChange: (val) => { setTypeFilter(val); setPage(1); },
-              allLabel: 'All Batch Types',
-              options: [
-                { value: 'single_company', label: 'Single Company' },
-                { value: 'cross_company', label: 'Cross-Company Cohort' },
-                { value: 'institution', label: 'Institution / Internship' },
-              ],
-            },
-            {
-              key: 'status',
-              value: statusFilter,
-              onChange: (val) => { setStatusFilter(val); setPage(1); },
-              allLabel: 'All Statuses',
-              options: [
-                { value: 'active', label: 'Active' },
-                { value: 'upcoming', label: 'Upcoming' },
-                { value: 'completed', label: 'Completed' },
-                { value: 'cancelled', label: 'Cancelled' },
-              ],
-            },
-          ]}
-          resultCount={filteredBatches.length}
-          totalCount={batches.length}
-          onClear={() => {
-            setSearch('');
-            setCategoryFilter('');
-            setTypeFilter('');
-            setStatusFilter('');
-            setPage(1);
-          }}
-        />
+        <Card className="p-4 space-y-3">
+          <div className="flex flex-col md:flex-row md:items-center gap-3">
+            <div className="w-full md:w-48 lg:w-52 shrink-0">
+              <Select
+                value={categoryFilter}
+                onChange={(e) => { setCategoryFilter(e.target.value); setPage(1); }}
+                aria-label="All Courses"
+              >
+                <option value="">All Courses</option>
+                {categoryOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            <div className="w-full md:w-40 lg:w-44 shrink-0">
+              <Select
+                value={statusFilter}
+                onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
+                aria-label="All Statuses"
+              >
+                <option value="">All Statuses</option>
+                <option value="active">Active</option>
+                <option value="upcoming">Upcoming</option>
+                <option value="completed">Completed</option>
+                <option value="cancelled">Cancelled</option>
+              </Select>
+            </div>
+
+            <div className="w-full md:flex-1 min-w-0">
+              <Input
+                icon={Search}
+                value={search}
+                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                placeholder="Search batch name, code, course, trainer, or organization..."
+                aria-label="Search batch name, code, course, trainer, or organization..."
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span>
+              Showing {filteredBatches.length} of {batches.length} items
+            </span>
+            {hasActiveFilters && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setSearch('');
+                  setCategoryFilter('');
+                  setStatusFilter('');
+                  setPage(1);
+                }}
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> Clear Filters
+              </Button>
+            )}
+          </div>
+        </Card>
       )}
 
       {filteredBatches.length === 0 ? (
@@ -397,139 +371,120 @@ export function BatchesPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
             {pagedBatches.map((batch) => {
               const studentCount = batch.visible_students_count ?? batch.enrollments_count ?? 0;
-              const trainerNames = batch.trainers?.map((t) => t.name).join(', ') || 'Unassigned';
-              const companyLabel =
-                batch.participating_companies?.map((c) => c.company_name).join(', ') ||
-                batch.owner_company?.company_name ||
-                'Platform';
+              const trainerNames = batch.trainers?.map((t) => t.name).join(', ') || '';
+              const courseName = batch.course?.category?.name || batch.course?.title || '';
               const typeLabel =
                 batch.batch_type === 'cross_company'
-                  ? 'Cross-Company'
+                  ? 'Cross-Company Cohort'
                   : batch.batch_type === 'institution'
-                  ? (batch.institution?.name || 'Institution')
+                  ? (batch.institution?.name || 'Institution / Internship')
                   : 'Single Company';
               const accentClass =
-                batch.status === 'cancelled'
+                batch.status === 'cancelled' || batch.status === 'inactive'
                   ? 'bg-slate-300'
-                  : 'bg-[#2638A8]';
+                  : 'bg-gradient-to-r from-[#11156B] via-[#2638A8] to-[#4F6BED]';
 
               return (
                 <Card
                   key={batch.id}
                   hover
-                  className="overflow-hidden flex flex-col justify-between p-0"
+                  className="overflow-hidden flex flex-col justify-between h-full p-0 border-[#DCE3FA]"
                 >
                   <div>
                     <div className={`h-1.5 w-full ${accentClass}`} />
                     <div className="p-5 space-y-4">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#2638A8]">
-                            <Layers className="h-4 w-4" />
+                      {/* Batch Name + Batch ID + Status */}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#2638A8]">
+                            <Layers className="h-5 w-5" />
                           </div>
                           <div className="min-w-0">
-                            <span className="inline-block rounded-md bg-[#F1F4FF] px-2 py-0.5 font-mono text-[10px] font-bold text-[#2638A8]">
-                              {batch.batch_code}
-                            </span>
-                            <p className="mt-0.5 text-[11px] font-medium text-slate-500 truncate">
-                              {batch.course?.category?.name || batch.course?.title || 'General'}
-                            </p>
+                            <Link
+                              to={`${basePath}/batches/${batch.id}`}
+                              className="block font-display text-base font-extrabold text-[#11156B] hover:text-[#2638A8] hover:underline line-clamp-1"
+                              title={batch.name}
+                            >
+                              {batch.name}
+                            </Link>
+                            {batch.batch_code && (
+                              <span className="mt-1 inline-block rounded-md bg-[#F1F4FF] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#2638A8]">
+                                {batch.batch_code}
+                              </span>
+                            )}
                           </div>
                         </div>
-                        <Badge status={batch.status}>{batch.status}</Badge>
+                        <Badge status={batch.status} className="shrink-0">
+                          {formatBatchStatus(batch.status)}
+                        </Badge>
                       </div>
 
-                      <div>
-                        <Link
-                          to={`${basePath}/batches/${batch.id}`}
-                          className="block font-display text-base font-extrabold text-[#11156B] hover:text-[#2638A8] hover:underline line-clamp-1"
-                          title={batch.name}
-                        >
-                          {batch.name}
-                        </Link>
-                        <p className="mt-0.5 text-[11px] text-slate-500 truncate" title={trainerNames}>
-                          Trainers: <span className="font-semibold text-[#171A35]">{trainerNames}</span>
-                        </p>
+                      {/* Course & Batch Type */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-3.5 py-2.5 text-xs">
+                        {courseName && (
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-[#11156B] min-w-0">
+                            <BookOpen className="h-3.5 w-3.5 text-[#4F6BED] shrink-0" />
+                            <span className="truncate" title={courseName}>{courseName}</span>
+                          </span>
+                        )}
+                        <Badge tone="blue" className="shrink-0">{typeLabel}</Badge>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 text-xs">
-                        <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-3 py-2 min-w-0">
+                      {/* Trainer, Students & Dates */}
+                      <div className="grid grid-cols-2 gap-2.5 text-xs">
+                        <div className="rounded-xl border border-[#EDF1FE] bg-[#FAFBFD] px-3 py-2.5 min-w-0">
                           <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                            <Building2 className="h-3 w-3 text-[#4F6BED] shrink-0" />
-                            <span className="truncate">{typeLabel}</span>
+                            <UserCheck className="h-3 w-3 text-[#4F6BED] shrink-0" />
+                            <span>Trainer(s)</span>
                           </p>
-                          <p className="mt-0.5 font-semibold text-[#11156B] truncate" title={companyLabel}>
-                            {companyLabel}
+                          <p className="mt-0.5 font-semibold text-[#11156B] truncate" title={trainerNames || 'Unassigned'}>
+                            {trainerNames || 'Unassigned'}
                           </p>
                         </div>
 
-                        <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-3 py-2 min-w-0">
-                          <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                            <Calendar className="h-3 w-3 text-[#4F6BED] shrink-0" />
-                            <span>Start</span>
-                          </p>
-                          <p className="mt-0.5 font-semibold text-[#11156B] truncate" title={batch.schedule_summary || 'Flexible'}>
-                            {formatDate(batch.start_date)}
-                          </p>
-                        </div>
-
-                        <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-3 py-2 min-w-0">
+                        <div className="rounded-xl border border-[#EDF1FE] bg-[#FAFBFD] px-3 py-2.5 min-w-0">
                           <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                             <Users className="h-3 w-3 text-[#4F6BED] shrink-0" />
-                            <span>Learners</span>
+                            <span>Total Students</span>
                           </p>
                           <p className="mt-0.5 font-semibold text-[#11156B]">
-                            {studentCount} <span className="font-normal text-slate-400">/ {batch.max_capacity}</span>
+                            {studentCount} {studentCount === 1 ? 'Student' : 'Students'}
                           </p>
                         </div>
 
-                        <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-3 py-2 min-w-0">
-                          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                            Sessions
-                          </p>
-                          <p className="mt-0.5 font-semibold text-[#11156B] truncate" title={batch.schedule_summary || 'Flexible'}>
-                            {batch.live_classes_count ?? 0} classes
-                          </p>
-                        </div>
+                        {batch.start_date && (
+                          <div className="rounded-xl border border-[#EDF1FE] bg-[#FAFBFD] px-3 py-2.5 min-w-0">
+                            <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                              <Calendar className="h-3 w-3 text-[#4F6BED] shrink-0" />
+                              <span>Start Date</span>
+                            </p>
+                            <p className="mt-0.5 font-semibold text-[#11156B] truncate">
+                              {formatDate(batch.start_date)}
+                            </p>
+                          </div>
+                        )}
+
+                        {batch.end_date && (
+                          <div className="rounded-xl border border-[#EDF1FE] bg-[#FAFBFD] px-3 py-2.5 min-w-0">
+                            <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                              <Calendar className="h-3 w-3 text-[#4F6BED] shrink-0" />
+                              <span>End Date</span>
+                            </p>
+                            <p className="mt-0.5 font-semibold text-[#11156B] truncate">
+                              {formatDate(batch.end_date)}
+                            </p>
+                          </div>
+                        )}
                       </div>
-
-                      <ProgressBar
-                        value={batch.course_completion_percent || 0}
-                        label="Session Completion"
-                        size="sm"
-                      />
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 border-t border-[#EDF1FE] bg-[#FAFBFD] px-5 py-3">
-                    <Link to={`${basePath}/batches/${batch.id}`} className="flex-1 min-w-0">
+                  <div className="border-t border-[#EDF1FE] bg-[#FAFBFD] px-5 py-3">
+                    <Link to={`${basePath}/batches/${batch.id}`} className="block">
                       <Button size="sm" variant="primary" className="w-full">
                         <Eye className="h-3.5 w-3.5" /> View Details
                       </Button>
                     </Link>
-                    {isAdmin && (
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => openEditModal(batch)}
-                          aria-label={`Edit ${batch.name}`}
-                          title="Edit batch"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setDeleteTarget(batch)}
-                          aria-label={`Delete ${batch.name}`}
-                          title="Delete batch"
-                          className="text-rose-600 border-rose-200 hover:bg-rose-50 hover:border-rose-300"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    )}
                   </div>
                 </Card>
               );
@@ -551,14 +506,14 @@ export function BatchesPage() {
       <Modal
         open={createOpen}
         onClose={closeFormModal}
-        title={editingBatch ? `Edit Batch — ${editingBatch.batch_code}` : 'Create Training Batch'}
-        subtitle={editingBatch ? 'Update batch details, schedule, trainers, or enrolled students.' : 'Supports single-company and cross-company student cohorts.'}
+        title="Create Training Batch"
+        subtitle="Supports single-company and cross-company student cohorts."
         maxWidth="max-w-3xl"
       >
         <form onSubmit={handleSaveBatch} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input label="Batch Name" placeholder="e.g. Python Enterprise Batch A" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-            <Select label="Category" value={form.category_id} onChange={(e) => handleCategoryChange(e.target.value)} required>
+            <Select label="Course" value={form.category_id} onChange={(e) => handleCategoryChange(e.target.value)} required>
               {categoryGroups.length === 0 && <option value="">No categories available</option>}
               {categoryGroups.map((cat) => {
                 const modTotal = (cat.courses || []).reduce((s, c) => s + Number(c.modules_count || 1), 0);
@@ -577,24 +532,16 @@ export function BatchesPage() {
             <Input label="Max Capacity" type="number" min="1" value={form.max_capacity} onChange={(e) => setForm({ ...form, max_capacity: e.target.value })} />
           </div>
 
-          <div className={`grid grid-cols-1 ${editingBatch ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-3`}>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Input label="Start Time" type="time" value={form.start_time} onChange={(e) => setForm({ ...form, start_time: e.target.value })} required />
             <Input label="End Time" type="time" value={form.end_time} onChange={(e) => setForm({ ...form, end_time: e.target.value })} required />
             <Select label="Live Platform" value={form.platform} onChange={(e) => setForm({ ...form, platform: e.target.value })} required>
               <option value="zoom">Zoom</option>
               <option value="google_meet">Google Meet</option>
             </Select>
-            {editingBatch && (
-              <Select label="Batch Status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} required>
-                <option value="active">Active</option>
-                <option value="upcoming">Upcoming</option>
-                <option value="completed">Completed</option>
-                <option value="cancelled">Cancelled</option>
-              </Select>
-            )}
           </div>
 
-          <Input label="Class Meeting Link" placeholder="https://zoom.us/j/... or https://meet.google.com/..." value={form.meeting_url} onChange={(e) => setForm({ ...form, meeting_url: e.target.value })} required={!editingBatch} />
+          <Input label="Class Meeting Link" placeholder="https://zoom.us/j/... or https://meet.google.com/..." value={form.meeting_url} onChange={(e) => setForm({ ...form, meeting_url: e.target.value })} required />
           <p className="text-[11px] text-slate-500 -mt-2">
             Automated scheduling ({form.timezone || getActiveTimezone()}): meeting links activate automatically 2 hours before class start time and deactivate 1 hour after class end time on each scheduled class day.
           </p>
@@ -708,21 +655,11 @@ export function BatchesPage() {
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={closeFormModal}>Cancel</Button>
             <Button type="submit" loading={saving}>
-              <UserPlus className="h-4 w-4" /> {editingBatch ? 'Save Changes' : 'Create Batch & Notify'}
+              <UserPlus className="h-4 w-4" /> Create Batch &amp; Notify
             </Button>
           </div>
         </form>
       </Modal>
-
-      <ConfirmDialog
-        open={Boolean(deleteTarget)}
-        onClose={() => !deleting && setDeleteTarget(null)}
-        onConfirm={handleDeleteBatch}
-        loading={deleting}
-        title="Delete Batch"
-        confirmLabel="Delete Batch"
-        message={`Are you sure you want to delete "${deleteTarget?.name}" (${deleteTarget?.batch_code})? This will remove its scheduled sessions, batch notes, and group chat, and unlink enrolled students from this batch.`}
-      />
     </div>
   );
 }

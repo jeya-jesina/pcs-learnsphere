@@ -1038,26 +1038,23 @@ class ChatbotScheduleAnalyzerService
 
     private static function notifyBatchParticipants(Batch $batch, LiveClass $session, string $title, string $message): void
     {
-        $batch->loadMissing(['enrollments' => fn ($q) => $q->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)]);
-        $studentIds = $batch->enrollments->pluck('user_id')->unique()->values();
-        foreach ($studentIds as $sid) {
-            $student = User::find($sid);
-            if ($student) {
-                TenantAccessService::notify(
-                    $student->id,
-                    $title,
-                    $message,
-                    'schedule_updated',
-                    '/student/live-classes',
-                    $student->company_id,
-                    false
-                );
-            }
-        }
+        $linkLine = $session->meeting_url ? " Meeting Link: {$session->meeting_url}" : '';
+        $fullMessage = str_contains($message, (string) $session->meeting_url) ? $message : ($message . $linkLine);
+
+        MeetingScheduleService::notifyBatchScheduleParticipants(
+            $batch,
+            $session,
+            'schedule_updated',
+            $title,
+            $fullMessage,
+            [
+                'send_email' => true,
+            ]
+        );
 
         TenantAccessService::notifySuperAdmins(
             $title,
-            $message,
+            $fullMessage,
             'schedule_updated',
             "/super-admin/batches/{$batch->id}"
         );

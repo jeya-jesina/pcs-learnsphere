@@ -30,19 +30,26 @@ export function InstitutionsPage() {
   const [proofViewer, setProofViewer] = useState(null);
   const [emailBanner, setEmailBanner] = useState(() => location.state?.emailBanner || null);
   const [resending, setResending] = useState(false);
+  const [statusUpdating, setStatusUpdating] = useState(false);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const { data } = await api.get('/super-admin/institutions');
       setInstitutions(data.institutions || []);
     } catch (err) {
       const msg = getApiErrorMessage(err);
-      setError(msg);
+      if (!silent) {
+        setError(msg);
+      }
       toast.error(msg);
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -92,14 +99,22 @@ export function InstitutionsPage() {
   const toggleStatus = async (item) => {
     const currentStatus = item.status || 'active';
     const nextStatus = currentStatus === 'active' ? 'inactive' : 'active';
+    setStatusUpdating(true);
     try {
       await api.put(`/super-admin/institutions/${item.id}`, { status: nextStatus });
       toast.success(`${item.institution_type === 'college_management' ? 'College Management' : 'Institution'} marked ${nextStatus}.`);
-      loadData();
+      await loadData({ silent: true });
     } catch (err) {
       toast.error(getApiErrorMessage(err));
+    } finally {
+      setStatusUpdating(false);
     }
   };
+
+  const activeDetailItem = useMemo(() => {
+    if (!detailItem) return null;
+    return institutions.find((item) => item.id === detailItem.id) || detailItem;
+  }, [detailItem, institutions]);
 
   const openIdProof = async (item) => {
     try {
@@ -154,18 +169,35 @@ export function InstitutionsPage() {
         }
       />
 
-      <Tabs
-        activeKey={tab}
-        onChange={(nextTab) => {
-          setTab(nextTab);
-          setPage(1);
-        }}
-        items={[
-          { key: 'all', label: `All (${institutions.length})` },
-          { key: 'institution', label: `Institution (${institutionCount})` },
-          { key: 'college_management', label: `College Management (${collegeCount})` },
-        ]}
-      />
+      <Card className="p-3 sm:p-4">
+        <div className="flex flex-col md:flex-row md:items-center gap-3">
+          <Tabs
+            activeKey={tab}
+            onChange={(nextTab) => {
+              setTab(nextTab);
+              setPage(1);
+            }}
+            className="shrink-0"
+            items={[
+              { key: 'all', label: `All (${institutions.length})` },
+              { key: 'institution', label: `Institution (${institutionCount})` },
+              { key: 'college_management', label: `College Management (${collegeCount})` },
+            ]}
+          />
+          <div className="w-full md:flex-1 min-w-0">
+            <Input
+              icon={Search}
+              placeholder="Search by company name, college name, contact person, email, phone, or GST / PAN / License..."
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Search institutions and colleges"
+            />
+          </div>
+        </div>
+      </Card>
 
       {emailBanner && (
         <Card className="p-4 border-amber-300 bg-amber-50">
@@ -188,18 +220,6 @@ export function InstitutionsPage() {
         </Card>
       )}
 
-      <Card className="p-4">
-        <Input
-          icon={Search}
-          placeholder="Search by company name, college name, contact person, email, phone, or GST / PAN / License..."
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setPage(1);
-          }}
-        />
-      </Card>
-
       {filteredList.length === 0 ? (
         <EmptyState
           icon={School}
@@ -221,13 +241,15 @@ export function InstitutionsPage() {
               <thead className="bg-[#F6F8FC] text-[#5c638a] border-b border-[#E2E7FB]">
                 <tr>
                   <th className="px-4 py-3 font-semibold">Organization & ID</th>
+                  <th className="px-4 py-3 font-semibold">Email</th>
+                  <th className="px-4 py-3 font-semibold">Phone Number</th>
                   <th className="px-4 py-3 font-semibold">Type</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDF1FE]">
-                {paged.map((item) => {
+                {paged.map((item, idx) => {
                   const isCollege = item.institution_type === 'college_management';
                   const title = isCollege ? (item.college_name || item.name) : (item.company_name || item.name);
                   const idMeta = [
@@ -236,6 +258,10 @@ export function InstitutionsPage() {
                   ]
                     .filter(Boolean)
                     .join(' · ');
+                  const tooltipPosClass =
+                    idx >= paged.length - 1 && paged.length > 1
+                      ? 'bottom-full mb-1.5'
+                      : 'top-full mt-1.5';
                   return (
                     <tr key={item.id} className="hover:bg-[#F8FAFF]">
                       <td className="px-4 py-3.5">
@@ -257,6 +283,12 @@ export function InstitutionsPage() {
                           </div>
                         </div>
                       </td>
+                      <td className="px-4 py-3.5 text-[#171A35] whitespace-nowrap">
+                        {item.contact_email || '—'}
+                      </td>
+                      <td className="px-4 py-3.5 text-[#171A35] whitespace-nowrap">
+                        {item.phone || '—'}
+                      </td>
                       <td className="px-4 py-3.5 whitespace-nowrap">
                         <Badge tone={isCollege ? 'navy' : 'blue'}>
                           {isCollege ? 'College Management' : 'Institution'}
@@ -266,18 +298,22 @@ export function InstitutionsPage() {
                         <Badge status={item.status || 'active'}>{item.status || 'active'}</Badge>
                       </td>
                       <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          <Button size="sm" variant="outline" onClick={() => setDetailItem(item)}>
-                            <Eye className="h-3.5 w-3.5" /> Details
-                          </Button>
-                          <Link to={`/super-admin/institutions/${item.id}/edit`}>
-                            <Button size="sm" variant="outline">
-                              <Edit3 className="h-3.5 w-3.5" /> Edit
-                            </Button>
-                          </Link>
-                          <Button size="sm" variant="outline" onClick={() => toggleStatus(item)}>
-                            {(item.status || 'active') === 'active' ? 'Deactivate' : 'Activate'}
-                          </Button>
+                        <div className="relative inline-flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => setDetailItem(item)}
+                            title="View Details"
+                            aria-label="View Details"
+                            className="peer inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#d7defa] bg-white text-[#2638A8] transition-all duration-150 hover:border-[#4F6BED] hover:bg-[#F5F7FF] hover:text-[#11156B] focus:outline-none focus:ring-2 focus:ring-[#4F6BED]/40 cursor-pointer"
+                          >
+                            <Eye className="h-4 w-4" />
+                          </button>
+                          <span
+                            role="tooltip"
+                            className={`pointer-events-none absolute right-0 ${tooltipPosClass} z-30 whitespace-nowrap rounded-lg bg-[#11156B] px-2.5 py-1 text-[11px] font-semibold text-white opacity-0 shadow-md transition-opacity duration-150 peer-hover:opacity-100 peer-focus-visible:opacity-100`}
+                          >
+                            View Details
+                          </span>
                         </div>
                       </td>
                     </tr>
@@ -292,29 +328,30 @@ export function InstitutionsPage() {
 
       {/* Institution / College Management Details Modal */}
       <Modal
-        open={Boolean(detailItem)}
+        open={Boolean(activeDetailItem)}
         onClose={() => setDetailItem(null)}
         title={
-          detailItem
-            ? (detailItem.institution_type === 'college_management'
-              ? (detailItem.college_name || detailItem.name)
-              : (detailItem.company_name || detailItem.name))
+          activeDetailItem
+            ? (activeDetailItem.institution_type === 'college_management'
+              ? (activeDetailItem.college_name || activeDetailItem.name)
+              : (activeDetailItem.company_name || activeDetailItem.name))
             : 'Details'
         }
-        subtitle={detailItem?.user_code ? `User ID: ${detailItem.user_code}` : detailItem?.institution_code}
+        subtitle={activeDetailItem?.user_code ? `User ID: ${activeDetailItem.user_code}` : activeDetailItem?.institution_code}
         maxWidth="max-w-lg"
       >
-        {detailItem && (() => {
-          const isCollege = detailItem.institution_type === 'college_management';
-          const detailReg = getInstitutionRegistration(detailItem);
+        {activeDetailItem && (() => {
+          const isCollege = activeDetailItem.institution_type === 'college_management';
+          const detailReg = getInstitutionRegistration(activeDetailItem);
+          const isRecordActive = (activeDetailItem.status || 'active') === 'active';
           return (
             <div className="space-y-4 text-xs">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  {!isCollege && detailItem.logo_url ? (
+                  {!isCollege && activeDetailItem.logo_url ? (
                     <img
-                      src={detailItem.logo_url}
-                      alt={detailItem.company_name || detailItem.name}
+                      src={activeDetailItem.logo_url}
+                      alt={activeDetailItem.company_name || activeDetailItem.name}
                       className="h-12 w-12 rounded-xl object-cover border border-[#d8dff8] bg-white"
                     />
                   ) : (
@@ -327,36 +364,36 @@ export function InstitutionsPage() {
                       {isCollege ? 'College Management' : 'Institution'}
                     </Badge>
                     <p className="mt-1 font-mono text-[11px] text-[#2638A8]">
-                      {detailItem.organization_label ? `${detailItem.organization_label} · ` : ''}
-                      {(detailItem.organization_code || detailItem.vendor_code)
-                        ? `Organization ID: ${detailItem.organization_code || detailItem.vendor_code}`
-                        : detailItem.institution_code}
+                      {activeDetailItem.organization_label ? `${activeDetailItem.organization_label} · ` : ''}
+                      {(activeDetailItem.organization_code || activeDetailItem.vendor_code)
+                        ? `Organization ID: ${activeDetailItem.organization_code || activeDetailItem.vendor_code}`
+                        : activeDetailItem.institution_code}
                     </p>
                   </div>
                 </div>
-                <Badge status={detailItem.status || 'active'}>{detailItem.status || 'active'}</Badge>
+                <Badge status={activeDetailItem.status || 'active'}>{activeDetailItem.status || 'active'}</Badge>
               </div>
 
               <div className="rounded-xl bg-[#F8FAFF] border border-[#EDF1FE] p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-slate-600">
                 <div>
                   <span className="text-slate-400 block">{isCollege ? 'College Name' : 'Company Name'}</span>
                   <span className="font-semibold text-[#11156B]">
-                    {isCollege ? (detailItem.college_name || detailItem.name) : (detailItem.company_name || '—')}
+                    {isCollege ? (activeDetailItem.college_name || activeDetailItem.name) : (activeDetailItem.company_name || '—')}
                   </span>
                 </div>
                 <div>
                   <span className="text-slate-400 block">{isCollege ? 'Contact Person' : 'Name'}</span>
                   <span className="font-semibold text-[#11156B]">
-                    {isCollege ? (detailItem.contact_person || '—') : (detailItem.name || '—')}
+                    {isCollege ? (activeDetailItem.contact_person || '—') : (activeDetailItem.name || '—')}
                   </span>
                 </div>
                 <div>
                   <span className="text-slate-400 block">Email</span>
-                  <span className="font-semibold text-[#171A35]">{detailItem.contact_email || '—'}</span>
+                  <span className="font-semibold text-[#171A35]">{activeDetailItem.contact_email || '—'}</span>
                 </div>
                 <div>
                   <span className="text-slate-400 block">Phone</span>
-                  <span className="font-semibold text-[#171A35]">{detailItem.phone || '—'}</span>
+                  <span className="font-semibold text-[#171A35]">{activeDetailItem.phone || '—'}</span>
                 </div>
                 {!isCollege && (
                   <div>
@@ -366,37 +403,45 @@ export function InstitutionsPage() {
                 )}
                 <div>
                   <span className="text-slate-400 block">Institution Code</span>
-                  <span className="font-mono font-semibold text-[#171A35]">{detailItem.institution_code || '—'}</span>
+                  <span className="font-mono font-semibold text-[#171A35]">{activeDetailItem.institution_code || '—'}</span>
                 </div>
                 <div>
                   <span className="text-slate-400 block">Students / Batches</span>
                   <span className="font-semibold text-[#11156B]">
-                    {detailItem.students_count ?? 0} students · {detailItem.batches_count ?? 0} batches
+                    {activeDetailItem.students_count ?? 0} students · {activeDetailItem.batches_count ?? 0} batches
                   </span>
                 </div>
                 <div>
                   <span className="text-slate-400 block">Created</span>
-                  <span className="font-semibold text-[#171A35]">{formatDate(detailItem.created_at)}</span>
+                  <span className="font-semibold text-[#171A35]">{formatDate(activeDetailItem.created_at)}</span>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF1FE] pt-3">
                 <div>
-                  {isCollege && detailItem.has_id_proof && (
-                    <Button size="sm" variant="outline" onClick={() => openIdProof(detailItem)}>
+                  {isCollege && activeDetailItem.has_id_proof && (
+                    <Button size="sm" variant="outline" onClick={() => openIdProof(activeDetailItem)}>
                       <Eye className="h-3.5 w-3.5" /> View Work ID Proof
                     </Button>
                   )}
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap items-center gap-2 ml-auto">
                   <Link
-                    to={`/super-admin/institutions/${detailItem.id}/edit`}
+                    to={`/super-admin/institutions/${activeDetailItem.id}/edit`}
                     onClick={() => setDetailItem(null)}
                   >
                     <Button size="sm" variant="outline">
                       <Edit3 className="h-3.5 w-3.5" /> Edit
                     </Button>
                   </Link>
+                  <Button
+                    size="sm"
+                    variant={isRecordActive ? 'danger' : 'primary'}
+                    loading={statusUpdating}
+                    onClick={() => toggleStatus(activeDetailItem)}
+                  >
+                    {isRecordActive ? 'Deactivate' : 'Activate'}
+                  </Button>
                   <Button size="sm" variant="outline" onClick={() => setDetailItem(null)}>Close</Button>
                 </div>
               </div>

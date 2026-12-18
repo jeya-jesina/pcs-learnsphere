@@ -249,7 +249,7 @@ export function OrganizationStudentsPage({ initialMode = 'list' }) {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Organization Dashboard', to: '/organization/dashboard' }, { label: 'My Students' }]}
+        breadcrumbs={[{ label: 'Dashboard', to: '/organization/dashboard' }, { label: 'My Students' }]}
         title="Organization Student Creation & List"
         subtitle="Register your organization's students, view their Student IDs, track batch allocation, and resend secure credential setup emails."
         actions={
@@ -295,7 +295,7 @@ export function OrganizationStudentsPage({ initialMode = 'list' }) {
       <Card className="p-4">
         <Input
           icon={Search}
-          placeholder="Search student name, Student ID (STD-...), email, college, course, or degree..."
+          placeholder="Search student name, Student ID, email, college, course, or degree..."
           value={search}
           onChange={(e) => { setSearch(e.target.value); setPage(1); }}
         />

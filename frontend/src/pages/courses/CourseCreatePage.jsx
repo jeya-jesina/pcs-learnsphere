@@ -1,52 +1,55 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
+  AlertCircle,
   ArrowLeft,
+  BookOpen,
+  CalendarDays,
+  CheckCircle2,
   Download,
   FileSpreadsheet,
-  FolderPlus,
-  ListPlus,
+  Layers,
   Plus,
   Trash2,
-  X,
+  Upload,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
-import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
-import { ErrorState } from '../../components/ui/ErrorState';
-import { Input, Select, Textarea } from '../../components/ui/Input';
+import { Input, Textarea } from '../../components/ui/Input';
 import { PageHeader } from '../../components/ui/PageHeader';
-import { PageLoader } from '../../components/ui/Skeleton';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import {
   createEmptyDayRow,
+  createRowUid,
   downloadSampleCoursePlanExcel,
-  parseBulkDaysText,
   parseCoursePlanFile,
+  renumberDailyPlan,
 } from '../../utils/coursePlanParser';
 import { getApiErrorMessage } from '../../utils/formatters';
 
-function countModuleValidDays(modules) {
-  return (modules || []).reduce((sum, mod) => {
-    const filled = (mod.daily_plan || []).filter((d) => String(d.topic || '').trim() !== '').length;
-    return sum + filled;
-  }, 0);
+function createInitialModule(title = '', description = '', withInitialDay = true) {
+  return {
+    uid: createRowUid(),
+    title,
+    description,
+    daily_plan: withInitialDay ? [createEmptyDayRow(1)] : [],
+  };
 }
 
-function buildDefaultForm(defaultCatId = '') {
-  return {
-    modules: [],
-    description: '',
-    category_id: defaultCatId,
-    total_days: '',
-    thumbnail: null,
-    feedback_enabled: true,
-    certificate_enabled: true,
-    requires_approval: true,
-  };
+function normalizeRowSignature(row) {
+  const topic = String(row.topic || '').trim().toLowerCase();
+  const desc = String(row.notes_content || '').trim().toLowerCase();
+  return `${topic}::${desc}`;
+}
+
+function countValidLessons(modules) {
+  return (modules || []).reduce(
+    (sum, mod) => sum + (mod.daily_plan || []).filter((r) => String(r.topic || '').trim() !== '').length,
+    0
+  );
 }
 
 export function CourseCreatePage() {
@@ -54,891 +57,783 @@ export function CourseCreatePage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const reduced = useReducedMotion();
-  const preselectedCategory = searchParams.get('categoryId') || '';
+  const preselectedCategoryId = searchParams.get('categoryId') || '';
 
-  const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [initialModule] = useState(() => createInitialModule());
+  const [courseName, setCourseName] = useState('');
+  const [modules, setModules] = useState(() => [initialModule]);
+  const [targetModuleUid, setTargetModuleUid] = useState(() => initialModule.uid);
+  const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
 
-  const [newCat, setNewCat] = useState({ name: '', description: '' });
-  const [addingCat, setAddingCat] = useState(false);
-  const [deleteCat, setDeleteCat] = useState(null);
-  const [deletingCat, setDeletingCat] = useState(false);
-
-  const [moduleInput, setModuleInput] = useState('');
-  const [activeModuleIdx, setActiveModuleIdx] = useState(0);
-  const [draftBulkText, setDraftBulkText] = useState('');
-  const [showPasteBox, setShowPasteBox] = useState(false);
-  const [generateCount, setGenerateCount] = useState('5');
-  const [totalDaysManual, setTotalDaysManual] = useState(false);
+  const [importMeta, setImportMeta] = useState(null);
+  const [importError, setImportError] = useState('');
   const fileInputRef = useRef(null);
 
-  const [form, setForm] = useState(() => buildDefaultForm(preselectedCategory));
+  const targetModule = modules.find((m) => m.uid === targetModuleUid) || modules[0];
 
-  const fetchCategories = async (preferredCategoryId = null) => {
-    const res = await api.get('/super-admin/categories');
-    const cats = res.data.categories || [];
-    setCategories(cats);
-    setForm((prev) => {
-      const targetId = preferredCategoryId ? String(preferredCategoryId) : prev.category_id;
-      const exists = cats.some((c) => String(c.id) === String(targetId));
-      return {
-        ...prev,
-        category_id: exists ? String(targetId) : (cats[0]?.id ? String(cats[0].id) : ''),
-      };
-    });
-    return cats;
-  };
-
-  const loadCategories = () => {
-    setLoading(true);
-    setError(null);
-    fetchCategories()
-      .catch((err) => {
-        const msg = getApiErrorMessage(err, 'Failed to load categories.');
-        setError(msg);
-        toast.error(msg);
-      })
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(() => {
-    let active = true;
-    api
-      .get('/super-admin/categories')
-      .then((res) => {
-        if (!active) return;
-        const cats = res.data.categories || [];
-        setCategories(cats);
-        setForm((prev) => ({
-          ...prev,
-          category_id: prev.category_id || (cats[0]?.id ? String(cats[0].id) : ''),
-        }));
-      })
-      .catch((err) => {
-        if (!active) return;
-        const msg = getApiErrorMessage(err, 'Failed to load categories.');
-        setError(msg);
-        toast.error(msg);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+  const clearErrorKeys = (...keys) => {
+    setErrors((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      keys.forEach((key) => {
+        if (key && key in next) {
+          delete next[key];
+          changed = true;
+        }
       });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const handleAddCategory = async (e) => {
-    e.preventDefault();
-    setAddingCat(true);
-    try {
-      const { data } = await api.post('/super-admin/categories', newCat);
-      toast.success('Category added.');
-      setNewCat({ name: '', description: '' });
-      const createdId = data?.category?.id || null;
-      await fetchCategories(createdId);
-    } catch (err) {
-      toast.error(getApiErrorMessage(err));
-    } finally {
-      setAddingCat(false);
-    }
-  };
-
-  const confirmDeleteCategory = async () => {
-    if (!deleteCat) return;
-    setDeletingCat(true);
-    try {
-      await api.delete(`/super-admin/categories/${deleteCat.id}`);
-      toast.success('Category removed.');
-      setDeleteCat(null);
-      await fetchCategories();
-    } catch (err) {
-      toast.error(getApiErrorMessage(err));
-    } finally {
-      setDeletingCat(false);
-    }
-  };
-
-  const syncAutoTotalDays = (nextModules, currentTotalDays, isManual) => {
-    if (isManual) return currentTotalDays;
-    const count = countModuleValidDays(nextModules);
-    return count > 0 ? String(count) : '';
-  };
-
-  const addModuleTag = (rawName = moduleInput) => {
-    const clean = String(rawName || '').trim();
-    if (!clean) return;
-
-    const existingIdx = form.modules.findIndex((m) => m.title.toLowerCase() === clean.toLowerCase());
-    if (existingIdx !== -1) {
-      setActiveModuleIdx(existingIdx);
-      setModuleInput('');
-      toast.error(`"${clean}" is already added.`);
-      return;
-    }
-
-    const nextModules = [
-      ...form.modules,
-      {
-        title: clean,
-        daily_plan: [createEmptyDayRow(1)],
-        pasteText: form.modules.length === 0 ? draftBulkText : '',
-      },
-    ];
-    setForm((p) => ({
-      ...p,
-      modules: nextModules,
-      total_days: syncAutoTotalDays(nextModules, p.total_days, totalDaysManual),
-    }));
-    if (form.modules.length === 0 && draftBulkText) {
-      setDraftBulkText('');
-    }
-    setActiveModuleIdx(nextModules.length - 1);
-    setModuleInput('');
-  };
-
-  const removeModuleTag = (idx) => {
-    setForm((p) => {
-      const nextModules = p.modules.filter((_, i) => i !== idx);
-      return {
-        ...p,
-        modules: nextModules,
-        total_days: syncAutoTotalDays(nextModules, p.total_days, totalDaysManual),
-      };
-    });
-    setActiveModuleIdx((prev) => {
-      if (prev === idx) return Math.max(0, idx - 1);
-      if (prev > idx) return prev - 1;
-      return prev;
+      return changed ? next : prev;
     });
   };
 
-  const activeModule = form.modules[activeModuleIdx] || null;
-  const activeBulkText = activeModule ? (activeModule.pasteText || '') : draftBulkText;
-
-  const updateActiveBulkText = (value) => {
-    if (activeModuleIdx < 0 || !activeModule) {
-      setDraftBulkText(value);
-      return;
-    }
-    setForm((p) => ({
-      ...p,
-      modules: p.modules.map((m, i) => (i === activeModuleIdx ? { ...m, pasteText: value } : m)),
-    }));
-  };
-
-  const ensureActiveModuleIndex = () => {
-    if (form.modules.length > 0) return activeModuleIdx;
-    const pending = moduleInput.trim();
-    if (pending) {
-      addModuleTag(pending);
-      return 0;
-    }
-    return -1;
-  };
-
-  const updateModuleDailyPlan = (modIdx, updater) => {
-    setForm((p) => {
-      const nextModules = p.modules.map((m, i) => {
-        if (i !== modIdx) return m;
-        const nextPlan = typeof updater === 'function' ? updater(m.daily_plan) : updater;
-        return { ...m, daily_plan: nextPlan };
-      });
-      return {
-        ...p,
-        modules: nextModules,
-        total_days: syncAutoTotalDays(nextModules, p.total_days, totalDaysManual),
-      };
-    });
-  };
-
-  const generateDayRows = (countInput) => {
-    const idx = ensureActiveModuleIndex();
-    if (idx < 0) {
-      toast.error('Please add at least one module name first (e.g. Python).');
-      return;
-    }
-    const count = Math.max(1, Math.min(100, Number(countInput) || 1));
-    updateModuleDailyPlan(idx, (plan) => {
-      const existing = plan.filter((d) => d.topic.trim() !== '');
-      const next = [...existing];
-      const existingNums = new Set(existing.map((d) => Number(d.day_number)));
-      let dayNum = 1;
-      while (next.length < count) {
-        while (existingNums.has(dayNum)) dayNum += 1;
-        next.push(createEmptyDayRow(dayNum));
-        existingNums.add(dayNum);
-        dayNum += 1;
-      }
-      return next;
-    });
-    toast.success(`Prepared ${count} day rows for ${form.modules[idx]?.title || 'module'}.`);
-  };
-
-  const addDayRow = () => {
-    const idx = ensureActiveModuleIndex();
-    if (idx < 0) {
-      toast.error('Please add at least one module name first.');
-      return;
-    }
-    updateModuleDailyPlan(idx, (plan) => [...plan, createEmptyDayRow(plan.length + 1)]);
-  };
-
-  const updateDayRow = (rowIdx, field, value) => {
-    if (activeModuleIdx < 0 || !activeModule) return;
-    updateModuleDailyPlan(activeModuleIdx, (plan) =>
-      plan.map((d, i) => (i === rowIdx ? { ...d, [field]: value } : d))
+  const updateModuleField = (modUid, field, value) => {
+    clearErrorKeys(`module_${modUid}_${field}`);
+    setModules((prev) =>
+      prev.map((mod) => (mod.uid === modUid ? { ...mod, [field]: value } : mod))
     );
   };
 
-  const removeDayRow = (rowIdx) => {
-    if (activeModuleIdx < 0 || !activeModule) return;
-    updateModuleDailyPlan(activeModuleIdx, (plan) => plan.filter((_, i) => i !== rowIdx));
+  const handleAddModule = () => {
+    const newMod = createInitialModule('', '', false);
+    setModules((prev) => [...prev, newMod]);
+    setTargetModuleUid(newMod.uid);
   };
 
-  const applyBulkDays = (rawText, mode = 'replace') => {
-    const idx = ensureActiveModuleIndex();
-    if (idx < 0) {
-      toast.error('Please add a module name first before pasting topics.');
-      return;
-    }
-    const currentMod = form.modules[idx];
-    const existingFilled = (currentMod?.daily_plan || []).filter((d) => d.topic.trim() !== '');
-    const startNum = mode === 'append' ? existingFilled.length + 1 : 1;
-    const parsed = parseBulkDaysText(rawText, startNum);
+  const handleRemoveModule = (modUid) => {
+    if (modules.length <= 1) return;
+    const idxToRemove = modules.findIndex((m) => m.uid === modUid);
+    const remaining = modules.filter((m) => m.uid !== modUid);
+    const removedMod = modules[idxToRemove];
+    const fallbackMod = remaining[Math.max(0, idxToRemove - 1)] || remaining[0];
 
-    if (parsed.length === 0) {
-      toast.error('No valid day topics found. Paste one topic per line.');
-      return;
-    }
-
-    const nextPlan = mode === 'append' ? [...existingFilled, ...parsed] : parsed;
-    setForm((p) => {
-      const nextModules = p.modules.map((m, i) =>
-        i === idx ? { ...m, daily_plan: nextPlan, pasteText: '' } : m
+    // Preserve any days from the removed module by moving them into fallbackMod if fallbackMod exists
+    if (removedMod?.daily_plan?.length && fallbackMod) {
+      setModules(
+        remaining.map((m) =>
+          m.uid === fallbackMod.uid
+            ? { ...m, daily_plan: renumberDailyPlan([...m.daily_plan, ...removedMod.daily_plan]) }
+            : m
+        )
       );
-      return {
-        ...p,
-        modules: nextModules,
-        total_days: syncAutoTotalDays(nextModules, p.total_days, totalDaysManual),
-      };
-    });
-    setDraftBulkText('');
-    setShowPasteBox(false);
-    toast.success(`Loaded ${parsed.length} day(s) into "${currentMod?.title || moduleInput.trim() || 'module'}".`);
+    } else {
+      setModules(remaining);
+    }
+
+    if (targetModule?.uid === modUid && fallbackMod) {
+      setTargetModuleUid(fallbackMod.uid);
+    }
+
+    if (removedMod) {
+      const keysToClear = [
+        `module_${modUid}_title`,
+        `module_${modUid}_description`,
+      ];
+      clearErrorKeys(...keysToClear);
+    }
   };
 
-  const handleBulkFileUpload = async (e) => {
+  const handleMoveRowToModule = (fromModUid, toModUid, rowUid) => {
+    if (!fromModUid || !toModUid || fromModUid === toModUid) return;
+    setModules((prev) => {
+      let movedRow = null;
+      const withoutRow = prev.map((mod) => {
+        if (mod.uid !== fromModUid) return mod;
+        const found = mod.daily_plan.find((r) => r.uid === rowUid);
+        if (found) movedRow = found;
+        return {
+          ...mod,
+          daily_plan: renumberDailyPlan(mod.daily_plan.filter((r) => r.uid !== rowUid)),
+        };
+      });
+      if (!movedRow) return prev;
+      return withoutRow.map((mod) =>
+        mod.uid === toModUid
+          ? { ...mod, daily_plan: renumberDailyPlan([...mod.daily_plan, movedRow]) }
+          : mod
+      );
+    });
+  };
+
+  const handleAddRow = (modUid) => {
+    const resolvedUid = modUid || targetModule?.uid || modules[0]?.uid;
+    clearErrorKeys('daily_plan_empty');
+    setModules((prev) =>
+      prev.map((mod) => {
+        if (mod.uid !== resolvedUid) return mod;
+        const nextPlan = renumberDailyPlan([
+          ...mod.daily_plan,
+          createEmptyDayRow(mod.daily_plan.length + 1),
+        ]);
+        return { ...mod, daily_plan: nextPlan };
+      })
+    );
+  };
+
+  const handleUpdateRow = (modUid, rowUid, field, value) => {
+    clearErrorKeys(`lesson_${rowUid}_${field}`, 'daily_plan_empty');
+    setModules((prev) =>
+      prev.map((mod) => {
+        if (mod.uid !== modUid) return mod;
+        return {
+          ...mod,
+          daily_plan: mod.daily_plan.map((row) =>
+            row.uid === rowUid ? { ...row, [field]: value } : row
+          ),
+        };
+      })
+    );
+  };
+
+  const handleRemoveRow = (modUid, rowUid) => {
+    clearErrorKeys(`lesson_${rowUid}_topic`, `lesson_${rowUid}_notes_content`);
+    setModules((prev) =>
+      prev.map((mod) => {
+        if (mod.uid !== modUid) return mod;
+        const filtered = mod.daily_plan.filter((row) => row.uid !== rowUid);
+        return { ...mod, daily_plan: renumberDailyPlan(filtered) };
+      })
+    );
+  };
+
+  const handleFileUpload = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+
+    setImportError('');
     try {
-      const existingNames = form.modules.map((m) => m.title);
-      const pendingName = moduleInput.trim();
-      const activeName = activeModule?.title || pendingName || existingNames[0] || '';
+      const existingNames = modules.map((m) => m.title.trim()).filter(Boolean);
+      const activeName = targetModule?.title?.trim() || existingNames[0] || '';
       const splits = await parseCoursePlanFile(file, existingNames, activeName);
 
-      if (!splits || splits.length === 0) {
-        toast.error('No valid module topics found in the uploaded file.');
-        return;
-      }
+      let skippedDuplicates = 0;
+      let addedCount = 0;
 
-      setForm((p) => {
-        const nextModules = p.modules.map((m) => ({ ...m, daily_plan: [...m.daily_plan] }));
-        if (pendingName && !nextModules.some((m) => m.title.toLowerCase() === pendingName.toLowerCase())) {
-          nextModules.push({ title: pendingName, daily_plan: [], pasteText: '' });
-        }
+      const nextModules = modules.map((m) => ({
+        ...m,
+        daily_plan: [...m.daily_plan],
+      }));
 
-        splits.forEach(({ moduleName, lessons }) => {
-          const cleanName = String(moduleName || '').trim();
-          if (!cleanName || lessons.length === 0) return;
+      const isSingleGenericSplit =
+        splits.length === 1 &&
+        (splits[0].moduleName === 'General' ||
+          (activeName && splits[0].moduleName.toLowerCase() === activeName.toLowerCase()));
 
-          const foundIdx = nextModules.findIndex(
-            (m) => m.title.toLowerCase() === cleanName.toLowerCase()
-          );
+      const mapImportedLessons = (lessons) =>
+        lessons.map((l, idx) => ({
+          uid: l.uid || createRowUid(),
+          day_number: String(idx + 1),
+          topic: String(l.topic || '').trim(),
+          notes_content: String(l.notes_content || l.subtopics_text || '').trim(),
+          subtopics_text: String(l.subtopics_text || '').trim(),
+          duration_minutes: String(l.duration_minutes || '60'),
+        }));
 
-          if (foundIdx !== -1) {
-            nextModules[foundIdx] = {
-              ...nextModules[foundIdx],
-              daily_plan: lessons,
-            };
+      const mergePlanForModule = (currentPlan, importedRows) => {
+        const nonBlankExisting = currentPlan.filter(
+          (r) => String(r.topic || '').trim() !== '' || String(r.notes_content || '').trim() !== ''
+        );
+        const seen = new Set(nonBlankExisting.map(normalizeRowSignature));
+        const uniqueIncoming = [];
+
+        importedRows.forEach((row) => {
+          const sig = normalizeRowSignature(row);
+          if (seen.has(sig)) {
+            skippedDuplicates += 1;
           } else {
-            nextModules.push({
-              title: cleanName,
-              daily_plan: lessons,
-              pasteText: '',
-            });
+            seen.add(sig);
+            uniqueIncoming.push(row);
           }
         });
 
-        const totalLoadedDays = countModuleValidDays(nextModules);
-        return {
-          ...p,
-          modules: nextModules,
-          total_days: totalDaysManual ? p.total_days : (totalLoadedDays > 0 ? String(totalLoadedDays) : ''),
-        };
+        addedCount += uniqueIncoming.length;
+        return renumberDailyPlan([...nonBlankExisting, ...uniqueIncoming]);
+      };
+
+      if (isSingleGenericSplit) {
+        const importedRows = mapImportedLessons(splits[0].lessons);
+        const targetMod =
+          nextModules.find((m) => m.uid === targetModule?.uid) || nextModules[0];
+        if (!targetMod.title.trim() && splits[0].moduleName !== 'General') {
+          targetMod.title = splits[0].moduleName;
+        }
+        targetMod.daily_plan = mergePlanForModule(targetMod.daily_plan, importedRows);
+      } else {
+        splits.forEach(({ moduleName, lessons }) => {
+          const cleanModName = String(moduleName || '').trim();
+          const importedRows = mapImportedLessons(lessons);
+          if (!cleanModName || importedRows.length === 0) return;
+
+          const existingIdx = nextModules.findIndex(
+            (m) => m.title.trim().toLowerCase() === cleanModName.toLowerCase()
+          );
+
+          if (existingIdx !== -1) {
+            nextModules[existingIdx] = {
+              ...nextModules[existingIdx],
+              daily_plan: mergePlanForModule(nextModules[existingIdx].daily_plan, importedRows),
+            };
+          } else if (
+            nextModules.length === 1 &&
+            !nextModules[0].title.trim() &&
+            nextModules[0].daily_plan.every((r) => !r.topic.trim() && !r.notes_content.trim())
+          ) {
+            nextModules[0] = {
+              ...nextModules[0],
+              title: cleanModName,
+              daily_plan: mergePlanForModule([], importedRows),
+            };
+          } else {
+            nextModules.push({
+              uid: createRowUid(),
+              title: cleanModName,
+              description: '',
+              daily_plan: mergePlanForModule([], importedRows),
+            });
+          }
+        });
+      }
+
+      const calculatedTotalDays = countValidLessons(nextModules);
+      setModules(nextModules);
+      setErrors({});
+      setImportMeta({
+        fileName: file.name,
+        totalDays: calculatedTotalDays,
+        importedCount: addedCount,
+        skippedDuplicates,
       });
 
-      setModuleInput('');
-      setActiveModuleIdx(0);
-      setShowPasteBox(false);
-
-      const totalRows = splits.reduce((s, item) => s + item.lessons.length, 0);
-      const namesList = splits.map((s) => s.moduleName).join(', ');
-      toast.success(`Split ${totalRows} day(s) automatically into ${splits.length} module(s): ${namesList}`);
-    } catch {
-      toast.error('Unable to read uploaded Excel/CSV file. Check the format or download the sample file.');
+      if (addedCount === 0 && skippedDuplicates > 0) {
+        toast('All rows from this file are already present (duplicates skipped).');
+      } else if (skippedDuplicates > 0) {
+        toast.success(
+          `Imported ${addedCount} lesson(s) (${skippedDuplicates} duplicate row(s) skipped). Total Course Days: ${calculatedTotalDays}.`
+        );
+      } else {
+        toast.success(
+          `Imported ${addedCount} lesson(s) from ${file.name}. Total Course Days: ${calculatedTotalDays}.`
+        );
+      }
+    } catch (err) {
+      const msg = err?.message || 'Unable to parse the uploaded Excel/CSV file.';
+      setImportError(msg);
+      toast.error(msg);
     }
+  };
+
+  const validateForm = () => {
+    const nextErrors = {};
+    let firstToastMessage = '';
+
+    if (!String(courseName || '').trim()) {
+      nextErrors.courseName = 'Course Name is required.';
+      firstToastMessage = firstToastMessage || 'Please enter a Course Name.';
+    }
+
+    modules.forEach((mod, mIdx) => {
+      const modTitle = String(mod.title || '').trim();
+      const modDesc = String(mod.description || '').trim();
+
+      if (!modTitle) {
+        nextErrors[`module_${mod.uid}_title`] = 'Module Name is required.';
+        if (!firstToastMessage) firstToastMessage = `Module ${mIdx + 1}: Module Name is required.`;
+      }
+
+      if (!modDesc) {
+        nextErrors[`module_${mod.uid}_description`] = 'Module Description is required.';
+        if (!firstToastMessage) firstToastMessage = `Module ${mIdx + 1}: Module Description is required.`;
+      }
+    });
+
+    const allRows = modules.flatMap((mod) => mod.daily_plan || []);
+    if (allRows.length === 0) {
+      nextErrors.daily_plan_empty = 'At least one daily lesson row is required.';
+      if (!firstToastMessage) firstToastMessage = 'Add at least one daily lesson row.';
+    } else {
+      allRows.forEach((row, globalIdx) => {
+        const lessonTopic = String(row.topic ?? '').trim();
+        const lessonDesc = String(row.notes_content ?? '').trim();
+
+        if (!lessonTopic) {
+          nextErrors[`lesson_${row.uid}_topic`] = 'Lesson topic is required.';
+          if (!firstToastMessage) firstToastMessage = `Day ${globalIdx + 1}: Lesson Topic / Title is required.`;
+        }
+        if (!lessonDesc) {
+          nextErrors[`lesson_${row.uid}_notes_content`] = 'Lesson description is required.';
+          if (!firstToastMessage) firstToastMessage = `Day ${globalIdx + 1}: Lesson Description is required.`;
+        }
+      });
+    }
+
+    setErrors(nextErrors);
+
+    if (Object.keys(nextErrors).length > 0) {
+      toast.error(firstToastMessage || 'Please complete all required fields.');
+      return false;
+    }
+
+    return true;
   };
 
   const saveCourse = async (e) => {
     e.preventDefault();
-
-    const pendingName = moduleInput.trim();
-    const finalModules = [...form.modules];
-    if (pendingName && !finalModules.some((m) => m.title.toLowerCase() === pendingName.toLowerCase())) {
-      finalModules.push({ title: pendingName, daily_plan: [createEmptyDayRow(1)] });
-    }
-
-    if (finalModules.length === 0) {
-      toast.error('Please add at least one course/module name using the + button.');
-      return;
-    }
-
-    if (!form.category_id) {
-      toast.error('Please create and select a course category first.');
-      return;
-    }
+    if (saving) return;
+    if (!validateForm()) return;
 
     setSaving(true);
     try {
       const fd = new FormData();
-      const joinedTitle = finalModules.map((m) => m.title.trim()).filter(Boolean).join(', ');
-      fd.append('title', joinedTitle);
-      fd.append('description', form.description);
-      fd.append('category_id', form.category_id);
+      const cleanCourseName = courseName.trim();
+      const combinedDescription =
+        modules.length === 1
+          ? modules[0].description.trim()
+          : modules.map((m) => `${m.title.trim()}: ${m.description.trim()}`).join('\n\n');
 
-      const autoDays = countModuleValidDays(finalModules);
-      if (form.total_days) {
-        fd.append('total_days', form.total_days);
-      } else if (autoDays > 0) {
-        fd.append('total_days', String(autoDays));
+      const totalDays = countValidLessons(modules);
+
+      fd.append('title', cleanCourseName);
+      fd.append('description', combinedDescription);
+      if (preselectedCategoryId) {
+        fd.append('category_id', preselectedCategoryId);
       }
+      if (totalDays > 0) {
+        fd.append('total_days', String(totalDays));
+      }
+      if (user?.role === 'super_admin') {
+        fd.append('is_public', '1');
+      }
+      fd.append('requires_approval', '1');
+      fd.append('feedback_enabled', '1');
+      fd.append('certificate_enabled', '1');
 
-      if (user?.role === 'super_admin') fd.append('is_public', '1');
-      fd.append('requires_approval', form.requires_approval ? '1' : '0');
-      fd.append('feedback_enabled', form.feedback_enabled ? '1' : '0');
-      fd.append('certificate_enabled', form.certificate_enabled ? '1' : '0');
-      if (form.thumbnail) fd.append('thumbnail', form.thumbnail);
-
-      finalModules.forEach((mod, mIdx) => {
+      modules.forEach((mod, mIdx) => {
         fd.append(`modules[${mIdx}][title]`, mod.title.trim());
-        const validLessons = (mod.daily_plan || []).filter((d) => String(d.topic || '').trim() !== '');
-        validLessons.forEach((d, lIdx) => {
-          fd.append(`modules[${mIdx}][lessons][${lIdx}][day_number]`, d.day_number || String(lIdx + 1));
-          fd.append(`modules[${mIdx}][lessons][${lIdx}][topic]`, d.topic.trim());
-          fd.append(`modules[${mIdx}][lessons][${lIdx}][subtopics_text]`, d.subtopics_text || '');
-          fd.append(`modules[${mIdx}][lessons][${lIdx}][duration_minutes]`, d.duration_minutes || '60');
-          fd.append(`modules[${mIdx}][lessons][${lIdx}][notes_content]`, d.notes_content || '');
+        fd.append(`modules[${mIdx}][description]`, mod.description.trim());
+
+        const renumbered = renumberDailyPlan(mod.daily_plan);
+        renumbered.forEach((lesson, lIdx) => {
+          const topic = String(lesson.topic ?? '').trim();
+          const desc = String(lesson.notes_content ?? '').trim();
+
+          fd.append(`modules[${mIdx}][lessons][${lIdx}][day_number]`, String(lIdx + 1));
+          fd.append(`modules[${mIdx}][lessons][${lIdx}][topic]`, topic);
+          fd.append(`modules[${mIdx}][lessons][${lIdx}][notes_content]`, desc);
+          fd.append(`modules[${mIdx}][lessons][${lIdx}][content]`, desc);
+          fd.append(`modules[${mIdx}][lessons][${lIdx}][duration_minutes]`, String(lesson.duration_minutes || '60'));
+          if (lesson.subtopics_text) {
+            fd.append(`modules[${mIdx}][lessons][${lIdx}][subtopics_text]`, lesson.subtopics_text);
+          }
         });
       });
 
-      await api.post('/courses', fd);
-      toast.success(`Course "${joinedTitle}" created with ${finalModules.length} module(s).`);
-      navigate('/super-admin/courses');
+      const res = await api.post('/courses', fd);
+      const createdId = res.data?.course?.id;
+      toast.success(`Course "${cleanCourseName}" created successfully.`);
+      navigate(createdId ? `/super-admin/courses/${createdId}` : '/super-admin/courses');
     } catch (err) {
-      toast.error(getApiErrorMessage(err));
+      toast.error(getApiErrorMessage(err, 'Failed to create course.'));
     } finally {
       setSaving(false);
     }
   };
 
-  if (loading) return <PageLoader />;
-  if (error) return <ErrorState message={error} onRetry={loadCategories} />;
-
-  const totalEnteredDays = countModuleValidDays(form.modules);
+  const flattenedDays = modules.flatMap((mod, modIdx) =>
+    (mod.daily_plan || []).map((row) => ({
+      mod,
+      modIdx,
+      row,
+    }))
+  );
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto max-w-5xl space-y-5">
+      {/* 1. Page Header – Create Course */}
       <PageHeader
         breadcrumbs={[
           { label: 'Dashboard', to: '/super-admin/dashboard' },
           { label: 'Course Management', to: '/super-admin/courses' },
           { label: 'Create Course' },
         ]}
-        title="Create Course & Bulk Daily Plan"
-        subtitle="Manage course categories, add one or more modules, and upload a single Excel/CSV to auto-split into modules."
+        title="Create Course"
+        subtitle="Set up your course, module details, and daily lesson plan in one streamlined form."
         actions={
           <Link to="/super-admin/courses">
-            <Button variant="outline">
+            <Button variant="outline" size="sm">
               <ArrowLeft className="h-4 w-4" /> Back to Courses
             </Button>
           </Link>
         }
       />
 
-      {/* Course Categories Management Section */}
-      <Card className="p-6 space-y-4">
-        <div className="flex items-center gap-2">
-          <FolderPlus className="h-5 w-5 text-[#2638A8]" />
-          <div>
-            <h2 className="font-display text-base font-bold text-[#11156B]">Courses</h2>
-            <p className="text-xs text-slate-500">
-              Add a new course category or manage existing categories before creating a course.
-            </p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-          <form onSubmit={handleAddCategory} className="space-y-3 rounded-xl bg-[#F6F8FC] p-4 border border-[#E2E7FB]">
-            <Input
-              label="Course Name"
-              placeholder="e.g. Full-Stack Development"
-              value={newCat.name}
-              onChange={(e) => setNewCat((prev) => ({ ...prev, name: e.target.value }))}
-              required
-            />
-            <Input
-              label="Description"
-              placeholder="Optional short description"
-              value={newCat.description}
-              onChange={(e) => setNewCat((prev) => ({ ...prev, description: e.target.value }))}
-            />
-            <Button type="submit" size="sm" loading={addingCat}>
-              <Plus className="h-4 w-4" /> Add Course
-            </Button>
-          </form>
-
-          <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-            {categories.length === 0 ? (
-              <p className="text-xs text-slate-500 py-3">No categories added yet.</p>
-            ) : (
-              categories.map((cat) => (
-                <div
-                  key={cat.id}
-                  className={`flex items-center justify-between rounded-xl border px-4 py-3 transition ${
-                    String(form.category_id) === String(cat.id)
-                      ? 'border-[#4F6BED] bg-[#F8FAFF]'
-                      : 'border-[#EDF1FE] bg-white'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold text-[#11156B] truncate">{cat.name}</p>
-                    <p className="text-xs text-slate-500 truncate">
-                      {cat.courses_count || 0} {(cat.courses_count || 0) === 1 ? 'course' : 'courses'} · {cat.modules_count ?? 0} {(cat.modules_count ?? 0) === 1 ? 'module' : 'modules'} · {cat.description || '—'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteCat(cat)}
-                    className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
-                    title="Delete category"
-                    aria-label={`Delete ${cat.name}`}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      </Card>
-
-      <form onSubmit={saveCourse} className="space-y-6">
-        <Card className="p-6 space-y-5">
-          <div>
-            <h2 className="font-display text-base font-bold text-[#11156B]">Course Details & Modules</h2>
-            <p className="text-xs text-slate-500">
-              Define the course modules, category, description, duration, and optional thumbnail.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-            <div className="space-y-1.5">
-              <label className="block text-sm font-medium text-[#171A35]">
-                Module Names <span className="text-rose-600" aria-hidden="true">*</span>
-              </label>
-              <div className="rounded-xl border border-[#d8dff8] bg-white p-2 focus-within:border-[#4F6BED] focus-within:ring-2 focus-within:ring-[#4F6BED]/20 space-y-2">
-                {form.modules.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    <AnimatePresence initial={false}>
-                      {form.modules.map((mod, idx) => (
-                        <motion.span
-                          key={`${mod.title}-${idx}`}
-                          initial={reduced ? false : { opacity: 0, scale: 0.9 }}
-                          animate={{ opacity: 1, scale: 1 }}
-                          exit={reduced ? undefined : { opacity: 0, scale: 0.85 }}
-                          transition={{ duration: 0.16 }}
-                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-                            idx === activeModuleIdx
-                              ? 'border-[#2638A8] bg-[#EEF2FF] text-[#11156B]'
-                              : 'border-[#D8E1FB] bg-[#F8FAFF] text-[#171A35]'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setActiveModuleIdx(idx)}
-                            className="cursor-pointer"
-                            title={`Edit ${mod.title} lessons`}
-                          >
-                            {mod.title}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeModuleTag(idx)}
-                            className="rounded-full p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                            aria-label={`Remove ${mod.title}`}
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </motion.span>
-                      ))}
-                    </AnimatePresence>
-                  </div>
-                )}
-                <div className="relative flex items-center">
-                  <input
-                    type="text"
-                    placeholder={form.modules.length === 0 ? 'e.g. Python (click + to add)' : 'Add another module (e.g. Deep Learning)'}
-                    value={moduleInput}
-                    onChange={(e) => setModuleInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        addModuleTag();
-                      }
-                    }}
-                    aria-label="Course or Module Name input"
-                    className="w-full bg-transparent py-1 pr-9 pl-1.5 text-sm text-[#171A35] placeholder-[#8991b6] focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => addModuleTag()}
-                    className="absolute right-1 flex h-7 w-7 items-center justify-center rounded-lg bg-[#2638A8] text-white hover:bg-[#1D2D8A] cursor-pointer"
-                    title="Add module name"
-                    aria-label="Add module name"
-                  >
-                    <Plus className="h-4 w-4" />
-                  </button>
-                </div>
+      <form onSubmit={saveCourse} noValidate className="space-y-5">
+        {/* 2. Excel Upload Section */}
+        <Card className="border border-dashed border-[#C7D2FE] bg-[#F8FAFF]/80 p-5 space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#2638A8]">
+                <FileSpreadsheet className="h-4 w-4" />
               </div>
-              <p className="text-[11px] text-slate-500">
-                Type a name and click <strong>+</strong> (or press Enter) to add multiple modules.
-              </p>
+              <div>
+                <h2 className="font-display text-sm font-bold text-[#11156B]">
+                  Excel / CSV Upload (Optional)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Supported formats: <span className="font-semibold text-[#171A35]">.xlsx, .xls, .csv</span> (columns: Day, Topic, Description — or Module, Day, Topic, Description).
+                </p>
+              </div>
             </div>
 
-            <Select label="Courses" value={form.category_id} onChange={(e) => setForm({ ...form, category_id: e.target.value })} required>
-              {categories.length === 0 ? (
-                <option value="">Add a category above first</option>
-              ) : (
-                categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)
-              )}
-            </Select>
-          </div>
-
-          <Textarea
-            label="Module Description"
-            rows={3}
-            value={form.description}
-            onChange={(e) => setForm({ ...form, description: e.target.value })}
-            required
-          />
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
-            <Input
-              label="Total Course Days"
-              type="number"
-              min="1"
-              placeholder="Auto-filled from bulk upload"
-              value={form.total_days}
-              onChange={(e) => {
-                setTotalDaysManual(Boolean(e.target.value));
-                setForm({ ...form, total_days: e.target.value });
-              }}
-            />
-            {/* <div>
-              <label className="block text-xs font-medium text-[#171A35] mb-1">Course Thumbnail (Optional)</label>
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={(e) => setForm({ ...form, thumbnail: e.target.files?.[0] || null })}
-                className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#EEF2FF] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#2638A8] hover:file:bg-[#E2E7FB]"
-              />
-            </div> */}
-          </div>
-        </Card>
-
-        <Card className="p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="font-display text-base font-bold text-[#11156B]">
-                Course Topics & Daily Lesson Plan (Auto-Split by Module)
-                <span className="ml-2 rounded-full bg-[#EEF2FF] px-2.5 py-0.5 text-xs font-semibold text-[#2638A8]">
-                  {form.modules.length} {form.modules.length === 1 ? 'Module' : 'Modules'} · {totalEnteredDays} day(s)
-                </span>
-              </p>
-              <p className="text-xs text-slate-500">
-                Upload a single Excel (.xlsx/.xls) or CSV with Module/Course names & topics to auto-split into modules, or fill per module below.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <div className="flex items-center gap-1 rounded-lg border border-[#D8E1FB] bg-white px-2 py-1">
-                <input
-                  type="number"
-                  min="1"
-                  max="100"
-                  value={generateCount}
-                  onChange={(e) => setGenerateCount(e.target.value)}
-                  aria-label="Number of days to generate"
-                  className="w-12 text-xs font-semibold text-[#11156B] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => generateDayRows(generateCount)}
-                  className="rounded-md bg-[#2638A8] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1D2D8A] cursor-pointer"
-                >
-                  Generate Days
-                </button>
-              </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <Button
                 type="button"
                 size="sm"
-                variant={showPasteBox ? 'primary' : 'outline'}
-                onClick={() => setShowPasteBox((v) => !v)}
+                variant="outline"
+                onClick={() => fileInputRef.current?.click()}
               >
-                <ListPlus className="h-3.5 w-3.5" /> Paste List
+                <Upload className="h-3.5 w-3.5" /> Upload Excel
               </Button>
-              <Button type="button" size="sm" variant="outline" onClick={() => fileInputRef.current?.click()}>
-                <FileSpreadsheet className="h-3.5 w-3.5" /> Excel / CSV
-              </Button>
+
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
-                onClick={() => downloadSampleCoursePlanExcel(form.modules.map((m) => m.title))}
-                title="Download sample multi-module Excel template"
+                onClick={() =>
+                  downloadSampleCoursePlanExcel(
+                    modules.map((m) => m.title.trim()).filter(Boolean)
+                  )
+                }
               >
-                <Download className="h-3.5 w-3.5" /> Sample
+                <Download className="h-3.5 w-3.5" /> Download Sample Template
               </Button>
+
               <input
                 ref={fileInputRef}
                 type="file"
                 accept=".xlsx,.xls,.csv,.txt"
-                onChange={handleBulkFileUpload}
+                onChange={handleFileUpload}
                 className="hidden"
               />
             </div>
           </div>
 
-          {form.modules.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 border-b border-[#E2E7FB] pb-2">
-              {form.modules.map((mod, mIdx) => {
-                const filledCount = (mod.daily_plan || []).filter((d) => d.topic.trim() !== '').length;
-                const isActive = mIdx === activeModuleIdx;
-                return (
-                  <button
-                    key={`${mod.title}-tab-${mIdx}`}
-                    type="button"
-                    onClick={() => setActiveModuleIdx(mIdx)}
-                    className={`relative inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                      isActive
-                        ? 'text-white'
-                        : 'bg-white text-[#171A35] border border-[#D8E1FB] hover:bg-[#EEF2FF]'
-                    }`}
-                  >
-                    {isActive && (
-                      <motion.span
-                        layoutId={reduced ? undefined : 'builderModuleTab'}
-                        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                        className="absolute inset-0 rounded-lg bg-[#2638A8] shadow-xs"
-                      />
-                    )}
-                    <span className="relative z-10">Module {mIdx + 1}: {mod.title}</span>
-                    <span className={`relative z-10 rounded-full px-1.5 py-0.5 text-[10px] ${isActive ? 'bg-white/20 text-white' : 'bg-[#EEF2FF] text-[#2638A8]'}`}>
-                      {filledCount}d
-                    </span>
-                  </button>
-                );
-              })}
+          {importError && (
+            <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{importError}</span>
             </div>
           )}
 
-          <AnimatePresence initial={false}>
-            {showPasteBox && (
-              <motion.div
-                initial={reduced ? false : { opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: 'auto' }}
-                exit={reduced ? undefined : { opacity: 0, height: 0 }}
-                transition={{ duration: 0.2, ease: 'easeOut' }}
-                className="overflow-hidden"
-              >
-                <div className="rounded-xl border border-dashed border-[#C7D2FE] bg-[#F8FAFF] p-3 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-semibold text-[#11156B]">
-                      Paste Topics for {activeModule ? `"${activeModule.title}"` : 'Active Module'} (One day per line)
-                    </label>
-                    <span className="text-[11px] text-slate-400">
-                      Topic OR Day, Topic, Subtopics, Mins, Notes
-                    </span>
-                  </div>
-                  <Textarea
-                    rows={4}
-                    placeholder={'Introduction to Python\nVariables and Data Types\nOperators and Control Flow'}
-                    value={activeBulkText}
-                    onChange={(e) => updateActiveBulkText(e.target.value)}
-                  />
-                  <div className="flex flex-wrap justify-end gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={!activeBulkText.trim()}
-                      onClick={() => applyBulkDays(activeBulkText, 'append')}
-                    >
-                      Append to Module
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={!activeBulkText.trim()}
-                      onClick={() => applyBulkDays(activeBulkText, 'replace')}
-                    >
-                      Fill Module Table
-                    </Button>
-                  </div>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {!activeModule ? (
-            <div className="rounded-xl border border-dashed border-[#C7D2FE] bg-[#F8FAFF] p-6 text-center text-xs text-slate-500">
-              Add module names above (e.g. <strong>Python</strong>, <strong>Deep Learning</strong>) or upload an Excel/CSV file to auto-create and split modules.
+          {importMeta && !importError && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#D8E1FB] bg-white px-3 py-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[#171A35]">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                Imported from <strong className="text-[#11156B]">{importMeta.fileName}</strong>
+                {importMeta.skippedDuplicates > 0
+                  ? ` (${importMeta.importedCount} added, ${importMeta.skippedDuplicates} duplicate skipped)`
+                  : ` (${importMeta.importedCount} row${importMeta.importedCount === 1 ? '' : 's'})`}
+              </span>
+              <span className="rounded-md bg-[#EEF2FF] px-2.5 py-0.5 text-xs font-bold text-[#2638A8]">
+                Total Course Days: {importMeta.totalDays}
+              </span>
             </div>
-          ) : (
-            <>
-              {activeModule.daily_plan.length > 0 && (
-                <div className="overflow-x-auto rounded-xl border border-[#E2E7FB] bg-white max-h-[460px] overflow-y-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="sticky top-0 z-10 bg-[#EEF2FF] text-[11px] font-bold text-[#11156B] border-b border-[#D8E1FB]">
-                      <tr>
-                        <th className="px-2.5 py-2 w-16">Day #</th>
-                        <th className="px-2.5 py-2 min-w-[170px]">Topic / Lesson Name <span className="text-rose-600" aria-hidden="true">*</span></th>
-                        <th className="px-2.5 py-2 min-w-[160px]">Subtopics / Summary</th>
-                        <th className="px-2.5 py-2 w-20">Mins</th>
-                        <th className="px-2.5 py-2 min-w-[150px]">Notes</th>
-                        <th className="px-2 py-2 w-10 text-center"></th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#EDF1FE]">
-                      {activeModule.daily_plan.map((day, idx) => (
-                        <tr key={idx} className="hover:bg-[#F8FAFF]">
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="number"
-                              min="1"
-                              value={day.day_number}
-                              onChange={(e) => updateDayRow(idx, 'day_number', e.target.value)}
-                              aria-label={`Row ${idx + 1} Day`}
-                              className="w-full rounded-lg border border-[#D8E1FB] bg-white px-2 py-1.5 text-xs font-semibold text-[#11156B] focus:border-[#2638A8] focus:outline-none"
-                            />
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="text"
-                              placeholder={`Day ${day.day_number || idx + 1} topic`}
-                              value={day.topic}
-                              onChange={(e) => updateDayRow(idx, 'topic', e.target.value)}
-                              aria-label={`Row ${idx + 1} Topic`}
-                              className="w-full rounded-lg border border-[#D8E1FB] bg-white px-2.5 py-1.5 text-xs text-[#171A35] focus:border-[#2638A8] focus:outline-none"
-                            />
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="text"
-                              placeholder="Syntax, Variables"
-                              value={day.subtopics_text}
-                              onChange={(e) => updateDayRow(idx, 'subtopics_text', e.target.value)}
-                              aria-label={`Row ${idx + 1} Subtopics`}
-                              className="w-full rounded-lg border border-[#D8E1FB] bg-white px-2.5 py-1.5 text-xs text-[#171A35] focus:border-[#2638A8] focus:outline-none"
-                            />
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="number"
-                              min="10"
-                              value={day.duration_minutes}
-                              onChange={(e) => updateDayRow(idx, 'duration_minutes', e.target.value)}
-                              aria-label={`Row ${idx + 1} Minutes`}
-                              className="w-full rounded-lg border border-[#D8E1FB] bg-white px-2 py-1.5 text-xs text-[#171A35] focus:border-[#2638A8] focus:outline-none"
-                            />
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="text"
-                              placeholder="Optional notes"
-                              value={day.notes_content}
-                              onChange={(e) => updateDayRow(idx, 'notes_content', e.target.value)}
-                              aria-label={`Row ${idx + 1} Notes`}
-                              className="w-full rounded-lg border border-[#D8E1FB] bg-white px-2.5 py-1.5 text-xs text-[#171A35] focus:border-[#2638A8] focus:outline-none"
-                            />
-                          </td>
-                          <td className="px-2 py-1.5 text-center">
-                            <button
-                              type="button"
-                              onClick={() => removeDayRow(idx)}
-                              className="rounded-md p-1 text-rose-500 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
-                              title="Remove row"
-                              aria-label={`Remove row ${idx + 1}`}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              <div className="flex items-center justify-between pt-1">
-                <Button type="button" size="sm" variant="outline" onClick={addDayRow}>
-                  <Plus className="h-3.5 w-3.5" /> Add Row
-                </Button>
-                {activeModule.daily_plan.length > 0 && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => updateModuleDailyPlan(activeModuleIdx, [])}
-                  >
-                    Clear Module Rows
-                  </Button>
-                )}
-              </div>
-            </>
           )}
         </Card>
 
-        <div className="flex flex-wrap justify-end gap-3">
+        {/* 3. Course Information */}
+        <Card className="p-5 sm:p-6 space-y-4">
+          <div className="flex items-center gap-3 border-b border-[#EDF1FE] pb-3.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#2638A8]">
+              <BookOpen className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="font-display text-base font-bold text-[#11156B]">
+                Course Information
+              </h2>
+              <p className="text-xs text-slate-500">
+                Enter the main course title.
+              </p>
+            </div>
+          </div>
+
+          <Input
+            id="course-name"
+            name="course_name"
+            label="Course Name"
+            placeholder="e.g. Full-Stack Python Development"
+            value={courseName}
+            onChange={(e) => {
+              clearErrorKeys('courseName');
+              setCourseName(e.target.value);
+            }}
+            error={errors.courseName}
+            required
+          />
+        </Card>
+
+        {/* 4. Modules Section & 5. Add Another Module Button (Bottom Only) */}
+        <Card className="p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EDF1FE] pb-3.5">
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#2638A8]">
+                <Layers className="h-4 w-4" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="font-display text-base font-bold text-[#11156B]">
+                    Modules
+                  </h2>
+                  <span className="inline-flex items-center rounded-full bg-[#EEF2FF] px-2.5 py-0.5 text-xs font-bold text-[#2638A8]">
+                    {modules.length} {modules.length === 1 ? 'Module' : 'Modules'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Add one or more modules under this course. Existing modules remain visible below.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            {modules.map((mod, mIdx) => (
+              <div
+                key={mod.uid}
+                className="rounded-xl border border-[#E2E7FB] bg-white p-4 shadow-[0_2px_10px_-4px_rgba(17,21,107,0.06)] space-y-3.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#EEF2FF] px-2.5 py-1 text-xs font-bold text-[#11156B] border border-[#DCE3FA]">
+                    <Layers className="h-3.5 w-3.5 text-[#2638A8]" />
+                    Module {mIdx + 1}
+                  </span>
+                  {modules.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveModule(mod.uid)}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                      title={`Remove Module ${mIdx + 1}`}
+                      aria-label={`Remove Module ${mIdx + 1}`}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+
+                <Input
+                  id={`module-title-${mod.uid}`}
+                  name={`module_title_${mIdx + 1}`}
+                  label="Module Name"
+                  placeholder="e.g. Python Fundamentals"
+                  value={mod.title}
+                  onChange={(e) => updateModuleField(mod.uid, 'title', e.target.value)}
+                  error={errors[`module_${mod.uid}_title`]}
+                  required
+                />
+
+                <Textarea
+                  id={`module-description-${mod.uid}`}
+                  name={`module_description_${mIdx + 1}`}
+                  label="Module Description"
+                  placeholder="Describe the module scope, key skills, and learning outcomes..."
+                  rows={2}
+                  value={mod.description}
+                  onChange={(e) => updateModuleField(mod.uid, 'description', e.target.value)}
+                  error={errors[`module_${mod.uid}_description`]}
+                  required
+                />
+              </div>
+            ))}
+          </div>
+
+          {/* 5. Add Another Module button (Bottom of Modules section only) */}
+          <div className="flex items-center justify-between pt-1">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={handleAddModule}
+              className="border-[#C7D2FE] text-[#2638A8] hover:bg-[#EEF2FF]"
+            >
+              <Plus className="h-4 w-4" /> Add Another Module
+            </Button>
+            <span className="text-xs text-slate-500">
+              Total: <strong className="text-[#11156B]">{modules.length}</strong>{' '}
+              {modules.length === 1 ? 'module' : 'modules'}
+            </span>
+          </div>
+        </Card>
+
+        {/* 6. Daily Plan Section & 7. Add Another Day Button (Bottom Only) */}
+        <Card className="p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EDF1FE] pb-3.5">
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#2638A8]">
+                <CalendarDays className="h-4 w-4" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="font-display text-base font-bold text-[#11156B]">
+                    Daily Lesson Plan
+                  </h2>
+                  <span className="inline-flex items-center rounded-full bg-[#EEF2FF] px-2.5 py-0.5 text-xs font-bold text-[#2638A8]">
+                    {flattenedDays.length}{' '}
+                    {flattenedDays.length === 1 ? 'Day' : 'Days'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Structure your day-by-day curriculum with clear topics and descriptions.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {errors.daily_plan_empty && (
+            <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{errors.daily_plan_empty}</span>
+            </div>
+          )}
+
+          {flattenedDays.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#C7D2FE] bg-[#F8FAFF] p-5 text-center">
+              <p className="text-xs text-slate-500">
+                No daily lesson rows yet. Click &ldquo;Add Another Day&rdquo; below to add a day.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <AnimatePresence initial={false}>
+                {flattenedDays.map(({ mod, row }, globalIdx) => {
+                  const topicError = errors[`lesson_${row.uid}_topic`];
+                  const descError = errors[`lesson_${row.uid}_notes_content`];
+
+                  return (
+                    <motion.div
+                      key={row.uid}
+                      initial={reduced ? false : { opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={reduced ? undefined : { opacity: 0, height: 0 }}
+                      transition={{ duration: 0.18, ease: 'easeOut' }}
+                      className="rounded-xl border border-[#E2E7FB] bg-white p-4 shadow-[0_2px_10px_-4px_rgba(17,21,107,0.06)] transition hover:border-[#4F6BED]/50"
+                    >
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center rounded-lg bg-[#2638A8] px-2.5 py-1 text-xs font-bold tracking-wide text-white shadow-xs">
+                            Day {globalIdx + 1}
+                          </span>
+                          {modules.length > 1 && (
+                            <select
+                              value={mod.uid}
+                              onChange={(e) => handleMoveRowToModule(mod.uid, e.target.value, row.uid)}
+                              aria-label={`Assign Day ${globalIdx + 1} to module`}
+                              className="rounded-lg border border-[#DCE3FA] bg-[#F8FAFF] px-2.5 py-1 text-xs font-semibold text-[#11156B] focus:border-[#4F6BED] focus:outline-none"
+                            >
+                              {modules.map((m, idx) => (
+                                <option key={m.uid} value={m.uid}>
+                                  Module {idx + 1}{m.title.trim() ? `: ${m.title.trim()}` : ''}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveRow(mod.uid, row.uid)}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                          title={`Remove Day ${globalIdx + 1}`}
+                          aria-label={`Remove Day ${globalIdx + 1}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+                        <div className="md:col-span-5">
+                          <Input
+                            id={`lesson-topic-${row.uid}`}
+                            name={`lesson_topic_${globalIdx + 1}`}
+                            label="Lesson Topic / Title"
+                            placeholder={`e.g. ${globalIdx === 0 ? 'Introduction to Python' : 'Python Variables'}`}
+                            value={row.topic}
+                            onChange={(e) => handleUpdateRow(mod.uid, row.uid, 'topic', e.target.value)}
+                            error={topicError}
+                            required
+                          />
+                        </div>
+
+                        <div className="md:col-span-7">
+                          <Textarea
+                            id={`lesson-desc-${row.uid}`}
+                            name={`lesson_description_${globalIdx + 1}`}
+                            label="Lesson Description"
+                            placeholder={`e.g. ${
+                              globalIdx === 0
+                                ? 'Introduction to Python programming and its applications.'
+                                : 'Understanding variables and data types.'
+                            }`}
+                            rows={1}
+                            className="min-h-[42px] resize-y"
+                            value={row.notes_content}
+                            onChange={(e) =>
+                              handleUpdateRow(mod.uid, row.uid, 'notes_content', e.target.value)
+                            }
+                            error={descError}
+                            required
+                          />
+                        </div>
+                      </div>
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
+            </div>
+          )}
+
+          {/* 7. Add Another Day button (Bottom of Daily Plan section only) */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => handleAddRow(targetModule?.uid)}
+                className="border-[#C7D2FE] text-[#2638A8] hover:bg-[#EEF2FF]"
+              >
+                <Plus className="h-4 w-4" /> Add Another Day
+              </Button>
+              {modules.length > 1 && (
+                <select
+                  value={targetModule?.uid || ''}
+                  onChange={(e) => setTargetModuleUid(e.target.value)}
+                  aria-label="Target module for new day"
+                  className="rounded-lg border border-[#d8dff8] bg-white px-2.5 py-1.5 text-xs font-medium text-[#171A35] focus:border-[#4F6BED] focus:outline-none"
+                >
+                  {modules.map((m, idx) => (
+                    <option key={m.uid} value={m.uid}>
+                      Add to Module {idx + 1}{m.title.trim() ? `: ${m.title.trim()}` : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+            <span className="text-xs text-slate-500">
+              Total: <strong className="text-[#11156B]">{flattenedDays.length}</strong>{' '}
+              {flattenedDays.length === 1 ? 'day' : 'days'} (auto-numbered)
+            </span>
+          </div>
+        </Card>
+
+        {/* 8. Final Save / Create Course button */}
+        <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
           <Link to="/super-admin/courses">
-            <Button type="button" variant="outline">Cancel</Button>
+            <Button type="button" variant="outline" disabled={saving}>
+              Cancel
+            </Button>
           </Link>
-          <Button type="submit" loading={saving}>Create Course</Button>
+          <Button type="submit" loading={saving} disabled={saving}>
+            Create Course
+          </Button>
         </div>
       </form>
-
-      <ConfirmDialog
-        open={Boolean(deleteCat)}
-        onClose={() => setDeleteCat(null)}
-        onConfirm={confirmDeleteCategory}
-        title="Remove Course Category"
-        message={`Delete category "${deleteCat?.name}"? Categories with existing courses cannot be removed.`}
-        confirmLabel="Remove"
-        loading={deletingCat}
-      />
     </div>
   );
 }

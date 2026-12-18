@@ -378,10 +378,13 @@ class LearningActivityController extends Controller
                 return response()->json(['message' => 'Makeup session must use a unique meeting link not already used by another session.'], 422);
             }
 
+            $repEndTime = $repTime->copy()->addMinutes($newDuration);
+            [$repActAt, $repDeactAt] = MeetingScheduleService::computeActivationWindow($repTime, $repEndTime);
             $replacementSession = LiveClass::create([
                 'company_id' => $liveClass->company_id,
                 'course_id' => $liveClass->course_id,
                 'batch_id' => $liveClass->batch_id,
+                'class_date' => $repTime->copy()->timezone($timezone)->toDateString(),
                 'trainer_id' => $liveClass->replacement_trainer_id ?? $liveClass->trainer_id,
                 'lesson_id' => $liveClass->lesson_id,
                 'topic_title' => $liveClass->topic_title,
@@ -390,13 +393,24 @@ class LearningActivityController extends Controller
                 'platform' => $liveClass->platform,
                 'meeting_url' => $repUrl,
                 'scheduled_at' => $repTime,
-                'end_time' => $repTime->copy()->addMinutes($newDuration),
+                'end_time' => $repEndTime,
+                'activate_at' => $repActAt,
+                'deactivate_at' => $repDeactAt,
                 'timezone' => $timezone,
                 'duration_minutes' => $newDuration,
                 'attendance_required' => $liveClass->attendance_required,
                 'reminder_minutes_before' => $liveClass->reminder_minutes_before ?? 15,
                 'status' => 'scheduled',
+                'meeting_status' => LiveClass::MEETING_STATUS_SCHEDULED,
+                'is_auto_scheduled' => (bool) $liveClass->batch_id,
+                'is_one_day_override' => true,
+                'is_special_class' => true,
+                'original_scheduled_at' => $repTime,
+                'original_end_time' => $repEndTime,
             ]);
+            if ($replacementSession->batch_id) {
+                MeetingScheduleService::upsertSessionJobs($replacementSession);
+            }
         }
 
         if (in_array($data['status'], ['holiday', 'cancelled', 'rescheduled'], true)) {
@@ -468,6 +482,9 @@ class LearningActivityController extends Controller
 
             // Record click timestamp & join status without prematurely claiming trainer-verified full attendance
             $existingAtt = Attendance::where('live_class_id', $liveClass->id)->where('student_id', $user->id)->first();
+            $sessionDate = $liveClass->class_date?->toDateString()
+                ?? $liveClass->scheduled_at->copy()->timezone($liveClass->timezone ?: MeetingScheduleService::DEFAULT_TIMEZONE)->toDateString();
+
             Attendance::updateOrCreate(
                 ['live_class_id' => $liveClass->id, 'student_id' => $user->id],
                 [
@@ -475,7 +492,7 @@ class LearningActivityController extends Controller
                     'course_id' => $liveClass->course_id,
                     'batch_id' => $liveClass->batch_id ?? $enrollment->batch_id,
                     'status' => $existingAtt?->marked_by ? $existingAtt->status : 'joined_pending',
-                    'attendance_date' => $liveClass->scheduled_at->toDateString(),
+                    'attendance_date' => $sessionDate,
                     'join_clicked_at' => now(),
                     'join_status' => 'joined_clicked',
                 ]
@@ -588,6 +605,9 @@ class LearningActivityController extends Controller
                     'joined_pending' => 'present',
                     default => $rec['status'],
                 };
+                $sessionDate = $liveClass->class_date?->toDateString()
+                    ?? $liveClass->scheduled_at->copy()->timezone($liveClass->timezone ?: MeetingScheduleService::DEFAULT_TIMEZONE)->toDateString();
+
                 Attendance::updateOrCreate(
                     ['live_class_id' => $liveClass->id, 'student_id' => $rec['student_id']],
                     [
@@ -598,7 +618,7 @@ class LearningActivityController extends Controller
                         'status' => $attStatus,
                         'join_status' => 'trainer_marked',
                         'remarks' => $rec['remarks'] ?? null,
-                        'attendance_date' => $liveClass->scheduled_at->toDateString(),
+                        'attendance_date' => $sessionDate,
                     ]
                 );
             }
@@ -989,38 +1009,53 @@ class LearningActivityController extends Controller
     private function notifySessionParticipants(LiveClass $liveClass, string $eventType, string $title, string $message): void
     {
         $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
-        $liveClass->loadMissing(['course:id,title', 'batch:id,name', 'trainer:id,name,email,company_id', 'replacementTrainer:id,name,email,company_id']);
+        $liveClass->loadMissing(['course:id,title', 'batch:id,name', 'trainer:id,name,email,company_id,notification_preferences', 'replacementTrainer:id,name,email,company_id,notification_preferences']);
 
-        $enrollments = Enrollment::with('user:id,name,email,company_id')
+        $linkInfo = ($eventType !== 'class_cancelled' && $eventType !== 'class_holiday' && $liveClass->meeting_url)
+            ? "\nMeeting Link: {$liveClass->meeting_url}"
+            : '';
+
+        $enrollments = Enrollment::with('user:id,name,email,company_id,notification_preferences')
             ->where('course_id', $liveClass->course_id)
             ->when($liveClass->batch_id, fn ($q) => $q->where('batch_id', $liveClass->batch_id))
             ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
-            ->get();
+            ->get()
+            ->unique('user_id');
 
         foreach ($enrollments as $en) {
             if (! $en->user) {
                 continue;
             }
-            TenantAccessService::notify($en->user_id, $title, $message, $eventType, '/student/live-classes', $en->company_id, false);
-            TenantAccessService::sendMailSafe(
-                $en->user->email,
-                new PlatformNotificationMail(
-                    mailSubject: "PCS LearnSphere — {$title}: {$liveClass->title}",
-                    recipientName: $en->user->name,
-                    heading: $title,
-                    lines: [$message],
-                    actionLabel: 'View Class Schedule',
-                    actionUrl: "{$frontendUrl}/student/live-classes",
-                    highlightBox: "Course: {$liveClass->course?->title}\nBatch: " . ($liveClass->batch?->name ?? 'Course Session') . "\nSession: {$liveClass->title}"
-                ),
+            MeetingScheduleService::dispatchUniqueNotification(
+                $en->user,
+                $title,
+                $message,
                 $eventType,
-                ['company_id' => $en->company_id, 'recipient_user_id' => $en->user_id, 'related_type' => LiveClass::class, 'related_id' => $liveClass->id]
+                '/student/live-classes',
+                $en->company_id,
+                true,
+                "{$frontendUrl}/student/live-classes",
+                "Course: {$liveClass->course?->title}\nBatch: " . ($liveClass->batch?->name ?? 'Course Session') . "\nSession: {$liveClass->title}{$linkInfo}",
+                LiveClass::class,
+                $liveClass->id
             );
         }
 
         $activeTrainer = $liveClass->replacementTrainer ?? $liveClass->trainer;
         if ($activeTrainer) {
-            TenantAccessService::notify($activeTrainer->id, $title, $message, $eventType, '/trainer/live-classes', $activeTrainer->company_id, false);
+            MeetingScheduleService::dispatchUniqueNotification(
+                $activeTrainer,
+                $title,
+                $message,
+                $eventType,
+                '/trainer/live-classes',
+                $activeTrainer->company_id,
+                true,
+                "{$frontendUrl}/trainer/live-classes",
+                "Course: {$liveClass->course?->title}\nBatch: " . ($liveClass->batch?->name ?? 'Course Session') . "\nSession: {$liveClass->title}{$linkInfo}",
+                LiveClass::class,
+                $liveClass->id
+            );
         }
     }
 

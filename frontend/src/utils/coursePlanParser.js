@@ -1,13 +1,29 @@
 import * as XLSX from 'xlsx';
 
+let rowUidCounter = 0;
+
+export function createRowUid() {
+  rowUidCounter += 1;
+  return `lesson-row-${Date.now()}-${rowUidCounter}`;
+}
+
 export function createEmptyDayRow(dayNum = 1) {
   return {
+    uid: createRowUid(),
     day_number: String(dayNum),
     topic: '',
     subtopics_text: '',
     duration_minutes: '60',
     notes_content: '',
   };
+}
+
+export function renumberDailyPlan(plan) {
+  return (plan || []).map((row, idx) => ({
+    ...row,
+    uid: row.uid || createRowUid(),
+    day_number: String(idx + 1),
+  }));
 }
 
 function parseDelimitedLine(line, delimiter) {
@@ -107,10 +123,11 @@ export function parseBulkDaysText(rawText, startDay = 1) {
 
 const MODULE_HEADER_RE = /^(module|module\s*name|course|course\s*name|subject|track|topic\s*group)$/i;
 const DAY_HEADER_RE = /^(day|day\s*#|day_number|day\s*no|sno|sl\.?\s*no)$/i;
-const TOPIC_HEADER_RE = /^(topic|topic\s*name|lesson|lesson\s*name|title|session|session\s*title)$/i;
+const TOPIC_HEADER_RE = /^(topic|topic\s*name|topic\s*title|lesson|lesson\s*name|lesson\s*topic|lesson\s*title|title|session|session\s*title)$/i;
 const SUBTOPICS_HEADER_RE = /^(subtopics|subtopic|subtopics_text|topics|summary|syllabus|details)$/i;
 const MINS_HEADER_RE = /^(mins|minutes|duration|duration_minutes|time)$/i;
-const NOTES_HEADER_RE = /^(notes|notes_content|note|description|remarks)$/i;
+const NOTES_HEADER_RE = /^(notes|notes_content|note|lesson\s*notes|description|lesson\s*description|topic\s*description|overview|remarks)$/i;
+const UNRELATED_HEADER_RE = /^(email|phone|mobile|password|price|amount|address|age|roll|student|username)$/i;
 
 function detectHeaderIndices(cells) {
   const normalized = cells.map((c) => String(c ?? '').trim());
@@ -133,10 +150,29 @@ function detectHeaderIndices(cells) {
     else if (map.notes === -1 && NOTES_HEADER_RE.test(cell)) map.notes = idx;
   });
 
+  const hasAnyLessonHeader =
+    map.topic !== -1 ||
+    map.day !== -1 ||
+    map.module !== -1 ||
+    map.subtopics !== -1 ||
+    map.notes !== -1;
+
+  if (hasAnyLessonHeader && map.topic === -1 && !normalized.some((c) => /topic|lesson|title/i.test(c))) {
+    throw new Error(
+      'Missing required "Topic" (or "Lesson" / "Title") column in uploaded file. Expected columns: Day, Topic, Description (and optionally Module).'
+    );
+  }
+
   const isHeaderRow =
     map.topic !== -1 ||
-    (map.module !== -1 && (map.day !== -1 || map.subtopics !== -1)) ||
+    (map.module !== -1 && (map.day !== -1 || map.subtopics !== -1 || map.notes !== -1)) ||
     (map.day !== -1 && normalized.some((c) => /topic|lesson|title/i.test(c)));
+
+  if (!isHeaderRow && normalized.some((c) => UNRELATED_HEADER_RE.test(c))) {
+    throw new Error(
+      'Invalid columns in uploaded file. Include a "Topic" (or "Lesson") column and "Description" column.'
+    );
+  }
 
   return isHeaderRow ? map : null;
 }
@@ -159,8 +195,11 @@ function parseMatrixRows(rows, fallbackModuleName = '') {
     const resolvedDay = lesson.day_number && /^\d+$/.test(String(lesson.day_number))
       ? String(lesson.day_number)
       : String(list.length + 1);
+    const resolvedNotes = String(lesson.notes_content || '').trim() || String(lesson.subtopics_text || '').trim();
     list.push({
       ...lesson,
+      uid: createRowUid(),
+      notes_content: resolvedNotes,
       day_number: resolvedDay,
     });
   };
@@ -261,6 +300,11 @@ function parseMatrixRows(rows, fallbackModuleName = '') {
 export async function parseCoursePlanFile(file, existingModuleNames = [], activeModuleName = '') {
   const lowerName = String(file?.name || '').toLowerCase();
   const isExcel = lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls');
+  const isText = lowerName.endsWith('.csv') || lowerName.endsWith('.txt');
+  if (!isExcel && !isText) {
+    throw new Error('Unsupported file format. Please upload an Excel (.xlsx, .xls) or CSV (.csv) file.');
+  }
+
   const fallbackName = activeModuleName || existingModuleNames[0] || 'General';
 
   let workbook;
@@ -269,17 +313,26 @@ export async function parseCoursePlanFile(file, existingModuleNames = [], active
     workbook = XLSX.read(buffer, { type: 'array' });
   } else {
     const text = await file.text();
+    if (!text.trim()) {
+      throw new Error('The uploaded CSV file is empty.');
+    }
     workbook = XLSX.read(text, { type: 'string' });
   }
 
   const sheetNames = workbook.SheetNames || [];
+  if (sheetNames.length === 0) {
+    throw new Error('No worksheets found in the uploaded file.');
+  }
+
   const merged = new Map();
+  let hasNonEmptyRows = false;
 
   sheetNames.forEach((sheetName) => {
     const sheet = workbook.Sheets[sheetName];
     if (!sheet) return;
     const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: false });
     if (!Array.isArray(matrix) || matrix.length === 0) return;
+    hasNonEmptyRows = true;
 
     const sheetFallback =
       sheetNames.length > 1 && !/^sheet\d+$/i.test(sheetName.trim())
@@ -298,37 +351,44 @@ export async function parseCoursePlanFile(file, existingModuleNames = [], active
     });
   });
 
-  return Array.from(merged.entries()).map(([moduleName, lessons]) => ({
+  if (!hasNonEmptyRows) {
+    throw new Error('The uploaded file contains no lesson rows.');
+  }
+
+  const result = Array.from(merged.entries()).map(([moduleName, lessons]) => ({
     moduleName,
-    lessons,
+    lessons: renumberDailyPlan(lessons),
   }));
+
+  if (result.length === 0) {
+    throw new Error('No valid lesson rows with a Topic were found. Expected columns: Day, Topic, Description.');
+  }
+
+  return result;
 }
 
 export function downloadSampleCoursePlanExcel(moduleNames = []) {
-  const mods = moduleNames.length > 0 ? moduleNames : ['Python', 'Deep Learning'];
-  const rows = [['Module', 'Day', 'Topic', 'Subtopics', 'Mins', 'Notes']];
+  const mods = moduleNames.filter(Boolean);
+  const effectiveMods = mods.length > 0 ? mods : ['Python'];
+  const rows = [['Module', 'Day', 'Topic', 'Description']];
 
-  mods.forEach((modName, idx) => {
+  effectiveMods.forEach((modName) => {
     rows.push([
       modName,
       1,
       `Introduction to ${modName}`,
-      `${modName} setup, Core concepts, Overview`,
-      60,
-      `Day 1 summary for ${modName}`,
+      `Introduction to ${modName} programming and its applications.`,
     ]);
     rows.push([
       modName,
       2,
-      `${modName} Core Workflows`,
-      `Hands-on exercises, Best practices`,
-      idx === 0 ? 60 : 90,
-      `Day 2 practice & summary for ${modName}`,
+      `${modName} Core Concepts`,
+      `Understanding core concepts, syntax, and practical examples in ${modName}.`,
     ]);
   });
 
   const ws = XLSX.utils.aoa_to_sheet(rows);
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Course_Modules_Plan');
-  XLSX.writeFile(wb, 'course_modules_plan_sample.xlsx');
+  XLSX.utils.book_append_sheet(wb, ws, 'Course_Lessons_Plan');
+  XLSX.writeFile(wb, 'course_lesson_plan_sample.xlsx');
 }

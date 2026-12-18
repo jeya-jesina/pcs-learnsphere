@@ -266,7 +266,7 @@ class GlobalSearchController extends Controller
                 'category' => 'Organizations',
                 'title' => $company->company_name,
                 'subtitle' => trim(implode(' · ', array_filter([$company->organization_label, $company->organization_code ?? $company->vendor_code, $company->organization_type ?? $company->company_type, $company->status]))),
-                'to' => '/super-admin/companies',
+                'to' => '/super-admin/institutions',
             ])
             ->all();
     }

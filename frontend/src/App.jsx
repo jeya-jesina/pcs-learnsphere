@@ -21,7 +21,6 @@ const CertificateVerifyPage = lazyPage(() => import('./pages/public/CertificateV
 const ProfilePage = lazyPage(() => import('./pages/ProfilePage'), 'ProfilePage');
 
 const SuperAdminDashboard = lazyPage(() => import('./dashboards/SuperAdminDashboard'), 'SuperAdminDashboard');
-const CompaniesPage = lazyPage(() => import('./pages/superAdmin/CompaniesPage'), 'CompaniesPage');
 const InstitutionsPage = lazyPage(() => import('./pages/superAdmin/InstitutionsPage'), 'InstitutionsPage');
 const InstitutionFormPage = lazyPage(() => import('./pages/superAdmin/InstitutionFormPage'), 'InstitutionFormPage');
 const ClassUpdatesPage = lazyPage(() => import('./pages/superAdmin/ClassUpdatesPage'), 'ClassUpdatesPage');
@@ -141,7 +140,7 @@ export default function App() {
                   }
                 >
                   <Route path="dashboard" element={<SuperAdminDashboard />} />
-                  <Route path="companies" element={<CompaniesPage />} />
+                  <Route path="companies" element={<Navigate to="/super-admin/institutions" replace />} />
                   <Route path="institutions" element={<InstitutionsPage />} />
                   <Route path="institutions/new" element={<InstitutionFormPage />} />
                   <Route path="institutions/:institutionId/edit" element={<InstitutionFormPage />} />

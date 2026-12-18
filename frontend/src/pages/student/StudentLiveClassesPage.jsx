@@ -177,7 +177,7 @@ export function StudentLiveClassesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Student Dashboard', to: '/student/dashboard' }, { label: 'Classes, Leave & Reallocation' }]}
+        breadcrumbs={[{ label: 'Dashboard', to: '/student/dashboard' }, { label: 'Classes, Leave & Reallocation' }]}
         title="Live Classes, Attendance & Notes"
         subtitle="Meeting links unlock strictly during your scheduled class window and deactivate after class ends. View Trainer-uploaded Day & Topic materials inside the portal (no download)."
         actions={
@@ -321,13 +321,13 @@ export function StudentLiveClassesPage() {
                   <div>
                     <span className="inline-flex items-center gap-1.5 font-semibold text-[#11156B]">
                       <Video className="h-4 w-4 text-[#4F6BED]" />
-                      {formatDate(cls.scheduled_at, true)} ({cls.duration_minutes}m)
+                      {formatDate(cls.scheduled_at, true, cls.timezone || access.timezone || 'Asia/Kolkata')} ({cls.duration_minutes}m)
                     </span>
                     <p className="text-[11px] text-slate-500 mt-0.5">
                       {canJoin
-                        ? (joinedAt ? `Joined at ${formatDate(joinedAt, true)}` : 'Meeting link is Active — Join Class available')
+                        ? (joinedAt ? `Joined at ${formatDate(joinedAt, true, cls.timezone || access.timezone || 'Asia/Kolkata')}` : 'Meeting link is Active — Join Class available')
                         : (access.state === 'upcoming' || access.state === 'scheduled')
-                        ? (access.activate_at ? `Scheduled — Link activates at ${formatDate(access.activate_at, true)}` : 'Scheduled — Join Class button activates at class start time')
+                        ? (access.activate_at ? `Scheduled — Link activates at ${formatDate(access.activate_at, true, cls.timezone || access.timezone || 'Asia/Kolkata')}` : 'Scheduled — Join Class button activates at class start time')
                         : (access.state === 'expired' || access.state === 'inactive' || cls.status === 'completed')
                         ? 'Inactive — Meeting link deactivated'
                         : `Session ${access.state || cls.status}`}
