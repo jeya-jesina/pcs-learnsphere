@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { ArrowUpRight, Download, GraduationCap, MailWarning, Plus, RefreshCw, Search, Upload } from 'lucide-react';
+import { ArrowUpRight, GraduationCap, MailWarning, Plus, RefreshCw, Search, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
-import * as XLSX from 'xlsx';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { DownloadFormatButton } from '../../components/ui/DownloadFormatButton';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
 import { Input, Select, Textarea } from '../../components/ui/Input';
@@ -16,6 +16,7 @@ import { PageLoader } from '../../components/ui/Skeleton';
 import { Tabs } from '../../components/ui/Tabs';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
+import { downloadTableAsExcel, downloadTableAsPdf } from '../../utils/exportData';
 import { getApiErrorMessage } from '../../utils/formatters';
 
 function getStudentCompanyLabel(s) {
@@ -308,12 +309,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
     }
   };
 
-  const handleDownloadExcel = () => {
-    if (filtered.length === 0) {
-      toast.error('No students available to download.');
-      return;
-    }
-
+  const buildStudentsExportPayload = () => {
     const headers = [
       'S.No',
       'Student ID',
@@ -352,18 +348,6 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
       ];
     });
 
-    const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-    worksheet['!cols'] = headers.map((header, colIdx) => {
-      const maxLen = Math.max(
-        header.length,
-        ...rows.map((row) => String(row[colIdx] ?? '').length)
-      );
-      return { wch: Math.min(Math.max(maxLen + 3, 12), 40) };
-    });
-
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Students');
-
     const scopeName = isSuperAdmin && studentTab !== 'all' ? `${studentTab}_students` : 'all_students';
     const safeScope = scopeName
       .toLowerCase()
@@ -371,7 +355,38 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
       .replace(/^_|_$/g, '') || 'students';
     const dateStr = new Date().toISOString().slice(0, 10);
 
-    XLSX.writeFile(workbook, `students_${safeScope}_${dateStr}.xlsx`);
+    return {
+      headers,
+      rows,
+      filename: `students_${safeScope}_${dateStr}`,
+    };
+  };
+
+  const handleDownloadStudents = (format) => {
+    if (filtered.length === 0) {
+      toast.error('No students available to download.');
+      return;
+    }
+
+    const { headers, rows, filename } = buildStudentsExportPayload();
+    if (format === 'pdf') {
+      downloadTableAsPdf({
+        title: 'Student Management Report',
+        subtitle: isSuperAdmin && studentTab !== 'all' ? `Scope: ${studentTab} students` : 'Scope: All students',
+        headers,
+        rows,
+        filename,
+      });
+      toast.success(`Downloaded ${filtered.length} student${filtered.length === 1 ? '' : 's'} as PDF.`);
+      return;
+    }
+
+    downloadTableAsExcel({
+      headers,
+      rows,
+      sheetName: 'Students',
+      filename,
+    });
     toast.success(`Downloaded ${filtered.length} student${filtered.length === 1 ? '' : 's'} as Excel.`);
   };
 
@@ -391,13 +406,11 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
                 <Upload className="h-4 w-4" /> Bulk Import CSV
               </Button>
             )}
-            <Button
-              variant="outline"
-              onClick={handleDownloadExcel}
+            <DownloadFormatButton
+              onSelectExcel={() => handleDownloadStudents('excel')}
+              onSelectPdf={() => handleDownloadStudents('pdf')}
               disabled={filtered.length === 0}
-            >
-              <Download className="h-4 w-4" /> Download Excel ({filtered.length})
-            </Button>
+            />
             <Button onClick={openCreate}>
               <Plus className="h-4 w-4" /> Add Student
             </Button>

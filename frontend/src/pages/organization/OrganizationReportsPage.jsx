@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { DownloadFormatButton } from '../../components/ui/DownloadFormatButton';
 import { ErrorState } from '../../components/ui/ErrorState';
 import { FilterBar } from '../../components/ui/FilterBar';
 import { PageHeader } from '../../components/ui/PageHeader';
@@ -12,6 +13,7 @@ import { ProgressBar } from '../../components/ui/ProgressBar';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { StatCard } from '../../components/ui/StatCard';
 import api from '../../services/api';
+import { downloadTableAsExcel, downloadTableAsPdf, parseCsvToTable } from '../../utils/exportData';
 import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
@@ -83,17 +85,35 @@ export function OrganizationReportsPage() {
     }
   };
 
-  const exportCsv = async () => {
+  const handleDownloadReport = async (format) => {
     try {
-      const res = await api.get('/organization/reports/export', { responseType: 'blob' });
-      const url = URL.createObjectURL(res.data);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'organization-enrollments-report.csv';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      const res = await api.get('/organization/reports/export', { responseType: 'text' });
+      const { headers, rows } = parseCsvToTable(res.data);
+      if (headers.length === 0) {
+        toast.error('No report data available to download.');
+        return;
+      }
+
+      const filename = 'organization-enrollments-report';
+      if (format === 'pdf') {
+        downloadTableAsPdf({
+          title: 'Organization Enrollments Report',
+          subtitle: 'Student enrollments, batches, progress, and status summary',
+          headers,
+          rows,
+          filename,
+        });
+        toast.success('Downloaded organization report as PDF.');
+        return;
+      }
+
+      downloadTableAsExcel({
+        headers,
+        rows,
+        sheetName: 'Enrollments Report',
+        filename,
+      });
+      toast.success('Downloaded organization report as Excel.');
     } catch (err) {
       toast.error(getApiErrorMessage(err, 'Failed to export report.'));
     }
@@ -150,10 +170,10 @@ export function OrganizationReportsPage() {
                 Customize Certificate (Optional)
               </Button>
             </Link>
-            <Button variant="outline" onClick={exportCsv}>
-              <Download className="h-4 w-4" />
-              Export Enrollments CSV
-            </Button>
+            <DownloadFormatButton
+              onSelectExcel={() => handleDownloadReport('excel')}
+              onSelectPdf={() => handleDownloadReport('pdf')}
+            />
           </div>
         }
       />

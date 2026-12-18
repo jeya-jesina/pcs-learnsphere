@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { MotionConfig } from 'framer-motion';
 import { Toaster } from 'react-hot-toast';
@@ -8,57 +8,55 @@ import { AuthProvider } from './context/AuthContext';
 import { useAuth } from './hooks/useAuth';
 import { DashboardLayout } from './layouts/DashboardLayout';
 import { ProtectedRoute } from './routes/ProtectedRoute';
+import { lazyPage } from './routes/routeLoaders';
 import { getHomePathForUser } from './utils/formatters';
 
-const lazyPage = (importer, name) =>
-  lazy(() => importer().then((m) => ({ default: m[name] })));
+const LoginPage = lazyPage('LoginPage');
+const OrganizationRegisterPage = lazyPage('OrganizationRegisterPage');
+const ForgotPasswordPage = lazyPage('ForgotPasswordPage');
+const SetupPasswordPage = lazyPage('SetupPasswordPage');
+const CertificateVerifyPage = lazyPage('CertificateVerifyPage');
+const ProfilePage = lazyPage('ProfilePage');
 
-const LoginPage = lazyPage(() => import('./pages/auth/LoginPage'), 'LoginPage');
-const OrganizationRegisterPage = lazyPage(() => import('./pages/auth/OrganizationRegisterPage'), 'OrganizationRegisterPage');
-const ForgotPasswordPage = lazyPage(() => import('./pages/auth/ForgotPasswordPage'), 'ForgotPasswordPage');
-const SetupPasswordPage = lazyPage(() => import('./pages/auth/SetupPasswordPage'), 'SetupPasswordPage');
-const CertificateVerifyPage = lazyPage(() => import('./pages/public/CertificateVerifyPage'), 'CertificateVerifyPage');
-const ProfilePage = lazyPage(() => import('./pages/ProfilePage'), 'ProfilePage');
+const SuperAdminDashboard = lazyPage('SuperAdminDashboard');
+const InstitutionsPage = lazyPage('InstitutionsPage');
+const InstitutionFormPage = lazyPage('InstitutionFormPage');
+const ClassUpdatesPage = lazyPage('ClassUpdatesPage');
+const ReallocationRequestsPage = lazyPage('ReallocationRequestsPage');
+const PaymentsReportsPage = lazyPage('PaymentsReportsPage');
+const EmailLogsPage = lazyPage('EmailLogsPage');
+const AuditLogsPage = lazyPage('AuditLogsPage');
 
-const SuperAdminDashboard = lazyPage(() => import('./dashboards/SuperAdminDashboard'), 'SuperAdminDashboard');
-const InstitutionsPage = lazyPage(() => import('./pages/superAdmin/InstitutionsPage'), 'InstitutionsPage');
-const InstitutionFormPage = lazyPage(() => import('./pages/superAdmin/InstitutionFormPage'), 'InstitutionFormPage');
-const ClassUpdatesPage = lazyPage(() => import('./pages/superAdmin/ClassUpdatesPage'), 'ClassUpdatesPage');
-const ReallocationRequestsPage = lazyPage(() => import('./pages/superAdmin/ReallocationRequestsPage'), 'ReallocationRequestsPage');
-const PaymentsReportsPage = lazyPage(() => import('./pages/superAdmin/PaymentsReportsPage'), 'PaymentsReportsPage');
-const EmailLogsPage = lazyPage(() => import('./pages/superAdmin/EmailLogsPage'), 'EmailLogsPage');
-const AuditLogsPage = lazyPage(() => import('./pages/superAdmin/AuditLogsPage'), 'AuditLogsPage');
+const OrganizationDashboard = lazyPage('OrganizationDashboard');
+const OrganizationStudentsPage = lazyPage('OrganizationStudentsPage');
+const OrganizationReportsPage = lazyPage('OrganizationReportsPage');
+const OrganizationCertificateCustomizePage = lazyPage('OrganizationCertificateCustomizePage');
 
-const OrganizationDashboard = lazyPage(() => import('./dashboards/OrganizationDashboard'), 'OrganizationDashboard');
-const OrganizationStudentsPage = lazyPage(() => import('./pages/organization/OrganizationStudentsPage'), 'OrganizationStudentsPage');
-const OrganizationReportsPage = lazyPage(() => import('./pages/organization/OrganizationReportsPage'), 'OrganizationReportsPage');
-const OrganizationCertificateCustomizePage = lazyPage(() => import('./pages/organization/OrganizationCertificateCustomizePage'), 'OrganizationCertificateCustomizePage');
+const TrainersManagementPage = lazyPage('TrainersManagementPage');
+const TrainerFormPage = lazyPage('TrainerFormPage');
+const TrainerDetailsPage = lazyPage('TrainerDetailsPage');
+const StudentsManagementPage = lazyPage('StudentsManagementPage');
+const StudentDetailsPage = lazyPage('StudentDetailsPage');
 
-const TrainersManagementPage = lazyPage(() => import('./pages/shared/TrainersManagementPage'), 'TrainersManagementPage');
-const TrainerFormPage = lazyPage(() => import('./pages/shared/TrainerFormPage'), 'TrainerFormPage');
-const TrainerDetailsPage = lazyPage(() => import('./pages/shared/TrainerDetailsPage'), 'TrainerDetailsPage');
-const StudentsManagementPage = lazyPage(() => import('./pages/shared/StudentsManagementPage'), 'StudentsManagementPage');
-const StudentDetailsPage = lazyPage(() => import('./pages/shared/StudentDetailsPage'), 'StudentDetailsPage');
+const TrainerDashboard = lazyPage('TrainerDashboard');
+const TrainerLiveClassesPage = lazyPage('TrainerLiveClassesPage');
+const TrainerAssignmentsPage = lazyPage('TrainerAssignmentsPage');
+const TrainerQuizzesPage = lazyPage('TrainerQuizzesPage');
+const TrainerAvailabilityPage = lazyPage('TrainerAvailabilityPage');
 
-const TrainerDashboard = lazyPage(() => import('./dashboards/TrainerDashboard'), 'TrainerDashboard');
-const TrainerLiveClassesPage = lazyPage(() => import('./pages/trainer/TrainerLiveClassesPage'), 'TrainerLiveClassesPage');
-const TrainerAssignmentsPage = lazyPage(() => import('./pages/trainer/TrainerAssignmentsPage'), 'TrainerAssignmentsPage');
-const TrainerQuizzesPage = lazyPage(() => import('./pages/trainer/TrainerQuizzesPage'), 'TrainerQuizzesPage');
-const TrainerAvailabilityPage = lazyPage(() => import('./pages/trainer/TrainerAvailabilityPage'), 'TrainerAvailabilityPage');
+const StudentDashboard = lazyPage('StudentDashboard');
+const StudentCoursesPage = lazyPage('StudentCoursesPage');
+const StudentLiveClassesPage = lazyPage('StudentLiveClassesPage');
+const StudentAssessmentsPage = lazyPage('StudentAssessmentsPage');
+const StudentCertificatesPage = lazyPage('StudentCertificatesPage');
 
-const StudentDashboard = lazyPage(() => import('./dashboards/StudentDashboard'), 'StudentDashboard');
-const StudentCoursesPage = lazyPage(() => import('./pages/student/StudentCoursesPage'), 'StudentCoursesPage');
-const StudentLiveClassesPage = lazyPage(() => import('./pages/student/StudentLiveClassesPage'), 'StudentLiveClassesPage');
-const StudentAssessmentsPage = lazyPage(() => import('./pages/student/StudentAssessmentsPage'), 'StudentAssessmentsPage');
-const StudentCertificatesPage = lazyPage(() => import('./pages/student/StudentCertificatesPage'), 'StudentCertificatesPage');
-
-const CourseManagementPage = lazyPage(() => import('./pages/courses/CourseManagementPage'), 'CourseManagementPage');
-const CourseCreatePage = lazyPage(() => import('./pages/courses/CourseCreatePage'), 'CourseCreatePage');
-const CourseDetailPlayerPage = lazyPage(() => import('./pages/courses/CourseDetailPlayerPage'), 'CourseDetailPlayerPage');
-const CategoryCurriculumPage = lazyPage(() => import('./pages/courses/CategoryCurriculumPage'), 'CategoryCurriculumPage');
-const BatchesPage = lazyPage(() => import('./pages/shared/BatchesPage'), 'BatchesPage');
-const BatchDetailsPage = lazyPage(() => import('./pages/shared/BatchDetailsPage'), 'BatchDetailsPage');
-const CourseDiscussionsPage = lazyPage(() => import('./pages/shared/CourseDiscussionsPage'), 'CourseDiscussionsPage');
+const CourseManagementPage = lazyPage('CourseManagementPage');
+const CourseCreatePage = lazyPage('CourseCreatePage');
+const CourseDetailPlayerPage = lazyPage('CourseDetailPlayerPage');
+const CategoryCurriculumPage = lazyPage('CategoryCurriculumPage');
+const BatchesPage = lazyPage('BatchesPage');
+const BatchDetailsPage = lazyPage('BatchDetailsPage');
+const CourseDiscussionsPage = lazyPage('CourseDiscussionsPage');
 
 function RootRedirect() {
   const { user, loading } = useAuth();

@@ -17,6 +17,14 @@ export default defineConfig({
               name: 'motion-vendor',
               test: /node_modules[\\/]framer-motion[\\/]/,
             },
+            {
+              name: 'charts-vendor',
+              test: /node_modules[\\/](recharts|d3-.*)[\\/]/,
+            },
+            {
+              name: 'xlsx-vendor',
+              test: /node_modules[\\/]xlsx[\\/]/,
+            },
           ],
         },
       },
