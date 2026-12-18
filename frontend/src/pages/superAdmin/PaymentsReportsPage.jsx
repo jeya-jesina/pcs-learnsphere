@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Award, BarChart3, Download, Layers } from 'lucide-react';
+import { Award, BarChart3, Layers } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
-import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { DownloadFormatButton } from '../../components/ui/DownloadFormatButton';
 import { ErrorState } from '../../components/ui/ErrorState';
 import { FilterBar } from '../../components/ui/FilterBar';
 import { PageHeader } from '../../components/ui/PageHeader';
@@ -11,6 +11,7 @@ import { PageLoader } from '../../components/ui/Skeleton';
 import { StatCard } from '../../components/ui/StatCard';
 import { Tabs } from '../../components/ui/Tabs';
 import api from '../../services/api';
+import { downloadTableAsExcel, downloadTableAsPdf, parseCsvToTable } from '../../utils/exportData';
 import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
 
@@ -47,17 +48,35 @@ export function PaymentsReportsPage() {
     loadData();
   }, [loadData]);
 
-  const exportCsv = async () => {
+  const handleDownloadReport = async (format) => {
     try {
-      const res = await api.get('/super-admin/reports/export', { responseType: 'blob' });
-      const url = URL.createObjectURL(res.data);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'pcs-learnsphere-platform-report.csv';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      const res = await api.get('/super-admin/reports/export', { responseType: 'text' });
+      const { headers, rows } = parseCsvToTable(res.data);
+      if (headers.length === 0) {
+        toast.error('No report data available to download.');
+        return;
+      }
+
+      const filename = 'pcs-learnsphere-platform-report';
+      if (format === 'pdf') {
+        downloadTableAsPdf({
+          title: 'PCS LearnSphere Platform Report',
+          subtitle: 'Organizations, institutions, students, trainers, batches, and enrollments',
+          headers,
+          rows,
+          filename,
+        });
+        toast.success('Downloaded platform report as PDF.');
+        return;
+      }
+
+      downloadTableAsExcel({
+        headers,
+        rows,
+        sheetName: 'Platform Report',
+        filename,
+      });
+      toast.success('Downloaded platform report as Excel.');
     } catch (err) {
       toast.error(getApiErrorMessage(err, 'Failed to export report.'));
     }
@@ -176,10 +195,10 @@ export function PaymentsReportsPage() {
         title="Platform Learning Analytics & Reports"
         subtitle="Company, institution/internship, batch, attendance, task marks, leave, trainer replacement, certificate, email, and feedback reports."
         actions={
-          <Button variant="outline" onClick={exportCsv}>
-            <Download className="h-4 w-4" />
-            Export CSV Report
-          </Button>
+          <DownloadFormatButton
+            onSelectExcel={() => handleDownloadReport('excel')}
+            onSelectPdf={() => handleDownloadReport('pdf')}
+          />
         }
       />
 
