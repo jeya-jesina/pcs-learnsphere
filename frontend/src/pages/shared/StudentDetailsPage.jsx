@@ -10,6 +10,7 @@ import {
   Edit3,
   GraduationCap,
   Info,
+  KeyRound,
   Layers,
   Mail,
   Phone,
@@ -89,6 +90,7 @@ export function StudentDetailsPage() {
   const [error, setError] = useState(null);
   const [confirmStatusTarget, setConfirmStatusTarget] = useState(null);
   const [statusUpdating, setStatusUpdating] = useState(false);
+  const [resendingCredentials, setResendingCredentials] = useState(false);
 
   const loadDetails = useCallback(async () => {
     setLoading(true);
@@ -126,6 +128,19 @@ export function StudentDetailsPage() {
       toast.error(getApiErrorMessage(err, 'Unable to update student status.'));
     } finally {
       setStatusUpdating(false);
+    }
+  };
+
+  const handleResendCredentials = async () => {
+    if (!data?.user?.id) return;
+    setResendingCredentials(true);
+    try {
+      const res = await api.post(`/organization/users/${data.user.id}/resend-credentials`);
+      toast.success(res.data.message || 'Temporary credentials emailed.');
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to resend credentials.'));
+    } finally {
+      setResendingCredentials(false);
     }
   };
 
@@ -214,6 +229,16 @@ export function StudentDetailsPage() {
         subtitle="View personal, academic, and enrollment details and manage student account status."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {!isSuperAdmin && (
+              <Button
+                variant="outline"
+                loading={resendingCredentials}
+                onClick={handleResendCredentials}
+                title="Reset & email fresh temporary credentials"
+              >
+                <KeyRound className="h-4 w-4" /> Resend Credentials
+              </Button>
+            )}
             <Link
               to={`${basePath}/students/${student.id}/edit`}
               state={{ returnTo: `${basePath}/students/${student.id}` }}

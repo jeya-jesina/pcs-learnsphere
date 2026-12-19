@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowUpRight, Edit3, GraduationCap, KeyRound, MailWarning, Plus, RefreshCw, Search } from 'lucide-react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { ArrowUpRight, GraduationCap, MailWarning, Plus, RefreshCw, Search } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { DownloadFormatButton } from '../../components/ui/DownloadFormatButton';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
 import { Input, Select } from '../../components/ui/Input';
@@ -13,10 +14,12 @@ import { PageHeader } from '../../components/ui/PageHeader';
 import { Pagination } from '../../components/ui/Pagination';
 import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
+import { downloadTableAsExcel, downloadTableAsPdf } from '../../utils/exportData';
 import { getApiErrorMessage } from '../../utils/formatters';
 
 export function OrganizationStudentsPage({ initialMode = 'list' }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const { userId: editRouteUserId } = useParams();
 
   const [students, setStudents] = useState([]);
@@ -29,7 +32,6 @@ export function OrganizationStudentsPage({ initialMode = 'list' }) {
   const [editingStudent, setEditingStudent] = useState(null);
   const [formErrors, setFormErrors] = useState({});
   const [emailAlert, setEmailAlert] = useState(null);
-  const [resendingId, setResendingId] = useState(null);
   const [saving, setSaving] = useState(false);
 
   const emptyForm = {
@@ -102,7 +104,7 @@ export function OrganizationStudentsPage({ initialMode = 'list' }) {
     return students.filter((s) => {
       if (
         q &&
-        !`${s.name} ${s.email} ${s.user_code || ''} ${s.college_name || ''} ${s.degree || ''} ${s.course?.title || ''} ${s.purpose_of_joining || ''}`
+        !`${s.name} ${s.email} ${s.phone || ''} ${s.user_code || ''} ${s.college_name || ''} ${s.degree || ''} ${s.course?.title || ''} ${s.purpose_of_joining || ''}`
           .toLowerCase()
           .includes(q)
       ) {
@@ -118,7 +120,9 @@ export function OrganizationStudentsPage({ initialMode = 'list' }) {
   const closeModal = () => {
     setModalOpen(false);
     setFormErrors({});
-    if (initialMode !== 'list') navigate('/organization/students');
+    if (initialMode !== 'list') {
+      navigate(location.state?.returnTo || '/organization/students');
+    }
   };
 
   const openCreate = () => {
@@ -127,21 +131,6 @@ export function OrganizationStudentsPage({ initialMode = 'list' }) {
     setForm({
       ...emptyForm,
       course_id: courses[0]?.id ? String(courses[0].id) : '',
-    });
-    setModalOpen(true);
-  };
-
-  const openEdit = (s) => {
-    setEditingStudent(s);
-    setFormErrors({});
-    setForm({
-      name: s.name || '',
-      college_name: s.college_name || '',
-      email: s.email || '',
-      phone: s.phone || '',
-      degree: s.degree || '',
-      course_id: String(s.course_id || courses[0]?.id || ''),
-      purpose_of_joining: s.purpose_of_joining || 'Internship',
     });
     setModalOpen(true);
   };
@@ -220,27 +209,65 @@ export function OrganizationStudentsPage({ initialMode = 'list' }) {
     }
   };
 
-  const handleResendCredentials = async (student) => {
-    setResendingId(student.id);
-    try {
-      const { data } = await api.post(`/organization/users/${student.id}/resend-credentials`);
-      toast.success(data.message);
-    } catch (err) {
-      toast.error(getApiErrorMessage(err));
-    } finally {
-      setResendingId(null);
+  const handleDownloadStudents = (format) => {
+    if (filtered.length === 0) {
+      toast.error('No students available to download.');
+      return;
     }
-  };
 
-  const toggleStatus = async (s) => {
-    const nextStatus = s.status === 'active' ? 'inactive' : 'active';
-    try {
-      await api.patch(`/organization/users/${s.id}/status`, { status: nextStatus });
-      toast.success(`Student marked ${nextStatus}.`);
-      loadData();
-    } catch (err) {
-      toast.error(getApiErrorMessage(err));
+    const headers = [
+      'S.No',
+      'Student ID',
+      'Student Name',
+      'Email',
+      'Phone',
+      'College Name',
+      'Degree',
+      'Course',
+      'Purpose of Joining',
+      'Batch',
+      'Status',
+    ];
+
+    const rows = filtered.map((s, index) => {
+      const activeBatch = (s.enrollments || []).find((e) => e.batch)?.batch;
+      return [
+        index + 1,
+        s.user_code || '',
+        s.name || '',
+        s.email || '',
+        s.phone || '',
+        s.college_name || '',
+        s.degree || '',
+        s.course?.title || '',
+        s.purpose_of_joining || '',
+        activeBatch?.name || 'Unassigned',
+        s.status || '',
+      ];
+    });
+
+    const dateStr = new Date().toISOString().slice(0, 10);
+    const filename = `organization_students_${dateStr}`;
+
+    if (format === 'pdf') {
+      downloadTableAsPdf({
+        title: 'Student Management Report',
+        subtitle: 'Organization students list',
+        headers,
+        rows,
+        filename,
+      });
+      toast.success(`Downloaded ${filtered.length} student${filtered.length === 1 ? '' : 's'} as PDF.`);
+      return;
     }
+
+    downloadTableAsExcel({
+      headers,
+      rows,
+      sheetName: 'Students',
+      filename,
+    });
+    toast.success(`Downloaded ${filtered.length} student${filtered.length === 1 ? '' : 's'} as Excel.`);
   };
 
   if (loading) return <PageLoader />;
@@ -249,13 +276,20 @@ export function OrganizationStudentsPage({ initialMode = 'list' }) {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Dashboard', to: '/organization/dashboard' }, { label: 'My Students' }]}
-        title="Organization Student Creation & List"
-        subtitle="Register your organization's students, view their Student IDs, track batch allocation, and resend secure credential setup emails."
+        breadcrumbs={[{ label: 'Dashboard', to: '/organization/dashboard' }, { label: 'Student Management' }]}
+        title="Student Management"
+        subtitle="Create student accounts, track enrollments, and manage Student IDs."
         actions={
-          <Button onClick={openCreate}>
-            <Plus className="h-4 w-4" /> Register Student
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <DownloadFormatButton
+              onSelectExcel={() => handleDownloadStudents('excel')}
+              onSelectPdf={() => handleDownloadStudents('pdf')}
+              disabled={filtered.length === 0}
+            />
+            <Button onClick={openCreate}>
+              <Plus className="h-4 w-4" /> Add Student
+            </Button>
+          </div>
         }
       />
 
@@ -292,21 +326,22 @@ export function OrganizationStudentsPage({ initialMode = 'list' }) {
         </Card>
       )}
 
-      <Card className="p-4">
+      <Card className="p-3 sm:p-4">
         <Input
           icon={Search}
-          placeholder="Search student name, Student ID, email, college, course, or degree..."
+          placeholder="Search student name, Student ID, email, college, or degree..."
           value={search}
           onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+          aria-label="Search students"
         />
       </Card>
 
       {filtered.length === 0 ? (
         <EmptyState
           icon={GraduationCap}
-          title="No organization students yet"
-          description="Create your first student account. A unique Student ID and password setup email will be generated automatically."
-          action={<Button onClick={openCreate}><Plus className="h-4 w-4" /> Register Student</Button>}
+          title="No students found"
+          description="Add students to issue their Student ID and enroll them in training batches."
+          action={<Button onClick={openCreate}><Plus className="h-4 w-4" /> Add Student</Button>}
         />
       ) : (
         <Card className="overflow-hidden">
@@ -314,71 +349,45 @@ export function OrganizationStudentsPage({ initialMode = 'list' }) {
             <table className="w-full text-left text-xs">
               <thead className="bg-[#F6F8FC] text-[#5c638a] border-b border-[#E2E7FB]">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Student ID & Name</th>
-                  <th className="px-4 py-3 font-semibold">College & Degree</th>
-                  <th className="px-4 py-3 font-semibold">Course & Purpose</th>
-                  <th className="px-4 py-3 font-semibold">Contact (Organization Private)</th>
-                  <th className="px-4 py-3 font-semibold">Batch Status</th>
+                  <th className="px-4 py-3 font-semibold">Student & ID</th>
+                  <th className="px-4 py-3 font-semibold">Email</th>
+                  <th className="px-4 py-3 font-semibold">Phone Number</th>
+                  <th className="px-4 py-3 font-semibold">Course</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDF1FE]">
-                {paged.map((s) => {
-                  const activeBatch = (s.enrollments || []).find((e) => e.batch)?.batch;
-                  return (
-                    <tr key={s.id} className="hover:bg-[#F8FAFF]">
-                      <td className="px-4 py-3">
-                        <p className="font-mono text-[11px] font-bold text-[#2638A8]">{s.user_code}</p>
-                        <p className="font-bold text-[#11156B]">{s.name}</p>
-                      </td>
-                      <td className="px-4 py-3">
-                        <p className="font-medium text-[#171A35]">{s.college_name || '—'}</p>
-                        <p className="text-[11px] text-slate-500">{s.degree || '—'}</p>
-                      </td>
-                      <td className="px-4 py-3">
-                        <p className="font-semibold text-[#11156B]">{s.course?.title || '—'}</p>
-                        {s.purpose_of_joining && (
-                          <Badge tone={s.purpose_of_joining === 'Internship' ? 'blue' : s.purpose_of_joining === 'Course' ? 'green' : 'navy'}>{s.purpose_of_joining}</Badge>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <p className="text-slate-700">{s.email}</p>
-                        <p className="text-[11px] text-slate-500">{s.phone || '—'}</p>
-                      </td>
-                      <td className="px-4 py-3">
-                        {activeBatch ? (
-                          <Badge tone="green">{activeBatch.name}</Badge>
-                        ) : (
-                          <Badge tone="amber">Ready for Super Admin Batch</Badge>
-                        )}
-                      </td>
-                      <td className="px-4 py-3"><Badge status={s.status}>{s.status}</Badge></td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                          <Link to={`/organization/students/${s.id}`}>
-                            <Button size="sm" variant="outline"><ArrowUpRight className="h-3.5 w-3.5" /> Details</Button>
-                          </Link>
-                          <Button size="sm" variant="outline" onClick={() => openEdit(s)}>
-                            <Edit3 className="h-3.5 w-3.5" /> Edit
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            loading={resendingId === s.id}
-                            onClick={() => handleResendCredentials(s)}
-                            title="Reset & email fresh temporary credentials"
-                          >
-                            <KeyRound className="h-3.5 w-3.5" /> Resend Credentials
-                          </Button>
-                          <Button size="sm" variant="outline" onClick={() => toggleStatus(s)}>
-                            {s.status === 'active' ? 'Deactivate' : 'Activate'}
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {paged.map((s) => (
+                  <tr key={s.id} className="hover:bg-[#F8FAFF]">
+                    <td className="px-4 py-3.5 whitespace-nowrap">
+                      <p className="font-bold text-[#11156B]">{s.name}</p>
+                      <p className="font-mono text-[11px] text-[#2638A8]">{s.user_code}</p>
+                    </td>
+                    <td className="px-4 py-3.5 text-[#171A35] whitespace-nowrap">
+                      {s.email || '—'}
+                    </td>
+                    <td className="px-4 py-3.5 text-[#171A35] whitespace-nowrap">
+                      {s.phone || '—'}
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <p className="font-medium text-[#171A35]">{s.course?.title || '—'}</p>
+                    </td>
+                    <td className="px-4 py-3.5 whitespace-nowrap">
+                      <Badge status={s.status}>{s.status}</Badge>
+                    </td>
+                    <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                      <Link
+                        to={`/organization/students/${s.id}`}
+                        aria-label={`View details for ${s.name}`}
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#d7defa] bg-white px-2.5 text-xs font-semibold text-[#2638A8] transition-all duration-150 hover:border-[#4F6BED] hover:bg-[#F5F7FF] hover:text-[#11156B] focus:outline-none focus:ring-2 focus:ring-[#4F6BED]/40"
+                      >
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                        <span>View</span>
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>

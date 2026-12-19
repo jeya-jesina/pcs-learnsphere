@@ -140,7 +140,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
       if (isSuperAdmin && studentTab === 'organization' && !isOrgStud) return false;
       if (
         q &&
-        !`${s.name} ${s.email || ''} ${s.user_code || ''} ${s.college_name || ''} ${s.degree || ''} ${s.course?.title || ''} ${s.purpose_of_joining || ''} ${getStudentCompanyLabel(s)} ${getStudentTypeLabel(s)}`
+        !`${s.name} ${s.email || ''} ${s.phone || ''} ${s.user_code || ''} ${s.college_name || ''} ${s.degree || ''} ${s.course?.title || ''} ${s.purpose_of_joining || ''} ${getStudentCompanyLabel(s)} ${getStudentTypeLabel(s)}`
           .toLowerCase()
           .includes(q)
       ) {
@@ -474,6 +474,8 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
                 <thead className="bg-[#F6F8FC] text-[#5c638a] border-b border-[#E2E7FB]">
                   <tr>
                     <th className="px-4 py-3 font-semibold">Student & ID</th>
+                    <th className="px-4 py-3 font-semibold">Email</th>
+                    <th className="px-4 py-3 font-semibold">Phone Number</th>
                     {isSuperAdmin && <th className="px-4 py-3 font-semibold">Institution / college</th>}
                     <th className="px-4 py-3 font-semibold">Course</th>
                     <th className="px-4 py-3 font-semibold">Status</th>
@@ -481,11 +483,19 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EDF1FE]">
-                  {paged.map((s) => (
+                  {paged.map((s) => {
+                    const isOrgStud = isSuperAdmin && s.company?.company_type === 'organization';
+                    return (
                     <tr key={s.id} className="hover:bg-[#F8FAFF]">
-                      <td className="px-4 py-3.5">
+                      <td className="px-4 py-3.5 whitespace-nowrap">
                         <p className="font-bold text-[#11156B]">{s.name}</p>
                         <p className="font-mono text-[11px] text-[#2638A8]">{s.user_code}</p>
+                      </td>
+                      <td className="px-4 py-3.5 text-[#171A35] whitespace-nowrap">
+                        {isOrgStud ? (s.email || <span className="text-slate-400">Not Shared</span>) : (s.email || '—')}
+                      </td>
+                      <td className="px-4 py-3.5 text-[#171A35] whitespace-nowrap">
+                        {isOrgStud ? (s.phone || <span className="text-slate-400">Not Shared</span>) : (s.phone || '—')}
                       </td>
                       {isSuperAdmin && (
                         <td className="px-4 py-3.5 text-slate-700">
@@ -509,7 +519,8 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
                         </Link>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
