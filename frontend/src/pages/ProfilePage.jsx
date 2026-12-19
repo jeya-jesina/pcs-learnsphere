@@ -8,7 +8,7 @@ import { Input } from '../components/ui/Input';
 import { PageHeader } from '../components/ui/PageHeader';
 import { useAuth } from '../hooks/useAuth';
 import api from '../services/api';
-import { getApiErrorMessage } from '../utils/formatters';
+import { getApiErrorMessage, getHomePathForUser } from '../utils/formatters';
 
 const ALLOWED_AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
@@ -304,7 +304,7 @@ function ProfileContent({ user, refreshMe }) {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Dashboard', to: '/' }, { label: 'Account Profile' }]}
+        breadcrumbs={[{ label: 'Dashboard', to: getHomePathForUser(user) }, { label: 'Account Profile' }]}
         title="Account Profile"
         subtitle={
           isSuperAdmin

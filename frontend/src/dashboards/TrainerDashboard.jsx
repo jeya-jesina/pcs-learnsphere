@@ -407,8 +407,10 @@ export function TrainerDashboard() {
                       className="flex items-center justify-between rounded-xl border border-[#EDF1FE] p-3.5 transition hover:border-[#4F6BED] hover:bg-[#F8FAFF]"
                     >
                       <div>
-                        <p className="text-sm font-bold text-[#11156B]">{sub.student?.name}</p>
-                        <p className="text-xs text-slate-500">{sub.assignment?.title}</p>
+                        <p className="text-sm font-bold text-[#11156B]">{sub.assignment?.title || 'Assignment Submission'}</p>
+                        <p className="text-xs text-slate-500">
+                          {sub.submitted_at ? `Submitted ${formatDate(sub.submitted_at, true)}` : 'Awaiting evaluation'}
+                        </p>
                       </div>
                       <Badge status={sub.status}>{sub.status}</Badge>
                     </Link>

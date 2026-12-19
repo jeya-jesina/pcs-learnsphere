@@ -869,7 +869,7 @@ class DashboardController extends Controller
             });
 
         $pendingSubmissions = $applyDateRange(
-            AssignmentSubmission::with(['assignment:id,title,course_id,max_score', 'student:id,user_code,name'])
+            AssignmentSubmission::with(['assignment:id,title,course_id,max_score'])
                 ->whereIn('student_id', Enrollment::whereIn('batch_id', $filteredBatchIds)->pluck('user_id'))
                 ->where('status', 'submitted')
         )
@@ -943,9 +943,8 @@ class DashboardController extends Controller
 
         $allEnrollments = Enrollment::with([
             'course.category:id,name',
-            'course.instructor:id,name',
             'course.company:id,company_name',
-            'batch' => fn ($q) => $q->with(['trainers:id,user_code,name', 'institution:id,name']),
+            'batch' => fn ($q) => $q->with(['institution:id,name']),
         ])
             ->where('user_id', $student->id)
             ->latest('updated_at')
@@ -960,7 +959,6 @@ class DashboardController extends Controller
         $accessibleCourses = $enrolledCourseIds->isNotEmpty()
             ? Course::with([
                 'category:id,name,description',
-                'instructor:id,name',
                 'modules' => fn ($q) => $q->orderBy('sort_order'),
             ])
                 ->withCount(['modules', 'lessons'])
@@ -1043,19 +1041,32 @@ class DashboardController extends Controller
 
         MeetingScheduleService::reconcileIfDue();
 
-        $upcomingClasses = $applyDateRange(
-            LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'trainer:id,name', 'replacementTrainer:id,name'])
+        $rawUpcoming = $applyDateRange(
+            LiveClass::with(['course:id,title,category_id', 'course.category:id,name', 'batch:id,name,batch_code', 'lesson:id,title,day_number'])
                 ->whereIn('batch_id', $enrolledBatchIds)
                 ->where('scheduled_at', '>=', now()->subHours(2))
                 ->orderBy('scheduled_at'),
             'scheduled_at'
         )
+            ->take(15)
+            ->get();
+
+        $seqMap = MeetingScheduleService::resolveBatchSessionSequenceMap($rawUpcoming);
+
+        $upcomingClasses = $rawUpcoming
+            ->reject(fn (LiveClass $lc) => (bool) ($seqMap[(int) $lc->id]['is_moved_tombstone'] ?? false))
             ->take(6)
-            ->get()
-            ->map(function (LiveClass $lc) {
+            ->values()
+            ->map(function (LiveClass $lc) use ($seqMap) {
                 $arr = $lc->toArray();
                 $access = $lc->accessState();
+                $seq = $seqMap[(int) $lc->id] ?? null;
                 $arr['access_state'] = $access;
+                $arr['category_name'] = $seq['category_name'] ?? ($lc->course?->category?->name ?? $lc->course?->title);
+                $arr['current_day_number'] = $seq['sequence_day_number'] ?? null;
+                $arr['current_module_number'] = $seq['module_number'] ?? null;
+                $arr['current_module_title'] = $seq['module_title'] ?? $lc->course?->title;
+                $arr['current_topic_title'] = $seq['topic_title'] ?? $lc->topic_title ?? $lc->title;
                 if (! $access['can_join']) {
                     $arr['meeting_url'] = null;
                 }

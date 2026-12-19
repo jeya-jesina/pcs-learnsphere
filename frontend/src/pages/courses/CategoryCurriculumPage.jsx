@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -30,7 +30,7 @@ import { PageLoader } from '../../components/ui/Skeleton';
 import { Tabs } from '../../components/ui/Tabs';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
-import { getApiErrorMessage } from '../../utils/formatters';
+import { getApiErrorMessage, showApiErrorToast } from '../../utils/formatters';
 
 const EMPTY_LESSON_FORM = {
   title: '',
@@ -79,7 +79,15 @@ export function CategoryCurriculumPage() {
   const [processing, setProcessing] = useState(false);
   const [lessonForm, setLessonForm] = useState(EMPTY_LESSON_FORM);
 
+  const mountedRef = useRef(true);
   const canManage = user?.role === 'super_admin';
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadCategory = useCallback(async () => {
     setError(null);
@@ -89,6 +97,7 @@ export function CategoryCurriculumPage() {
         reqs.push(api.get('/categories'));
       }
       const [res, catsRes] = await Promise.all(reqs);
+      if (!mountedRef.current) return;
       setData(res.data);
       if (catsRes?.data?.categories) {
         setCategories(catsRes.data.categories);
@@ -109,11 +118,11 @@ export function CategoryCurriculumPage() {
         setActiveLesson(null);
       }
     } catch (err) {
-      const msg = getApiErrorMessage(err);
+      if (!mountedRef.current) return;
+      const msg = showApiErrorToast(err);
       setError(msg);
-      toast.error(msg);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   }, [categoryId, canManage]);
 

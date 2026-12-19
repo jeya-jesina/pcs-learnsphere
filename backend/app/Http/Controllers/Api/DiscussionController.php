@@ -84,7 +84,7 @@ class DiscussionController extends Controller
             return [
                 ...$room->toArray(),
                 'category_name' => $room->course?->category?->name,
-                'students_count' => count($participants['students']),
+                'students_count' => ($user->isStudent() || $user->isTrainer()) ? null : count($participants['students']),
                 'participants' => $participants,
                 'unread_count' => $unreadCount,
             ];
@@ -446,7 +446,7 @@ class DiscussionController extends Controller
             $totalVotes = $votes->count();
             $myVote = $votes->firstWhere('user_id', $viewer->id);
 
-            $optionsWithStats = collect($msg->poll_data['options'] ?? [])->map(function ($opt) use ($votes, $totalVotes) {
+            $optionsWithStats = collect($msg->poll_data['options'] ?? [])->map(function ($opt) use ($votes, $totalVotes, $viewer) {
                 $optVotes = $votes->where('option_id', $opt['id']);
                 $count = $optVotes->count();
                 return [
@@ -454,11 +454,13 @@ class DiscussionController extends Controller
                     'text' => $opt['text'],
                     'votes_count' => $count,
                     'percentage' => $totalVotes > 0 ? (int) round(($count / $totalVotes) * 100) : 0,
-                    'voters' => $optVotes->map(fn ($v) => [
-                        'id' => $v->user_id,
-                        'name' => $v->user?->name,
-                        'user_code' => $v->user?->user_code,
-                    ])->values()->all(),
+                    'voters' => ($viewer->isStudent() || $viewer->isTrainer())
+                        ? []
+                        : $optVotes->map(fn ($v) => [
+                            'id' => $v->user_id,
+                            'name' => $v->user?->name,
+                            'user_code' => $v->user?->user_code,
+                        ])->values()->all(),
                 ];
             })->all();
 
@@ -486,6 +488,19 @@ class DiscussionController extends Controller
             return ['students' => [], 'trainers' => [], 'courses' => []];
         }
 
+        $categoryCourses = $batch->course?->category_id
+            ? Course::where('category_id', $batch->course->category_id)->orderBy('id')->get(['id', 'title', 'total_days'])->toArray()
+            : ($batch->course ? [['id' => $batch->course->id, 'title' => $batch->course->title, 'total_days' => $batch->course->total_days]] : []);
+
+        if ($viewer->isStudent() || $viewer->isTrainer()) {
+            return [
+                'category_name' => $batch->course?->category?->name,
+                'courses' => $categoryCourses,
+                'students' => [],
+                'trainers' => [],
+            ];
+        }
+
         $enrollments = Enrollment::with('user:id,name,user_code')
             ->where('batch_id', $batch->id)
             ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
@@ -507,10 +522,6 @@ class DiscussionController extends Controller
             'name' => $t->name,
             'user_code' => $t->user_code,
         ])->values()->all();
-
-        $categoryCourses = $batch->course?->category_id
-            ? Course::where('category_id', $batch->course->category_id)->orderBy('id')->get(['id', 'title', 'total_days'])->toArray()
-            : ($batch->course ? [['id' => $batch->course->id, 'title' => $batch->course->title, 'total_days' => $batch->course->total_days]] : []);
 
         return [
             'category_name' => $batch->course?->category?->name,

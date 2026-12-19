@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -33,7 +33,7 @@ import { Tabs } from '../../components/ui/Tabs';
 import { EditCourseModal } from '../../components/courses/EditCourseModal';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
-import { formatDate, getApiErrorMessage } from '../../utils/formatters';
+import { formatDate, getApiErrorMessage, showApiErrorToast } from '../../utils/formatters';
 
 const EMPTY_LESSON_FORM = {
   title: '',
@@ -57,11 +57,23 @@ export function CourseDetailPlayerPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
 
+  const mountedRef = useRef(true);
   const [course, setCourse] = useState(null);
   const [hasFullAccess, setHasFullAccess] = useState(false);
   const [enrollment, setEnrollment] = useState(null);
   const [activeLesson, setActiveLesson] = useState(null);
   const [viewMode, setViewMode] = useState(searchParams.get('mode') === 'learn' ? 'player' : 'overview');
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setViewMode(searchParams.get('mode') === 'learn' ? 'player' : 'overview');
+  }, [searchParams]);
   const [playerTab, setPlayerTab] = useState('notes');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -95,6 +107,7 @@ export function CourseDetailPlayerPage() {
     setError(null);
     try {
       const res = await api.get(`/courses/${courseId}`);
+      if (!mountedRef.current) return;
       const loadedCourse = res.data.course;
       setCourse(loadedCourse);
       setHasFullAccess(Boolean(res.data.has_full_access));
@@ -118,11 +131,11 @@ export function CourseDetailPlayerPage() {
         setActiveLesson(null);
       }
     } catch (err) {
-      const msg = getApiErrorMessage(err);
+      if (!mountedRef.current) return;
+      const msg = showApiErrorToast(err);
       setError(msg);
-      toast.error(msg);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   }, [courseId]);
 

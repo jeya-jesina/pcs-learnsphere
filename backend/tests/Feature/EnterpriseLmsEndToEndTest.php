@@ -477,14 +477,12 @@ class EnterpriseLmsEndToEndTest extends TestCase
 
         $batchId = $batchRes->json('batch.id');
 
-        // Trainer privacy check: sees ONLY Student Name & User ID (NOT email or phone)
+        // Trainer privacy check: Trainers do NOT receive student lists or co-trainer lists from batch details API
         Sanctum::actingAs($arunTrainer);
         $trBatchDetail = $this->getJson("/api/batches/{$batchId}")->assertOk();
-        $firstEnrollment = collect($trBatchDetail->json('enrollments'))->first();
-        $this->assertNotNull($firstEnrollment['user']['user_code']);
-        $this->assertNotNull($firstEnrollment['user']['name']);
-        $this->assertArrayNotHasKey('email', $firstEnrollment['user']);
-        $this->assertArrayNotHasKey('phone', $firstEnrollment['user']);
+        $trBatchDetail->assertJsonCount(0, 'enrollments')
+            ->assertJsonCount(0, 'student_breakdown')
+            ->assertJsonCount(0, 'batch.trainers');
 
         // ABC Organization can view Batch details, and sees ABC students (tenant-safe isolation check)
         Sanctum::actingAs($abcOrg);
@@ -1612,6 +1610,12 @@ class EnterpriseLmsEndToEndTest extends TestCase
         $this->assertSame(1, $voted['poll']['total_votes']);
         $this->assertSame('opt_1', $voted['poll']['my_vote_option_id']);
 
+        // Students do not receive peer/trainer participant rosters; Super Admin retains full roster visibility
+        $studentRoomMessages = $this->getJson("/api/discussions/{$discussion->id}/messages")->assertOk();
+        $this->assertCount(0, $studentRoomMessages->json('participants.students'));
+        $this->assertCount(0, $studentRoomMessages->json('participants.trainers'));
+
+        Sanctum::actingAs($superAdmin);
         $roomMessages = $this->getJson("/api/discussions/{$discussion->id}/messages")->assertOk();
         $this->assertGreaterThanOrEqual(2, count($roomMessages->json('participants.students')));
     }

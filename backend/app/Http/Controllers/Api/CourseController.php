@@ -262,8 +262,8 @@ class CourseController extends Controller
                 'thumbnail_url' => $course->thumbnail ? url('/api/storage/' . ltrim($course->thumbnail, '/')) : null,
                 'has_full_access' => $hasCategoryAccess,
                 'enrollment' => $enrollment,
-                'instructor' => $course->instructor,
-                'trainers' => $course->trainers,
+                'instructor' => ($user->isStudent() || $user->isTrainer()) ? null : $course->instructor,
+                'trainers' => ($user->isStudent() || $user->isTrainer()) ? [] : $course->trainers,
                 'lessons_count' => $lessons->count(),
                 'completed_lessons_count' => $lessons->where('is_completed', true)->count(),
                 'lessons' => $lessons,
@@ -364,7 +364,7 @@ class CourseController extends Controller
             }
         }
 
-        $formatted = $courses->map(function (Course $course) use ($enrolledMap, $batchCategoryEnrollMap, $offeringMap) {
+        $formatted = $courses->map(function (Course $course) use ($user, $enrolledMap, $batchCategoryEnrollMap, $offeringMap) {
             $enrollment = $enrolledMap[$course->id] ?? ($batchCategoryEnrollMap[$course->category_id] ?? null);
             $offering = $offeringMap[$course->id] ?? null;
             $effectiveFee = $offering && $offering->custom_fee !== null ? $offering->custom_fee : $course->price;
@@ -375,8 +375,15 @@ class CourseController extends Controller
                 ->filter(fn ($t) => $t !== '' && $t !== 'Daily Lesson Plan & Curriculum')
                 ->values();
 
+            $courseArr = $course->toArray();
+            if ($user->isStudent() || $user->isTrainer()) {
+                $courseArr['instructor'] = null;
+                $courseArr['trainers'] = [];
+                unset($courseArr['enrollments_count']);
+            }
+
             return [
-                ...$course->toArray(),
+                ...$courseArr,
                 'module_names' => $moduleTitles->isNotEmpty() ? $moduleTitles->implode(', ') : $course->title,
                 'duration_days' => $this->courseDurationDays($course),
                 'thumbnail_url' => $course->thumbnail ? url('/api/storage/' . ltrim($course->thumbnail, '/')) : null,
@@ -457,9 +464,31 @@ class CourseController extends Controller
                 ->where('course_id', $course->id)
                 ->first();
 
-            $hasFullAccess = $enrollment !== null
+            $hasBatchAccess = $enrollment !== null
                 && in_array($enrollment->status, TenantAccessService::ACTIVE_ENROLLMENT_STATUSES, true)
                 && ! empty($enrollment->batch_id);
+
+            // Resolve active batch enrollment via batch.course_id or sibling course in the same category
+            if (! $hasBatchAccess && TenantAccessService::studentCourseIds($user)->contains($course->id)) {
+                $batchEnrollment = Enrollment::with('batch:id,name,batch_code,schedule_summary')
+                    ->where('user_id', $user->id)
+                    ->whereNotNull('batch_id')
+                    ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+                    ->where(function ($q) use ($course) {
+                        $q->whereHas('batch', fn ($bq) => $bq->where('course_id', $course->id));
+                        if ($course->category_id) {
+                            $q->orWhereHas('course', fn ($cq) => $cq->where('category_id', $course->category_id));
+                        }
+                    })
+                    ->first();
+
+                if ($batchEnrollment) {
+                    $enrollment = $batchEnrollment;
+                    $hasBatchAccess = true;
+                }
+            }
+
+            $hasFullAccess = $hasBatchAccess;
 
             if ($hasFullAccess) {
                 $progressMap = LessonProgress::where('user_id', $user->id)
@@ -575,6 +604,26 @@ class CourseController extends Controller
         $totalLessonsCount = $modules->sum('lessons_count');
         $totalDurationDays = $this->courseDurationDays($course) ?: $totalLessonsCount;
 
+        $visibleBatches = $course->batches;
+        if ($user->isStudent()) {
+            $studentBatchIds = Enrollment::where('user_id', $user->id)
+                ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+                ->whereNotNull('batch_id')
+                ->pluck('batch_id');
+            $visibleBatches = $course->batches
+                ->whereIn('id', $studentBatchIds)
+                ->map(fn ($b) => tap($b, fn ($batchModel) => $batchModel->setRelation('trainers', collect())))
+                ->values();
+        } elseif ($user->isTrainer()) {
+            $trainerBatchIds = TenantAccessService::trainerBatchIds($user);
+            $visibleBatches = $course->batches
+                ->whereIn('id', $trainerBatchIds)
+                ->map(fn ($b) => tap($b, fn ($batchModel) => $batchModel->setRelation('trainers', collect())))
+                ->values();
+        }
+
+        $isRestrictedCohortRole = $user->isStudent() || $user->isTrainer();
+
         return response()->json([
             'course' => [
                 ...$course->only([
@@ -593,9 +642,9 @@ class CourseController extends Controller
                 'offering' => $offering,
                 'company' => $course->company,
                 'category' => $course->category,
-                'instructor' => $course->instructor,
-                'trainers' => $course->trainers,
-                'batches' => $course->batches,
+                'instructor' => $isRestrictedCohortRole ? null : $course->instructor,
+                'trainers' => $isRestrictedCohortRole ? [] : $course->trainers,
+                'batches' => $visibleBatches,
                 'modules' => $modules,
                 'quizzes' => $hasFullAccess ? $course->quizzes : [],
                 'assignments' => $hasFullAccess ? $course->assignments : [],
@@ -1428,6 +1477,9 @@ class CourseController extends Controller
     public function instructors(Request $request): JsonResponse
     {
         $user = $request->user()->load('role');
+        if (! $user->isSuperAdmin()) {
+            return response()->json(['message' => 'Forbidden.'], 403);
+        }
         $categoryId = $request->integer('category_id') ?: null;
         $courseId = $request->integer('course_id') ?: null;
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, BookOpen, Calendar, Layers, Plus, RotateCcw, Search, UserCheck, UserPlus, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -15,7 +15,7 @@ import { PageLoader } from '../../components/ui/Skeleton';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
-import { formatDate, getApiErrorMessage } from '../../utils/formatters';
+import { formatDate, getApiErrorMessage, showApiErrorToast } from '../../utils/formatters';
 import { getActiveTimezone } from '../../utils/timezone';
 
 const WEEK_DAYS = [
@@ -61,6 +61,7 @@ const formatBatchStatus = (status) => {
 export function BatchesPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'super_admin';
+  const canViewRosterSummary = isAdmin || user?.role === 'organization';
   const basePath =
     user?.role === 'super_admin'
       ? '/super-admin'
@@ -85,18 +86,28 @@ export function BatchesPage() {
   const [page, setPage] = useState(1);
   const [saving, setSaving] = useState(false);
 
+  const mountedRef = useRef(true);
   const [form, setForm] = useState(() => buildDefaultForm());
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [batchRes, courseRes] = await Promise.all([
-        api.get('/batches'),
-        api.get('/courses', { params: user?.role === 'organization' ? { catalog: 1 } : {} }),
-      ]);
+      const reqs = [api.get('/batches')];
+      if (user?.role === 'super_admin' || user?.role === 'organization') {
+        reqs.push(api.get('/courses', { params: user?.role === 'organization' ? { catalog: 1 } : {} }));
+      }
+      const [batchRes, courseRes] = await Promise.all(reqs);
+      if (!mountedRef.current) return;
       setBatches(batchRes.data.batches || []);
-      const groups = courseRes.data.category_groups || [];
+      const groups = courseRes?.data?.category_groups || [];
       setCategoryGroups(groups);
       setForm((p) => {
         if (p.category_id && groups.some((g) => String(g.id) === String(p.category_id))) {
@@ -110,11 +121,11 @@ export function BatchesPage() {
         };
       });
     } catch (err) {
-      const msg = getApiErrorMessage(err);
+      if (!mountedRef.current) return;
+      const msg = showApiErrorToast(err);
       setError(msg);
-      toast.error(msg);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   }, [user?.role]);
 
@@ -276,9 +287,13 @@ export function BatchesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Dashboard', to: `${basePath}/dashboard` }, { label: 'Batches' }]}
-        title="Batch Management"
-        subtitle="Manage single-company and cross-company student batches with course-eligible trainers, schedules, chat, and attendance."
+        breadcrumbs={[{ label: 'Dashboard', to: `${basePath}/dashboard` }, { label: user?.role === 'student' ? 'My Batches' : 'Batches' }]}
+        title={user?.role === 'student' ? 'My Batches' : 'Batch Management'}
+        subtitle={
+          user?.role === 'student'
+            ? 'View your assigned batches, class schedules, trainer details, and live session status.'
+            : 'Manage single-company and cross-company student batches with course-eligible trainers, schedules, chat, and attendance.'
+        }
         actions={
           isAdmin && (
             <Button onClick={openCreateModal}>
@@ -361,7 +376,9 @@ export function BatchesPage() {
           title={batches.length === 0 ? 'No batches found' : 'No matching batches'}
           description={
             batches.length === 0
-              ? 'Create a batch to group enrolled students, assign qualified trainers, and unlock live classes and batch chat.'
+              ? user?.role === 'student'
+                ? 'You have not been allocated to a batch yet. Contact your organization or administrator for batch assignment.'
+                : 'Create a batch to group enrolled students, assign qualified trainers, and unlock live classes and batch chat.'
               : 'Try adjusting your search or filter criteria.'
           }
           action={batches.length === 0 && isAdmin && <Button onClick={openCreateModal}><Plus className="h-4 w-4" />Create First Batch</Button>}
@@ -430,27 +447,57 @@ export function BatchesPage() {
                         <Badge tone="blue" className="shrink-0">{typeLabel}</Badge>
                       </div>
 
-                      {/* Trainer, Students & Dates */}
+                      {/* Trainer, Students (Admin/Org) or Schedule & Platform (Student/Trainer) + Dates */}
                       <div className="grid grid-cols-2 gap-2.5 text-xs">
-                        <div className="rounded-xl border border-[#EDF1FE] bg-[#FAFBFD] px-3 py-2.5 min-w-0">
-                          <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                            <UserCheck className="h-3 w-3 text-[#4F6BED] shrink-0" />
-                            <span>Trainer(s)</span>
-                          </p>
-                          <p className="mt-0.5 font-semibold text-[#11156B] truncate" title={trainerNames || 'Unassigned'}>
-                            {trainerNames || 'Unassigned'}
-                          </p>
-                        </div>
+                        {canViewRosterSummary ? (
+                          <>
+                            <div className="rounded-xl border border-[#EDF1FE] bg-[#FAFBFD] px-3 py-2.5 min-w-0">
+                              <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                <UserCheck className="h-3 w-3 text-[#4F6BED] shrink-0" />
+                                <span>Trainer(s)</span>
+                              </p>
+                              <p className="mt-0.5 font-semibold text-[#11156B] truncate" title={trainerNames || 'Unassigned'}>
+                                {trainerNames || 'Unassigned'}
+                              </p>
+                            </div>
 
-                        <div className="rounded-xl border border-[#EDF1FE] bg-[#FAFBFD] px-3 py-2.5 min-w-0">
-                          <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                            <Users className="h-3 w-3 text-[#4F6BED] shrink-0" />
-                            <span>Total Students</span>
-                          </p>
-                          <p className="mt-0.5 font-semibold text-[#11156B]">
-                            {studentCount} {studentCount === 1 ? 'Student' : 'Students'}
-                          </p>
-                        </div>
+                            <div className="rounded-xl border border-[#EDF1FE] bg-[#FAFBFD] px-3 py-2.5 min-w-0">
+                              <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                <Users className="h-3 w-3 text-[#4F6BED] shrink-0" />
+                                <span>Total Students</span>
+                              </p>
+                              <p className="mt-0.5 font-semibold text-[#11156B]">
+                                {studentCount} {studentCount === 1 ? 'Student' : 'Students'}
+                              </p>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="rounded-xl border border-[#EDF1FE] bg-[#FAFBFD] px-3 py-2.5 min-w-0">
+                              <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                <Calendar className="h-3 w-3 text-[#4F6BED] shrink-0" />
+                                <span>Class Days</span>
+                              </p>
+                              <p className="mt-0.5 font-semibold text-[#11156B] truncate">
+                                {Array.isArray(batch.class_days) && batch.class_days.length > 0
+                                  ? batch.class_days.join(', ')
+                                  : 'Scheduled'}
+                              </p>
+                            </div>
+
+                            <div className="rounded-xl border border-[#EDF1FE] bg-[#FAFBFD] px-3 py-2.5 min-w-0">
+                              <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                <BookOpen className="h-3 w-3 text-[#4F6BED] shrink-0" />
+                                <span>Class Time</span>
+                              </p>
+                              <p className="mt-0.5 font-semibold text-[#11156B] truncate">
+                                {batch.start_time && batch.end_time
+                                  ? `${batch.start_time} – ${batch.end_time}`
+                                  : 'See schedule'}
+                              </p>
+                            </div>
+                          </>
+                        )}
 
                         {batch.start_date && (
                           <div className="rounded-xl border border-[#EDF1FE] bg-[#FAFBFD] px-3 py-2.5 min-w-0">
