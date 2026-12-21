@@ -406,6 +406,7 @@ export function OrganizationStudentsPage({ initialMode = 'list' }) {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label="Student Name"
+              placeholder="e.g., Aarav Krishnan"
               value={form.name}
               onChange={(e) => updateField('name', e.target.value)}
               error={formErrors.name}
@@ -413,6 +414,7 @@ export function OrganizationStudentsPage({ initialMode = 'list' }) {
             />
             <Input
               label="College Name"
+              placeholder="e.g., Anna University"
               value={form.college_name}
               onChange={(e) => updateField('college_name', e.target.value)}
               error={formErrors.college_name}
@@ -421,6 +423,7 @@ export function OrganizationStudentsPage({ initialMode = 'list' }) {
             <Input
               label="Email"
               type="email"
+              placeholder="student@college.edu"
               value={form.email}
               onChange={(e) => updateField('email', e.target.value)}
               error={formErrors.email}
@@ -428,19 +431,35 @@ export function OrganizationStudentsPage({ initialMode = 'list' }) {
             />
             <Input
               label="Phone Number"
+              type="tel"
+              placeholder="+91 98400 12345"
               value={form.phone}
               onChange={(e) => updateField('phone', e.target.value)}
               error={formErrors.phone}
               required
             />
-            <Input
-              label="Degree"
-              placeholder="e.g. B.E. CSE / B.Tech IT / MCA"
-              value={form.degree}
-              onChange={(e) => updateField('degree', e.target.value)}
-              error={formErrors.degree}
-              required
-            />
+            <div>
+              <Input
+                label="Degree"
+                list="org-student-degree-options"
+                placeholder="e.g., B.E. CSE / B.Tech IT / MCA"
+                value={form.degree}
+                onChange={(e) => updateField('degree', e.target.value)}
+                error={formErrors.degree}
+                required
+              />
+              <datalist id="org-student-degree-options">
+                <option value="B.E." />
+                <option value="B.Tech" />
+                <option value="B.Sc" />
+                <option value="BCA" />
+                <option value="MCA" />
+                <option value="M.Sc" />
+                <option value="M.E." />
+                <option value="M.Tech" />
+                <option value="MBA" />
+              </datalist>
+            </div>
             <Select
               label="Purpose of Joining"
               value={form.purpose_of_joining}
