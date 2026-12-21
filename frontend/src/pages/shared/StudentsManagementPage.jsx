@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowUpRight, GraduationCap, MailWarning, Plus, RefreshCw, Search, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
@@ -8,7 +8,7 @@ import { Card } from '../../components/ui/Card';
 import { DownloadFormatButton } from '../../components/ui/DownloadFormatButton';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
-import { Input, Select, Textarea } from '../../components/ui/Input';
+import { Input, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Pagination } from '../../components/ui/Pagination';
@@ -36,89 +36,40 @@ function getStudentTypeLabel(s) {
   return s.management_type ? s.management_type.replace(/_/g, ' ') : '';
 }
 
-export function StudentsManagementPage({ initialMode = 'list' }) {
+export function StudentsManagementPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const { userId: editRouteUserId } = useParams();
   const isSuperAdmin = user?.role === 'super_admin';
   const baseApi = isSuperAdmin ? '/super-admin' : '/organization';
   const basePath = isSuperAdmin ? '/super-admin' : '/organization';
 
   const [students, setStudents] = useState([]);
-  const [courses, setCourses] = useState([]);
   const [studentTab, setStudentTab] = useState('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [modalOpen, setModalOpen] = useState(initialMode === 'create' || initialMode === 'edit');
   const [bulkOpen, setBulkOpen] = useState(false);
-  const [bulkCsv, setBulkCsv] = useState('Priya Nair,priya@company.com,+91 98400 12345,Software Engineer');
-  const [editingStudent, setEditingStudent] = useState(null);
-  const [formErrors, setFormErrors] = useState({});
-  const [emailAlert, setEmailAlert] = useState(null);
+  const [bulkCsv, setBulkCsv] = useState('Priya Nair,priya@company.com,9840012345,Software Engineer');
+  const [emailAlert, setEmailAlert] = useState(() => location.state?.emailAlert || null);
   const [resending, setResending] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const emptyForm = {
-    name: '',
-    college_name: '',
-    email: '',
-    phone: '',
-    degree: '',
-    course_id: '',
-    purpose_of_joining: '',
-    job_title: 'Learner',
-  };
-  const [form, setForm] = useState(emptyForm);
-
-  const updateField = (key, value) => {
-    setForm((prev) => ({ ...prev, [key]: value }));
-    if (formErrors[key]) {
-      setFormErrors((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
+  useEffect(() => {
+    if (location.state?.emailAlert) {
+      setEmailAlert(location.state.emailAlert);
+      navigate(location.pathname, { replace: true, state: {} });
     }
-  };
+  }, [location.pathname, location.state, navigate]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await Promise.all([
-        api.get(`${baseApi}/users`, { params: { role: 'student' } }),
-        api.get('/courses'),
-      ]);
-      const list = (res[0].data.users || []).filter((u) => u.role?.name === 'student');
-      const courseList = res[1].data.courses || [];
+      const res = await api.get(`${baseApi}/users`, { params: { role: 'student' } });
+      const list = (res.data.users || []).filter((u) => u.role?.name === 'student');
       setStudents(list);
-      setCourses(courseList);
-      setForm((p) => ({
-        ...p,
-        course_id: !p.course_id && courseList.length ? String(courseList[0].id) : p.course_id,
-      }));
-
-      if (initialMode === 'edit' && editRouteUserId) {
-        const target = list.find((s) => String(s.id) === String(editRouteUserId));
-        if (target) {
-          setEditingStudent(target);
-          setFormErrors({});
-          setForm({
-            name: target.name || '',
-            college_name: target.college_name || '',
-            email: target.email || '',
-            phone: target.phone || '',
-            degree: target.degree || '',
-            course_id: String(target.course_id || courseList[0]?.id || ''),
-            purpose_of_joining: target.purpose_of_joining || '',
-            job_title: target.job_title || 'Learner',
-          });
-          setModalOpen(true);
-        }
-      }
     } catch (err) {
       const msg = getApiErrorMessage(err);
       setError(msg);
@@ -126,7 +77,7 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
     } finally {
       setLoading(false);
     }
-  }, [baseApi, initialMode, editRouteUserId]);
+  }, [baseApi]);
 
   useEffect(() => {
     loadData();
@@ -153,120 +104,8 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
   const pageSize = 10;
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
 
-  const closeModal = () => {
-    setModalOpen(false);
-    setFormErrors({});
-    if (initialMode !== 'list') {
-      navigate(location.state?.returnTo || `${basePath}/students`);
-    }
-  };
-
   const openCreate = () => {
-    setEditingStudent(null);
-    setFormErrors({});
-    setForm({
-      ...emptyForm,
-      course_id: courses[0]?.id ? String(courses[0].id) : '',
-    });
-    setModalOpen(true);
-  };
-
-  const validateForm = () => {
-    const errors = {};
-    const name = form.name.trim();
-    const collegeName = form.college_name.trim();
-    const email = form.email.trim();
-    const phone = form.phone.trim();
-    const degree = form.degree.trim();
-    const digitsOnly = phone.replace(/\D/g, '');
-    const isEditingOrgStudent = Boolean(editingStudent && editingStudent.company?.company_type === 'organization');
-
-    if (!name) errors.name = 'Student name is required.';
-    else if (name.length < 2) errors.name = 'Student name must be at least 2 characters.';
-
-    if (!collegeName) errors.college_name = 'College name is required.';
-    else if (collegeName.length < 2) errors.college_name = 'College name must be at least 2 characters.';
-
-    if (!isEditingOrgStudent) {
-      if (!email) errors.email = 'Email address is required.';
-      else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = 'Please enter a valid email address.';
-
-      if (!phone) errors.phone = 'Phone number is required.';
-      else if (!/^[0-9+\-\s()]+$/.test(phone) || digitsOnly.length < 10 || digitsOnly.length > 15) {
-        errors.phone = 'Please enter a valid phone number (10 to 15 digits).';
-      }
-    }
-
-    if (!degree) errors.degree = 'Degree is required.';
-    if (!form.course_id && !editingStudent) errors.course_id = 'Course selection is required.';
-
-    if (!['Internship', 'Project', 'Course'].includes(form.purpose_of_joining)) {
-      errors.purpose_of_joining = 'Please select a valid purpose of joining.';
-    }
-
-    setFormErrors(errors);
-    return Object.keys(errors).length === 0;
-  };
-
-  const handleSaveStudent = async (e) => {
-    e.preventDefault();
-    if (!validateForm()) return;
-
-    setSaving(true);
-    try {
-      const isEditingOrgStudent = Boolean(editingStudent && editingStudent.company?.company_type === 'organization');
-      const payload = {
-        role: 'student',
-        name: form.name.trim(),
-        college_name: form.college_name.trim(),
-        degree: form.degree.trim(),
-        purpose_of_joining: form.purpose_of_joining,
-        job_title: form.job_title,
-      };
-      if (form.course_id) payload.course_id = Number(form.course_id);
-      if (!isEditingOrgStudent) {
-        payload.email = form.email.trim();
-        payload.phone = form.phone.trim();
-      }
-      if (isSuperAdmin && !editingStudent) {
-        payload.management_type = 'super_admin_managed';
-      }
-
-      if (editingStudent) {
-        const { data } = await api.put(`${baseApi}/users/${editingStudent.id}`, payload);
-        toast.success(data.message);
-      } else {
-        const { data } = await api.post(`${baseApi}/users`, payload);
-        if (data.email_delivery?.sent) {
-          toast.success(data.message);
-          setEmailAlert(null);
-        } else {
-          toast.error(data.message);
-          setEmailAlert({
-            name: data.user?.name,
-            userCode: data.user?.user_code,
-            email: data.user?.email,
-            error: data.email_delivery?.message,
-            emailLogId: data.email_delivery?.email_log?.id,
-          });
-        }
-      }
-
-      closeModal();
-      if (initialMode === 'list') loadData();
-    } catch (err) {
-      const apiErrors = err?.response?.data?.errors;
-      if (apiErrors && typeof apiErrors === 'object') {
-        const mapped = {};
-        Object.entries(apiErrors).forEach(([k, v]) => {
-          if (Array.isArray(v) && v[0]) mapped[k] = v[0];
-        });
-        setFormErrors((prev) => ({ ...prev, ...mapped }));
-      }
-      toast.error(getApiErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
+    navigate(`${basePath}/students/new`);
   };
 
   const handleBulkImport = async (e) => {
@@ -528,118 +367,11 @@ export function StudentsManagementPage({ initialMode = 'list' }) {
           </Card>
         )}
 
-        <Modal
-          open={modalOpen}
-          onClose={closeModal}
-          title={editingStudent ? `Edit Student — ${editingStudent.name}` : 'Add New Student'}
-          subtitle={
-            editingStudent
-              ? `Student ID: ${editingStudent.user_code}`
-              : 'Creates a PCS Super Admin student, auto-generates Student ID, and emails login credentials.'
-          }
-          maxWidth="max-w-lg"
-        >
-          <form onSubmit={handleSaveStudent} noValidate className="space-y-3.5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input
-                label="Student Name"
-                placeholder="e.g., Aarav Krishnan"
-                value={form.name}
-                onChange={(e) => updateField('name', e.target.value)}
-                error={formErrors.name}
-                required
-              />
-              <Input
-                label="College Name"
-                placeholder="e.g., Anna University"
-                value={form.college_name}
-                onChange={(e) => updateField('college_name', e.target.value)}
-                error={formErrors.college_name}
-                required
-              />
-              <Input
-                label="Email Address"
-                type="email"
-                placeholder={editingStudent && editingStudent.company?.company_type === 'organization' ? 'Organization Private' : 'student@college.edu'}
-                value={form.email}
-                onChange={(e) => updateField('email', e.target.value)}
-                error={formErrors.email}
-                disabled={Boolean(editingStudent && editingStudent.company?.company_type === 'organization')}
-                required={!editingStudent || editingStudent.company?.company_type !== 'organization'}
-              />
-              <Input
-                label="Phone Number"
-                type="tel"
-                placeholder={editingStudent && editingStudent.company?.company_type === 'organization' ? 'Organization Private' : '+91 98400 12345'}
-                value={form.phone}
-                onChange={(e) => updateField('phone', e.target.value)}
-                error={formErrors.phone}
-                disabled={Boolean(editingStudent && editingStudent.company?.company_type === 'organization')}
-                required={!editingStudent || editingStudent.company?.company_type !== 'organization'}
-              />
-            <div>
-              <Input
-                label="Degree"
-                list="student-degree-options"
-                placeholder="e.g., B.E. CSE / B.Tech IT / MCA"
-                value={form.degree}
-                onChange={(e) => updateField('degree', e.target.value)}
-                error={formErrors.degree}
-                required
-              />
-              <datalist id="student-degree-options">
-                <option value="B.E." />
-                <option value="B.Tech" />
-                <option value="B.Sc" />
-                <option value="BCA" />
-                <option value="MCA" />
-                <option value="M.Sc" />
-                <option value="M.E." />
-                <option value="M.Tech" />
-                <option value="MBA" />
-              </datalist>
-            </div>
-            <Select
-              label="Purpose of Joining"
-              value={form.purpose_of_joining}
-              onChange={(e) => updateField('purpose_of_joining', e.target.value)}
-              error={formErrors.purpose_of_joining}
-              required
-            >
-              <option value="">Select purpose...</option>
-              <option value="Internship">Internship</option>
-              <option value="Project">Project</option>
-              <option value="Course">Course</option>
-            </Select>
-          </div>
-          <Select
-            label="Course Details"
-            value={form.course_id}
-            onChange={(e) => updateField('course_id', e.target.value)}
-            error={formErrors.course_id}
-            required
-          >
-            <option value="">Select Course...</option>
-            {courses.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.title} {c.course_code ? `(${c.course_code})` : ''}
-              </option>
-            ))}
-          </Select>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={closeModal}>Cancel</Button>
-            <Button type="submit" loading={saving}>
-              {editingStudent ? 'Save Student Changes' : 'Create Student & Email ID'}
-            </Button>
-          </div>
-        </form>
-      </Modal>
-
-      <Modal open={bulkOpen} onClose={() => setBulkOpen(false)} title="Bulk Import Students (CSV)" subtitle="Format: Name, Email, Phone, Title (one per line)">
+      <Modal open={bulkOpen} onClose={() => setBulkOpen(false)} title="Bulk Import Students (CSV)" subtitle="Format: Name, Email, Phone (10 digits), Title (one per line)">
         <form onSubmit={handleBulkImport} className="space-y-4">
-          <Textarea label="Student CSV Lines" rows={6} value={bulkCsv} onChange={(e) => setBulkCsv(e.target.value)} required />
+          <Textarea label="Student CSV Lines" rows={6} placeholder="Priya Nair,priya@company.com,9840012345,Software Engineer" value={bulkCsv} onChange={(e) => setBulkCsv(e.target.value)} required />
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setBulkOpen(false)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={() => setBulkOpen(false)}>Cancel</Button>
             <Button type="submit" loading={saving}>Import Students</Button>
           </div>
         </form>

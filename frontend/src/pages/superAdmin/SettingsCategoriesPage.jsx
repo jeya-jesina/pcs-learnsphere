@@ -116,8 +116,8 @@ export function SettingsCategoriesPage() {
         <Card className="p-6 space-y-4">
           <h2 className="font-display text-base font-bold text-[#11156B]">Course Categories</h2>
           <form onSubmit={addCategory} className="space-y-3 rounded-xl bg-[#F6F8FC] p-4 border border-[#E2E7FB]">
-            <Input label="Category Name" value={newCat.name} onChange={(e) => setNewCat({ ...newCat, name: e.target.value })} required />
-            <Input label="Description" value={newCat.description} onChange={(e) => setNewCat({ ...newCat, description: e.target.value })} />
+            <Input label="Category Name" placeholder="Enter category name" value={newCat.name} onChange={(e) => setNewCat({ ...newCat, name: e.target.value })} required />
+            <Input label="Description" placeholder="Enter category description" value={newCat.description} onChange={(e) => setNewCat({ ...newCat, description: e.target.value })} />
             <Button type="submit" size="sm"><Plus className="h-4 w-4" />Add Category</Button>
           </form>
 
@@ -155,6 +155,7 @@ export function SettingsCategoriesPage() {
               <Input
                 key={item.key}
                 label={item.key.replace(/_/g, ' ').toUpperCase()}
+                placeholder={`Enter ${item.key.replace(/_/g, ' ').toLowerCase()}`}
                 value={item.value || ''}
                 onChange={(e) => {
                   const next = [...settings];

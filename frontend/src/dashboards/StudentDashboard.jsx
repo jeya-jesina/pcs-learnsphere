@@ -667,6 +667,14 @@ export function StudentDashboard() {
                               ? ` · ${cls.current_module_title}`
                               : ''}
                           </p>
+                          {(cls.replacement_trainer?.name || cls.trainer?.name) && (
+                            <p className="mt-0.5 text-[11px] text-slate-600">
+                              Trainer: {(cls.replacement_trainer || cls.trainer).name}
+                              {(cls.replacement_trainer || cls.trainer).user_code
+                                ? ` (${(cls.replacement_trainer || cls.trainer).user_code})`
+                                : ''}
+                            </p>
+                          )}
                           <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#2638A8]">
                             <Video className="h-3.5 w-3.5" />
                             {formatDate(cls.scheduled_at, true, cls.timezone || 'Asia/Kolkata')}

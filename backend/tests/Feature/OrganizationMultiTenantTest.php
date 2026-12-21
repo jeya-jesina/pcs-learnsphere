@@ -71,7 +71,7 @@ class OrganizationMultiTenantTest extends TestCase
             'company_name' => 'Alpha Technical Institution',
             'name' => 'Dr. Arun',
             'contact_email' => 'arun@alphatech.edu',
-            'phone' => '+91 98400 11111',
+            'phone' => '9840011111',
             'gst_number' => '33AABCA1234F1Z5',
         ])->assertCreated()
             ->assertJsonPath('institution.organization_number', 1)
@@ -84,7 +84,7 @@ class OrganizationMultiTenantTest extends TestCase
             'college_name' => 'Beta College of Engineering',
             'contact_person' => 'Prof. Meera',
             'contact_email' => 'meera@betacollege.edu',
-            'phone' => '+91 98400 22222',
+            'phone' => '9840022222',
             'id_proof' => UploadedFile::fake()->create('beta-id.pdf', 80, 'application/pdf'),
         ], ['Accept' => 'application/json'])
             ->assertCreated()
@@ -98,7 +98,7 @@ class OrganizationMultiTenantTest extends TestCase
             'organization_type' => 'Institution',
             'company_email' => 'admin@gammapoly.edu',
             'contact_person' => 'Dr. Suresh',
-            'phone' => '+91 98400 33333',
+            'phone' => '9840033333',
             'address' => 'Madurai, Tamil Nadu',
         ])->assertCreated()
             ->assertJsonPath('company.organization_number', 3)
@@ -120,7 +120,7 @@ class OrganizationMultiTenantTest extends TestCase
             'company_name' => 'Unauthorized Org',
             'company_email' => 'unauth@org.test',
             'contact_person' => 'Fake Admin',
-            'phone' => '+91 98400 44444',
+            'phone' => '9840044444',
             'address' => 'Nowhere',
         ])->assertForbidden();
 
@@ -130,7 +130,7 @@ class OrganizationMultiTenantTest extends TestCase
             'name' => 'Org One Student',
             'college_name' => 'Alpha Technical Institution',
             'email' => 's1@alphatech.edu',
-            'phone' => '+91 98400 55551',
+            'phone' => '9840055551',
             'degree' => 'B.E. CSE',
             'course_id' => $courseId,
             'purpose_of_joining' => 'Internship',
@@ -144,7 +144,7 @@ class OrganizationMultiTenantTest extends TestCase
             'name' => 'Org Two Secret Student',
             'college_name' => 'Beta College of Engineering',
             'email' => 's2@betacollege.edu',
-            'phone' => '+91 98400 55552',
+            'phone' => '9840055552',
             'degree' => 'B.Tech IT',
             'course_id' => $courseId,
             'purpose_of_joining' => 'Project',

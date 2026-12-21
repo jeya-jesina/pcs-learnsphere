@@ -36,6 +36,7 @@ const TrainersManagementPage = lazyPage('TrainersManagementPage');
 const TrainerFormPage = lazyPage('TrainerFormPage');
 const TrainerDetailsPage = lazyPage('TrainerDetailsPage');
 const StudentsManagementPage = lazyPage('StudentsManagementPage');
+const StudentFormPage = lazyPage('StudentFormPage');
 const StudentDetailsPage = lazyPage('StudentDetailsPage');
 
 const TrainerDashboard = lazyPage('TrainerDashboard');
@@ -147,9 +148,9 @@ export default function App() {
                   <Route path="trainers/:userId" element={<TrainerDetailsPage />} />
                   <Route path="trainers/:userId/edit" element={<TrainerFormPage />} />
                   <Route path="students" element={<StudentsManagementPage />} />
-                  <Route path="students/new" element={<StudentsManagementPage initialMode="create" />} />
+                  <Route path="students/new" element={<StudentFormPage />} />
                   <Route path="students/:userId" element={<StudentDetailsPage />} />
-                  <Route path="students/:userId/edit" element={<StudentsManagementPage initialMode="edit" />} />
+                  <Route path="students/:userId/edit" element={<StudentFormPage />} />
                   <Route path="class-updates" element={<ClassUpdatesPage />} />
                   <Route path="reallocation-requests" element={<ReallocationRequestsPage />} />
                   <Route path="courses" element={<CourseManagementPage />} />
@@ -176,9 +177,9 @@ export default function App() {
                 >
                   <Route path="dashboard" element={<OrganizationDashboard />} />
                   <Route path="students" element={<OrganizationStudentsPage />} />
-                  <Route path="students/new" element={<OrganizationStudentsPage initialMode="create" />} />
+                  <Route path="students/new" element={<StudentFormPage />} />
                   <Route path="students/:userId" element={<StudentDetailsPage />} />
-                  <Route path="students/:userId/edit" element={<OrganizationStudentsPage initialMode="edit" />} />
+                  <Route path="students/:userId/edit" element={<StudentFormPage />} />
                   <Route path="courses" element={<CourseManagementPage />} />
                   <Route path="courses/new" element={<CourseCreatePage />} />
                   <Route path="courses/:courseId" element={<CourseDetailPlayerPage />} />

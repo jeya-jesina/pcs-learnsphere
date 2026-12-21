@@ -238,6 +238,7 @@ export function ClassUpdatesPage() {
           <Textarea
             label="Revision Instructions for Trainer"
             rows={3}
+            placeholder="Describe what needs to be updated or clarified"
             value={reviewNotes}
             onChange={(e) => setReviewNotes(e.target.value)}
             required

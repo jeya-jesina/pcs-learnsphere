@@ -57,7 +57,7 @@ class StudentAcademicFieldsTest extends TestCase
             'name' => 'Kavya Subramanian',
             'college_name' => 'SSN College of Engineering',
             'email' => 'kavya.s@abc.gmail.com',
-            'phone' => '+91 98401 23456',
+            'phone' => '9840123456',
             'degree' => 'B.Tech Information Technology',
             'course_id' => $course->id,
             'purpose_of_joining' => 'Internship',
@@ -65,7 +65,7 @@ class StudentAcademicFieldsTest extends TestCase
             ->assertJsonPath('user.name', 'Kavya Subramanian')
             ->assertJsonPath('user.college_name', 'SSN College of Engineering')
             ->assertJsonPath('user.email', 'kavya.s@abc.gmail.com')
-            ->assertJsonPath('user.phone', '+91 98401 23456')
+            ->assertJsonPath('user.phone', '9840123456')
             ->assertJsonPath('user.degree', 'B.Tech Information Technology')
             ->assertJsonPath('user.course_id', $course->id)
             ->assertJsonPath('user.purpose_of_joining', 'Internship')
@@ -83,7 +83,7 @@ class StudentAcademicFieldsTest extends TestCase
             'name' => 'Kavya Subramanian',
             'college_name' => 'SSN College of Engineering',
             'email' => 'kavya.s@abc.gmail.com',
-            'phone' => '+91 98401 23456',
+            'phone' => '9840123456',
             'degree' => 'B.Tech Information Technology',
             'purpose_of_joining' => 'Internship',
         ]);
@@ -106,7 +106,7 @@ class StudentAcademicFieldsTest extends TestCase
             'name' => 'Kavya S.',
             'college_name' => 'MIT Campus, Anna University',
             'email' => 'kavya.s@abc.gmail.com',
-            'phone' => '+91 98401 99999',
+            'phone' => '9840199999',
             'degree' => 'M.E. Software Engineering',
             'course_id' => $course->id,
             'purpose_of_joining' => 'Project',
@@ -134,7 +134,7 @@ class StudentAcademicFieldsTest extends TestCase
             'name' => 'Unauthorized Edit',
             'college_name' => 'Other College',
             'email' => 'kavya.s@abc.gmail.com',
-            'phone' => '+91 98401 99999',
+            'phone' => '9840199999',
             'degree' => 'BCA',
             'course_id' => $course->id,
             'purpose_of_joining' => 'Project',
@@ -166,7 +166,7 @@ class StudentAcademicFieldsTest extends TestCase
             'name' => 'Dinesh Kumar',
             'college_name' => 'Thiagarajar College of Engineering',
             'email' => 'dinesh.k@pcs.gmail.com',
-            'phone' => '+91 97890 11223',
+            'phone' => '9789011223',
             'degree' => 'MCA',
             'course_id' => $course->id,
             'purpose_of_joining' => 'Project',
@@ -183,7 +183,7 @@ class StudentAcademicFieldsTest extends TestCase
             'name' => 'Dinesh Kumar R',
             'college_name' => 'TCE Madurai',
             'email' => 'dinesh.k@pcs.gmail.com',
-            'phone' => '+91 97890 44556',
+            'phone' => '9789044556',
             'degree' => 'M.Sc Data Science',
             'course_id' => $course->id,
             'purpose_of_joining' => 'Course',

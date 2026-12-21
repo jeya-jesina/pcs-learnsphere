@@ -35,7 +35,7 @@ class TrainerAllocationTest extends TestCase
             'role' => 'trainer',
             'name' => 'Vikram Sundar',
             'email' => 'vikram.trainer@pcs.test',
-            'phone' => '+91 98400 22334',
+            'phone' => '9840022334',
             'employment_type' => 'full_time',
             'expertise' => 'Java, Spring Boot',
         ])->assertCreated()

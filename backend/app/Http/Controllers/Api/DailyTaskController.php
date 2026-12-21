@@ -83,11 +83,36 @@ class DailyTaskController extends Controller
                     $task->setRelation('submissions', $filteredSubs);
                 }
 
+                $taskArr = $task->toArray();
+                unset($taskArr['max_marks']);
+                if (! $user->isSuperAdmin()) {
+                    $taskArr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($task->trainer, $user);
+                }
+                if (isset($taskArr['submissions']) && is_array($taskArr['submissions'])) {
+                    $taskArr['submissions'] = array_map(function ($sub) use ($user) {
+                        unset($sub['marks']);
+                        if ($user->isTrainer() && isset($sub['student']) && is_array($sub['student'])) {
+                            $sub['student'] = [
+                                'id' => $sub['student']['id'] ?? null,
+                                'user_code' => $sub['student']['user_code'] ?? null,
+                                'name' => $sub['student']['name'] ?? null,
+                            ];
+                        }
+                        return $sub;
+                    }, $taskArr['submissions']);
+                }
+
+                $mySubmissionArr = null;
+                if ($mySubmission) {
+                    $mySubmissionArr = $mySubmission->toArray();
+                    unset($mySubmissionArr['marks']);
+                }
+
                 return [
-                    ...$task->toArray(),
+                    ...$taskArr,
                     'has_attachment' => (bool) $task->attachment_path,
                     'attachment_url' => $task->attachment_path ? url('/api/daily-tasks/' . $task->id . '/attachment') : null,
-                    'my_submission' => $mySubmission,
+                    'my_submission' => $mySubmissionArr,
                     'effective_status' => $user->isStudent() ? ($mySubmission?->status ?? 'not_started') : $task->status,
                 ];
             })
@@ -111,7 +136,6 @@ class DailyTaskController extends Controller
             'submission_type' => ['required', Rule::in(['text', 'code', 'file', 'link'])],
             'start_date' => ['nullable', 'date'],
             'due_date' => ['nullable', 'date'],
-            'max_marks' => ['nullable', 'integer', 'min:1', 'max:1000'],
             'allow_resubmit' => ['sometimes', 'boolean'],
             'attachment' => ['nullable', 'file', 'extensions:pdf,doc,docx,zip,txt,c,cpp,h,hpp,py,js,ts,html,css,php,java,sql,json,csv,md,png,jpg,jpeg', 'max:15360'],
         ]);
@@ -141,7 +165,6 @@ class DailyTaskController extends Controller
             'submission_type' => $data['submission_type'],
             'start_date' => $data['start_date'] ?? now()->toDateString(),
             'due_date' => $data['due_date'] ?? now()->addDays(2),
-            'max_marks' => $data['max_marks'] ?? 100,
             'allow_resubmit' => $data['allow_resubmit'] ?? true,
             'status' => 'published',
         ]);
@@ -244,28 +267,40 @@ class DailyTaskController extends Controller
         }
 
         $data = $request->validate([
-            'marks' => ['required', 'integer', 'min:0', 'max:' . $task->max_marks],
+            'marks' => ['nullable', 'integer', 'min:0', 'max:' . ($task->max_marks ?: 100)],
             'feedback' => ['nullable', 'string', 'max:1000'],
             'status' => ['sometimes', Rule::in(['graded', 'reviewed', 'completed', 'resubmit'])],
         ]);
 
-        $status = $data['status'] ?? 'completed';
+        $status = $data['status'] ?? 'reviewed';
+        $hasMarks = array_key_exists('marks', $data) && $data['marks'] !== null;
 
-        $submission->update([
-            'marks' => $data['marks'],
+        $updatePayload = [
             'feedback' => $data['feedback'] ?? null,
             'status' => $status,
             'graded_at' => now(),
             'completed_at' => in_array($status, ['graded', 'reviewed', 'completed'], true) ? now() : null,
             'graded_by' => $user->id,
-        ]);
+        ];
+        if ($hasMarks) {
+            $updatePayload['marks'] = $data['marks'];
+        }
 
-        AuditLogService::record('marks.task_graded', "Task '{$task->title}' graded ({$data['marks']}/{$task->max_marks}) for student #{$submission->student_id}.", $user->id, $submission->company_id, DailyTaskSubmission::class, $submission->id, [], $request);
+        $submission->update($updatePayload);
+
+        $auditMessage = $hasMarks
+            ? "Task '{$task->title}' graded ({$data['marks']}/{$task->max_marks}) for student #{$submission->student_id}."
+            : "Task '{$task->title}' reviewed ({$status}) for student #{$submission->student_id}.";
+        AuditLogService::record('marks.task_graded', $auditMessage, $user->id, $submission->company_id, DailyTaskSubmission::class, $submission->id, [], $request);
+
+        $notifyMessage = $hasMarks
+            ? "Your task '{$task->title}' received {$data['marks']}/{$task->max_marks} ({$status})."
+            : "Your task '{$task->title}' has been reviewed ({$status}).";
 
         TenantAccessService::notify(
             $submission->student_id,
             'Daily Task Reviewed',
-            "Your task '{$task->title}' received {$data['marks']}/{$task->max_marks} ({$status}).",
+            $notifyMessage,
             'task_reviewed',
             '/student/assessments',
             $submission->company_id,

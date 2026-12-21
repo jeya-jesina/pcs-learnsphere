@@ -492,11 +492,38 @@ class DiscussionController extends Controller
             ? Course::where('category_id', $batch->course->category_id)->orderBy('id')->get(['id', 'title', 'total_days'])->toArray()
             : ($batch->course ? [['id' => $batch->course->id, 'title' => $batch->course->title, 'total_days' => $batch->course->total_days]] : []);
 
-        if ($viewer->isStudent() || $viewer->isTrainer()) {
+        if ($viewer->isStudent()) {
+            $trainers = $batch->trainers->map(fn ($t) => [
+                'id' => $t->id,
+                'name' => $t->name,
+                'user_code' => $t->user_code,
+            ])->values()->all();
+
             return [
                 'category_name' => $batch->course?->category?->name,
                 'courses' => $categoryCourses,
                 'students' => [],
+                'trainers' => $trainers,
+            ];
+        }
+
+        if ($viewer->isTrainer()) {
+            $enrollments = Enrollment::with('user:id,name,user_code')
+                ->where('batch_id', $batch->id)
+                ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+                ->get()
+                ->unique('user_id');
+
+            $students = $enrollments->map(fn ($en) => [
+                'id' => $en->user?->id,
+                'name' => $en->user?->name,
+                'user_code' => $en->user?->user_code,
+            ])->filter(fn ($s) => ! empty($s['id']))->values()->all();
+
+            return [
+                'category_name' => $batch->course?->category?->name,
+                'courses' => $categoryCourses,
+                'students' => $students,
                 'trainers' => [],
             ];
         }

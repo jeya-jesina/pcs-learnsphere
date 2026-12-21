@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ListTodo, Send } from 'lucide-react';
+import { ListTodo, RotateCcw, Search, Send } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
-import { FilterBar } from '../../components/ui/FilterBar';
-import { Input, Textarea } from '../../components/ui/Input';
+import { Input, Select, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
@@ -107,6 +106,8 @@ export function StudentAssessmentsPage() {
     });
   }, [tasks, courseFilter, statusFilter, search]);
 
+  const hasActiveFilters = Boolean(search.trim() || courseFilter || statusFilter);
+
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadData} />;
 
@@ -119,40 +120,70 @@ export function StudentAssessmentsPage() {
       />
 
       {tasks.length > 0 && (
-        <FilterBar
-          search={search}
-          onSearchChange={setSearch}
-          searchPlaceholder="Search task title, description, or course..."
-          selects={[
-            {
-              key: 'course',
-              value: courseFilter,
-              onChange: setCourseFilter,
-              allLabel: 'All Courses',
-              options: courseOptions,
-            },
-            {
-              key: 'status',
-              value: statusFilter,
-              onChange: setStatusFilter,
-              allLabel: 'All Submission Statuses',
-              options: [
-                { value: 'pending', label: 'Pending' },
-                { value: 'submitted', label: 'Submitted' },
-                { value: 'graded', label: 'Graded' },
-                { value: 'reviewed', label: 'Reviewed' },
-                { value: 'resubmit', label: 'Resubmit Requested' },
-              ],
-            },
-          ]}
-          resultCount={filteredTasks.length}
-          totalCount={tasks.length}
-          onClear={() => {
-            setSearch('');
-            setCourseFilter('');
-            setStatusFilter('');
-          }}
-        />
+        <Card className="p-4 space-y-3">
+          <div className="flex flex-col md:flex-row md:items-center gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 shrink-0">
+              <div className="w-full sm:w-48">
+                <Select
+                  value={courseFilter}
+                  onChange={(e) => setCourseFilter(e.target.value)}
+                  aria-label="All Courses"
+                >
+                  <option value="">All Courses</option>
+                  {courseOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div className="w-full sm:w-52">
+                <Select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  aria-label="All Submission Statuses"
+                >
+                  <option value="">All Submission Statuses</option>
+                  <option value="pending">Pending</option>
+                  <option value="submitted">Submitted</option>
+                  <option value="graded">Graded</option>
+                  <option value="reviewed">Reviewed</option>
+                  <option value="resubmit">Resubmit Requested</option>
+                </Select>
+              </div>
+            </div>
+
+            <div className="w-full md:flex-1 min-w-0">
+              <Input
+                icon={Search}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search task title, description, or course..."
+                aria-label="Search task title, description, or course..."
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span>
+              Showing {filteredTasks.length} of {tasks.length} items
+            </span>
+            {hasActiveFilters && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setSearch('');
+                  setCourseFilter('');
+                  setStatusFilter('');
+                }}
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> Clear Filters
+              </Button>
+            )}
+          </div>
+        </Card>
       )}
 
       {/* Tasks */}
@@ -185,10 +216,7 @@ export function StudentAssessmentsPage() {
                   </div>
                   <p className="text-xs text-slate-600">{t.description}</p>
                   <div className="flex items-center justify-between text-xs text-slate-500 border-t border-[#EDF1FE] pt-3">
-                    <span>Due: {formatDate(t.due_date)} · Max: {t.max_marks}</span>
-                    {sub?.marks !== null && sub?.marks !== undefined && (
-                      <span className="font-bold text-emerald-700">Marks: {sub.marks}/{t.max_marks}</span>
-                    )}
+                    <span>Due: {formatDate(t.due_date)}</span>
                     {(!sub || sub.status === 'resubmit' || t.allow_resubmit) && (
                       <Button size="sm" onClick={() => openTaskModal(t)}>
                         <Send className="h-3.5 w-3.5" />
@@ -207,11 +235,11 @@ export function StudentAssessmentsPage() {
       <Modal open={Boolean(taskModal)} onClose={closeTaskModal} title="Submit Task" subtitle={taskModal?.title}>
         <form onSubmit={submitDailyTask} className="space-y-3.5">
           {taskModal?.instructions && <p className="rounded-xl bg-[#F6F8FC] p-3 text-xs text-slate-600">{taskModal.instructions}</p>}
-          <Textarea label="Written Answer / Notes" rows={3} value={taskForm.submission_text} onChange={(e) => setTaskForm({ ...taskForm, submission_text: e.target.value })} />
+          <Textarea label="Written Answer / Notes" rows={3} placeholder="Enter your answer or notes" value={taskForm.submission_text} onChange={(e) => setTaskForm({ ...taskForm, submission_text: e.target.value })} />
           {(taskModal?.submission_type === 'code' || taskForm.code_snippet) && (
-            <Textarea label="Code Submission" rows={4} value={taskForm.code_snippet} onChange={(e) => setTaskForm({ ...taskForm, code_snippet: e.target.value })} className="font-mono text-xs" />
+            <Textarea label="Code Submission" rows={4} placeholder="Paste your source code here" value={taskForm.code_snippet} onChange={(e) => setTaskForm({ ...taskForm, code_snippet: e.target.value })} className="font-mono text-xs" />
           )}
-          <Input label="Resource / GitHub / Solution Link (Optional)" type="url" value={taskForm.resource_link} onChange={(e) => setTaskForm({ ...taskForm, resource_link: e.target.value })} />
+          <Input label="Resource / GitHub / Solution Link (Optional)" type="url" placeholder="https://github.com/username/repo" value={taskForm.resource_link} onChange={(e) => setTaskForm({ ...taskForm, resource_link: e.target.value })} />
           <div>
             <label className="block text-xs font-medium text-[#171A35] mb-1">Attach File (Optional)</label>
             <div className="flex flex-wrap items-center gap-2">

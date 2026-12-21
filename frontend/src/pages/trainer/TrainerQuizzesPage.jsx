@@ -215,12 +215,12 @@ export function TrainerQuizzesPage() {
           <Select label="Course" value={form.course_id} onChange={(e) => setForm({ ...form, course_id: e.target.value })} required>
             {courses.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
           </Select>
-          <Input label="Quiz Title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required />
+          <Input label="Quiz Title" placeholder="Enter quiz title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required />
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <Input label="Time (mins)" type="number" value={form.time_limit_minutes} onChange={(e) => setForm({ ...form, time_limit_minutes: e.target.value })} required />
-            <Input label="Pass (%)" type="number" value={form.passing_score} onChange={(e) => setForm({ ...form, passing_score: e.target.value })} required />
-            <Input label="Max Attempts" type="number" min="1" value={form.max_attempts} onChange={(e) => setForm({ ...form, max_attempts: e.target.value })} required />
-            <Input label="Negative Mark" type="number" step="0.5" min="0" value={form.negative_marking} onChange={(e) => setForm({ ...form, negative_marking: e.target.value })} />
+            <Input label="Time (mins)" type="number" min="1" placeholder="e.g. 30" value={form.time_limit_minutes} onChange={(e) => setForm({ ...form, time_limit_minutes: e.target.value })} required />
+            <Input label="Pass (%)" type="number" min="1" max="100" placeholder="e.g. 60" value={form.passing_score} onChange={(e) => setForm({ ...form, passing_score: e.target.value })} required />
+            <Input label="Max Attempts" type="number" min="1" placeholder="e.g. 1" value={form.max_attempts} onChange={(e) => setForm({ ...form, max_attempts: e.target.value })} required />
+            <Input label="Negative Mark" type="number" step="0.5" min="0" placeholder="e.g. 0" value={form.negative_marking} onChange={(e) => setForm({ ...form, negative_marking: e.target.value })} />
           </div>
 
           <div className="space-y-3 max-h-[45vh] overflow-y-auto pr-1">
@@ -249,18 +249,19 @@ export function TrainerQuizzesPage() {
                     <option value="long_answer">Long Answer (Manual)</option>
                     <option value="coding">Coding Question (Manual)</option>
                   </Select>
-                  <Input label="Points" type="number" min="1" value={q.points} onChange={(e) => updateQuestion(idx, { points: e.target.value })} />
+                  <Input label="Points" type="number" min="1" placeholder="e.g. 1" value={q.points} onChange={(e) => updateQuestion(idx, { points: e.target.value })} />
                 </div>
-                <Input label="Question Prompt" value={q.question_text} onChange={(e) => updateQuestion(idx, { question_text: e.target.value })} required />
+                <Input label="Question Prompt" placeholder="Enter question text" value={q.question_text} onChange={(e) => updateQuestion(idx, { question_text: e.target.value })} required />
                 {['coding', 'output_prediction'].includes(q.question_type) && (
-                  <Textarea label="Code Snippet (Optional)" rows={2} value={q.code_snippet} onChange={(e) => updateQuestion(idx, { code_snippet: e.target.value })} className="font-mono text-xs" />
+                  <Textarea label="Code Snippet (Optional)" rows={2} placeholder="Paste code snippet (optional)" value={q.code_snippet} onChange={(e) => updateQuestion(idx, { code_snippet: e.target.value })} className="font-mono text-xs" />
                 )}
                 {['mcq', 'multi_select'].includes(q.question_type) && (
-                  <Textarea label="Options (One per line)" rows={3} value={q.options_text} onChange={(e) => updateQuestion(idx, { options_text: e.target.value })} />
+                  <Textarea label="Options (One per line)" rows={3} placeholder="Enter one option per line" value={q.options_text} onChange={(e) => updateQuestion(idx, { options_text: e.target.value })} />
                 )}
                 {!['short_answer', 'long_answer', 'coding'].includes(q.question_type) && (
                   <Input
                     label={q.question_type === 'multi_select' ? 'Correct Options (comma-separated)' : 'Correct Answer'}
+                    placeholder={q.question_type === 'multi_select' ? 'e.g. Option A, Option C' : 'Enter correct answer'}
                     value={q.correct_option}
                     onChange={(e) => updateQuestion(idx, { correct_option: e.target.value })}
                     required
@@ -275,7 +276,7 @@ export function TrainerQuizzesPage() {
               <Plus className="h-3.5 w-3.5" /> Add Another Question
             </Button>
             <div className="flex gap-2">
-              <Button variant="outline" onClick={() => setModalOpen(false)}>Cancel</Button>
+              <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>Cancel</Button>
               <Button type="submit" loading={saving}>Publish Quiz</Button>
             </div>
           </div>

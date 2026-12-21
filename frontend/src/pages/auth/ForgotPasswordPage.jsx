@@ -94,6 +94,7 @@ export function ForgotPasswordPage() {
               label="Registered Email"
               type="email"
               icon={Mail}
+              placeholder="Enter registered email address"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required

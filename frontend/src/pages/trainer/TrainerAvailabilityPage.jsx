@@ -309,7 +309,7 @@ export function TrainerAvailabilityPage() {
               </Select>
               <Input label="From Date" type="date" value={leaveForm.from_date} onChange={(e) => setLeaveForm({ ...leaveForm, from_date: e.target.value })} required />
               <Input label="To Date" type="date" value={leaveForm.to_date} onChange={(e) => setLeaveForm({ ...leaveForm, to_date: e.target.value })} required />
-              <Textarea label="Reason" rows={2} value={leaveForm.reason} onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })} required />
+              <Textarea label="Reason" rows={2} placeholder="Enter reason for leave request" value={leaveForm.reason} onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })} required />
               <Button type="submit" loading={saving} className="w-full"><Plus className="h-4 w-4" /> Submit Leave Request</Button>
             </form>
           </Card>
@@ -350,7 +350,7 @@ export function TrainerAvailabilityPage() {
                 <Input label="Start Time" type="time" value={form.start_time} onChange={(e) => setForm({ ...form, start_time: e.target.value })} />
                 <Input label="End Time" type="time" value={form.end_time} onChange={(e) => setForm({ ...form, end_time: e.target.value })} />
               </div>
-              <Textarea label="Notes" rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+              <Textarea label="Notes" rows={2} placeholder="Add availability notes (optional)" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
               <Button type="submit" loading={saving} className="w-full"><Plus className="h-4 w-4" />Save Availability</Button>
             </form>
           </Card>

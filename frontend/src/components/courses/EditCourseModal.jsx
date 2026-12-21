@@ -351,6 +351,7 @@ export function EditCourseModal({ open, courseId, onClose, onSaved }) {
                 <div className="sm:col-span-2">
                   <Input
                     label="Course Name"
+                    placeholder="Enter course name"
                     value={courseTitle}
                     onChange={(e) => {
                       clearErrorKeys('courseTitle');
@@ -438,6 +439,7 @@ export function EditCourseModal({ open, courseId, onClose, onSaved }) {
                 <div className="space-y-3">
                   <Input
                     label="Module Name"
+                    placeholder="Enter module name"
                     value={activeModule.title}
                     onChange={(e) => updateModuleField(activeModule.uid, 'title', e.target.value)}
                     error={errors[`module_${activeModule.uid}_title`]}
@@ -446,6 +448,7 @@ export function EditCourseModal({ open, courseId, onClose, onSaved }) {
                   <Textarea
                     label="Module Description"
                     rows={2}
+                    placeholder="Enter module description"
                     value={activeModule.description}
                     onChange={(e) => updateModuleField(activeModule.uid, 'description', e.target.value)}
                     error={errors[`module_${activeModule.uid}_description`]}
@@ -502,6 +505,7 @@ export function EditCourseModal({ open, courseId, onClose, onSaved }) {
                                 label="Day #"
                                 type="number"
                                 min="1"
+                                placeholder="e.g. 1"
                                 value={row.day_number}
                                 onChange={(e) =>
                                   handleUpdateLessonRow(activeModule.uid, row.uid, 'day_number', e.target.value)
@@ -513,6 +517,7 @@ export function EditCourseModal({ open, courseId, onClose, onSaved }) {
                             <div className="sm:col-span-4">
                               <Input
                                 label="Lesson Topic / Title"
+                                placeholder="Enter lesson title"
                                 value={row.topic}
                                 onChange={(e) =>
                                   handleUpdateLessonRow(activeModule.uid, row.uid, 'topic', e.target.value)
@@ -525,6 +530,7 @@ export function EditCourseModal({ open, courseId, onClose, onSaved }) {
                               <Textarea
                                 label="Lesson Description"
                                 rows={1}
+                                placeholder="Enter lesson description"
                                 className="min-h-[42px] resize-y"
                                 value={row.notes_content}
                                 onChange={(e) =>
@@ -539,6 +545,7 @@ export function EditCourseModal({ open, courseId, onClose, onSaved }) {
                                 label="Mins"
                                 type="number"
                                 min="1"
+                                placeholder="e.g. 60"
                                 value={row.duration_minutes}
                                 onChange={(e) =>
                                   handleUpdateLessonRow(activeModule.uid, row.uid, 'duration_minutes', e.target.value)

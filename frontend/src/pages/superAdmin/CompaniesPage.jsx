@@ -15,6 +15,13 @@ import { PageLoader } from '../../components/ui/Skeleton';
 import { Tabs } from '../../components/ui/Tabs';
 import api from '../../services/api';
 import { formatDate, getApiErrorMessage } from '../../utils/formatters';
+import {
+  PHONE_INPUT_ATTRS,
+  extractApiFieldErrors,
+  sanitizePhoneInput,
+  validateEmail,
+  validateIndianPhone,
+} from '../../utils/validation';
 
 export function CompaniesPage() {
   const [tab, setTab] = useState('applications');
@@ -42,6 +49,7 @@ export function CompaniesPage() {
     phone: '',
     address: '',
   });
+  const [formErrors, setFormErrors] = useState({});
 
   const loadCompanies = useCallback(async () => {
     setLoading(true);
@@ -98,12 +106,25 @@ export function CompaniesPage() {
 
   const handleCreateOrganization = async (e) => {
     e.preventDefault();
+    const nextErrors = {};
+    if (!form.company_name.trim()) nextErrors.company_name = 'Organization name is required.';
+    const emailErr = validateEmail(form.company_email, { required: true });
+    if (emailErr) nextErrors.company_email = emailErr;
+    if (!form.contact_person.trim()) nextErrors.contact_person = 'Contact person name is required.';
+    const phoneErr = validateIndianPhone(form.phone, { required: true });
+    if (phoneErr) nextErrors.phone = phoneErr;
+    if (!form.address.trim()) nextErrors.address = 'Address is required.';
+    if (Object.keys(nextErrors).length > 0) {
+      setFormErrors(nextErrors);
+      return;
+    }
+    setFormErrors({});
     setSaving(true);
     try {
       const fd = new FormData();
       Object.entries(form).forEach(([k, v]) => {
         if (v !== '' && v !== null) {
-          fd.append(k, v);
+          fd.append(k, typeof v === 'string' ? v.trim() : v);
         }
       });
       const { data } = await api.post('/super-admin/organizations', fd);
@@ -125,8 +146,11 @@ export function CompaniesPage() {
       }
       setCreateOpen(false);
       setForm({ company_name: '', organization_type: 'Institution', company_email: '', contact_person: '', phone: '', address: '' });
+      setFormErrors({});
       loadCompanies();
     } catch (err) {
+      const mapped = extractApiFieldErrors(err);
+      if (Object.keys(mapped).length > 0) setFormErrors((prev) => ({ ...prev, ...mapped }));
       toast.error(getApiErrorMessage(err));
     } finally {
       setSaving(false);
@@ -428,10 +452,10 @@ export function CompaniesPage() {
         </Card>
       )}
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create Organization" subtitle="Directly provisions an active organization, assigns sequential Organization number, and emails setup credentials." maxWidth="max-w-xl">
-        <form onSubmit={handleCreateOrganization} className="space-y-3.5">
+      <Modal open={createOpen} onClose={() => { setCreateOpen(false); setFormErrors({}); }} title="Create Organization" subtitle="Directly provisions an active organization, assigns sequential Organization number, and emails setup credentials." maxWidth="max-w-xl">
+        <form onSubmit={handleCreateOrganization} noValidate className="space-y-3.5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input label="Organization Name" value={form.company_name} onChange={(e) => setForm({ ...form, company_name: e.target.value })} required />
+            <Input label="Organization Name" placeholder="Enter organization name" value={form.company_name} onChange={(e) => { setForm({ ...form, company_name: e.target.value }); if (formErrors.company_name) setFormErrors((p) => ({ ...p, company_name: '' })); }} error={formErrors.company_name} required />
             <Select label="Organization Type" value={form.organization_type} onChange={(e) => setForm({ ...form, organization_type: e.target.value })} required>
               <option value="Institution">Institution</option>
               <option value="College Management">College Management</option>
@@ -441,13 +465,25 @@ export function CompaniesPage() {
               <option value="Training Partner">Training Partner</option>
               <option value="Other">Other</option>
             </Select>
-            <Input label="Admin Email" type="email" value={form.company_email} onChange={(e) => setForm({ ...form, company_email: e.target.value })} required />
-            <Input label="Contact Person" value={form.contact_person} onChange={(e) => setForm({ ...form, contact_person: e.target.value })} required />
-            <Input label="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} required />
+            <Input label="Admin Email" type="email" placeholder="Enter email address" value={form.company_email} onChange={(e) => { setForm({ ...form, company_email: e.target.value }); if (formErrors.company_email) setFormErrors((p) => ({ ...p, company_email: '' })); }} error={formErrors.company_email} required />
+            <Input label="Contact Person" placeholder="Enter contact person name" value={form.contact_person} onChange={(e) => { setForm({ ...form, contact_person: e.target.value }); if (formErrors.contact_person) setFormErrors((p) => ({ ...p, contact_person: '' })); }} error={formErrors.contact_person} required />
+            <Input
+              label="Phone"
+              {...PHONE_INPUT_ATTRS}
+              value={form.phone}
+              onChange={(e) => {
+                const { value, error } = sanitizePhoneInput(e.target.value);
+                setForm({ ...form, phone: value });
+                setFormErrors((p) => ({ ...p, phone: error }));
+              }}
+              onBlur={() => setFormErrors((p) => ({ ...p, phone: validateIndianPhone(form.phone, { required: true }) }))}
+              error={formErrors.phone}
+              required
+            />
           </div>
-          <Textarea label="Address" rows={2} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} required />
+          <Textarea label="Address" rows={2} placeholder="Enter complete address" value={form.address} onChange={(e) => { setForm({ ...form, address: e.target.value }); if (formErrors.address) setFormErrors((p) => ({ ...p, address: '' })); }} error={formErrors.address} required />
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={() => { setCreateOpen(false); setFormErrors({}); }}>Cancel</Button>
             <Button type="submit" loading={saving}>Create, Activate & Email</Button>
           </div>
         </form>

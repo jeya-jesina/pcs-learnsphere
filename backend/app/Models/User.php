@@ -65,7 +65,7 @@ class User extends Authenticatable
         $coursePresence = ($required && $requireCourse) ? 'required' : 'nullable';
 
         return [
-            'phone' => [$presence, 'string', 'max:40', 'regex:/^(?=(?:.*\d){10,15})[0-9+\-\s()]+$/'],
+            'phone' => [$presence, 'string', new \App\Rules\IndianPhoneRule()],
             'college_name' => [$presence, 'string', 'max:255'],
             'degree' => [$presence, 'string', 'max:120'],
             'purpose_of_joining' => [$presence, \Illuminate\Validation\Rule::in(self::PURPOSES_OF_JOINING)],
@@ -82,7 +82,6 @@ class User extends Authenticatable
     {
         return [
             'phone.required' => 'Phone number is required.',
-            'phone.regex' => 'Please enter a valid phone number containing 10 to 15 digits.',
             'college_name.required' => 'College name is required.',
             'degree.required' => 'Degree is required.',
             'purpose_of_joining.required' => 'Purpose of joining is required.',

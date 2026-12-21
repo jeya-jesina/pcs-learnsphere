@@ -12,6 +12,14 @@ import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { getApiErrorMessage } from '../../utils/formatters';
 import { TRAINER_DOCUMENT_FIELDS } from '../../utils/trainerDocuments';
+import {
+  PHONE_INPUT_ATTRS,
+  extractApiFieldErrors,
+  normalizeStoredIndianPhone,
+  sanitizePhoneInput,
+  validateEmail,
+  validateIndianPhone,
+} from '../../utils/validation';
 
 const EMPTY_FORM = {
   name: '',
@@ -38,6 +46,7 @@ export function TrainerFormPage() {
 
   const [existingTrainer, setExistingTrainer] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [formErrors, setFormErrors] = useState({});
   const [loading, setLoading] = useState(isEdit);
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -58,7 +67,7 @@ export function TrainerFormPage() {
         setForm({
           name: target.name || '',
           email: target.email || '',
-          phone: target.phone || '',
+          phone: normalizeStoredIndianPhone(target.phone || ''),
           employment_type: target.employment_type || 'full_time',
           expertise: target.expertise || '',
           resume: null,
@@ -91,7 +100,7 @@ export function TrainerFormPage() {
         setForm({
           name: target.name || '',
           email: target.email || '',
-          phone: target.phone || '',
+          phone: normalizeStoredIndianPhone(target.phone || ''),
           employment_type: target.employment_type || 'full_time',
           expertise: target.expertise || '',
           resume: null,
@@ -116,15 +125,26 @@ export function TrainerFormPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const nextErrors = {};
+    if (!form.name.trim()) nextErrors.name = 'Full name is required.';
+    const emailErr = validateEmail(form.email, { required: true });
+    if (emailErr) nextErrors.email = emailErr;
+    const phoneErr = validateIndianPhone(form.phone, { required: false });
+    if (phoneErr) nextErrors.phone = phoneErr;
+    if (Object.keys(nextErrors).length > 0) {
+      setFormErrors(nextErrors);
+      return;
+    }
+    setFormErrors({});
     setSaving(true);
     try {
       const fd = new FormData();
       fd.append('role', 'trainer');
-      fd.append('name', form.name);
-      fd.append('email', form.email);
-      if (form.phone) fd.append('phone', form.phone);
+      fd.append('name', form.name.trim());
+      fd.append('email', form.email.trim());
+      if (form.phone.trim()) fd.append('phone', form.phone.trim());
       fd.append('employment_type', form.employment_type);
-      if (form.expertise) fd.append('expertise', form.expertise);
+      if (form.expertise) fd.append('expertise', form.expertise.trim());
       for (const doc of TRAINER_DOCUMENT_FIELDS) {
         if (form[doc.key]) fd.append(doc.key, form[doc.key]);
       }
@@ -140,6 +160,8 @@ export function TrainerFormPage() {
       toast.success(data.message);
       navigate(`${basePath}/trainers`);
     } catch (err) {
+      const mapped = extractApiFieldErrors(err);
+      if (Object.keys(mapped).length > 0) setFormErrors((prev) => ({ ...prev, ...mapped }));
       toast.error(getApiErrorMessage(err));
     } finally {
       setSaving(false);
@@ -172,7 +194,7 @@ export function TrainerFormPage() {
         }
       />
 
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <form onSubmit={handleSubmit} noValidate className="space-y-6">
         <Card className="p-6 space-y-5">
           <div>
             <h2 className="font-display text-base font-bold text-[#11156B]">Trainer Details</h2>
@@ -184,21 +206,38 @@ export function TrainerFormPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <Input
               label="Full Name"
+              placeholder="Enter full name"
               value={form.name}
-              onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
+              onChange={(e) => {
+                setForm((prev) => ({ ...prev, name: e.target.value }));
+                if (formErrors.name) setFormErrors((p) => ({ ...p, name: '' }));
+              }}
+              error={formErrors.name}
               required
             />
             <Input
               label="Email Address"
               type="email"
+              placeholder="Enter email address"
               value={form.email}
-              onChange={(e) => setForm((prev) => ({ ...prev, email: e.target.value }))}
+              onChange={(e) => {
+                setForm((prev) => ({ ...prev, email: e.target.value }));
+                if (formErrors.email) setFormErrors((p) => ({ ...p, email: '' }));
+              }}
+              error={formErrors.email}
               required
             />
             <Input
               label="Phone"
+              {...PHONE_INPUT_ATTRS}
               value={form.phone}
-              onChange={(e) => setForm((prev) => ({ ...prev, phone: e.target.value }))}
+              onChange={(e) => {
+                const { value, error } = sanitizePhoneInput(e.target.value);
+                setForm((prev) => ({ ...prev, phone: value }));
+                setFormErrors((p) => ({ ...p, phone: error }));
+              }}
+              onBlur={() => setFormErrors((p) => ({ ...p, phone: validateIndianPhone(form.phone, { required: false }) }))}
+              error={formErrors.phone}
             />
             <Select
               label="Employment Type"

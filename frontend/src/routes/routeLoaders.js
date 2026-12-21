@@ -27,6 +27,7 @@ export const PAGE_IMPORTERS = {
   TrainerFormPage: () => import('../pages/shared/TrainerFormPage'),
   TrainerDetailsPage: () => import('../pages/shared/TrainerDetailsPage'),
   StudentsManagementPage: () => import('../pages/shared/StudentsManagementPage'),
+  StudentFormPage: () => import('../pages/shared/StudentFormPage'),
   StudentDetailsPage: () => import('../pages/shared/StudentDetailsPage'),
 
   TrainerDashboard: () => import('../dashboards/TrainerDashboard'),

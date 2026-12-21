@@ -11,6 +11,13 @@ import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
 import { getApiErrorMessage } from '../../utils/formatters';
 import { getInstitutionRegistration, REGISTRATION_TYPES } from '../../utils/institutionHelpers';
+import {
+  PHONE_INPUT_ATTRS,
+  extractApiFieldErrors,
+  normalizeStoredIndianPhone,
+  sanitizePhoneInput,
+  validateIndianPhone,
+} from '../../utils/validation';
 
 const INITIAL_FORM = {
   institution_type: 'institution',
@@ -57,61 +64,8 @@ function validateEmail(value) {
   return '';
 }
 
-function normalizeIndianPhone(value) {
-  const trimmed = String(value ?? '').trim();
-  const withoutCountryCode = trimmed.startsWith('+91') ? trimmed.slice(3) : trimmed;
-  return withoutCountryCode.replace(/[\s-]/g, '');
-}
-
-function limitIndianPhoneDigits(value) {
-  const raw = String(value ?? '');
-  const leadingSpacesMatch = raw.match(/^\s*/);
-  const leadingSpaces = leadingSpacesMatch ? leadingSpacesMatch[0] : '';
-  const rest = raw.slice(leadingSpaces.length);
-
-  const hasCountryCode = rest.startsWith('+91');
-  const prefix = hasCountryCode ? '+91' : '';
-  const mobilePart = hasCountryCode ? rest.slice(3) : rest;
-
-  let digitCount = 0;
-  let limitedMobile = '';
-  for (const ch of mobilePart) {
-    if (/\d/.test(ch)) {
-      if (digitCount >= 10) continue;
-      digitCount += 1;
-    }
-    limitedMobile += ch;
-  }
-
-  return `${leadingSpaces}${prefix}${limitedMobile}`;
-}
-
 function validatePhone(value) {
-  const trimmed = String(value ?? '').trim();
-  if (!trimmed) {
-    return 'Phone number is required.';
-  }
-
-  if (/[^0-9+\s-]/.test(trimmed)) {
-    return 'Phone number can only contain digits, spaces, hyphens, and an optional +91 prefix.';
-  }
-
-  if (trimmed.includes('+')) {
-    if (!trimmed.startsWith('+91') || trimmed.slice(3).includes('+')) {
-      return 'Only Indian mobile numbers with an optional +91 prefix are supported.';
-    }
-  }
-
-  const normalized = normalizeIndianPhone(trimmed);
-  if (normalized.length !== 10) {
-    return 'Phone number must contain exactly 10 mobile digits.';
-  }
-
-  if (!/^[6-9]\d{9}$/.test(normalized)) {
-    return 'Indian mobile number must start with 6, 7, 8, or 9.';
-  }
-
-  return '';
+  return validateIndianPhone(value, { required: true });
 }
 
 function findInstitutionById(data, institutionId) {
@@ -126,7 +80,7 @@ function buildEditForm(item) {
     company_name: item.company_name || '',
     name: item.name || '',
     contact_email: item.contact_email || '',
-    phone: item.phone || '',
+    phone: normalizeStoredIndianPhone(item.phone || ''),
     registration_type: reg.type,
     gst_number: item.gst_number || '',
     pan_number: item.pan_number || '',
@@ -227,9 +181,9 @@ export function InstitutionFormPage() {
   };
 
   const handlePhoneChange = (e) => {
-    const nextPhone = limitIndianPhoneDigits(e.target.value);
+    const { value: nextPhone, error } = sanitizePhoneInput(e.target.value);
     setForm((prev) => ({ ...prev, phone: nextPhone }));
-    setPhoneError(validatePhone(nextPhone));
+    setPhoneError(error);
   };
 
   const handlePhoneBlur = () => {
@@ -314,6 +268,9 @@ export function InstitutionFormPage() {
         });
       }
     } catch (err) {
+      const apiErrors = extractApiFieldErrors(err);
+      if (apiErrors.contact_email) setEmailError(apiErrors.contact_email);
+      if (apiErrors.phone) setPhoneError(apiErrors.phone);
       toast.error(getApiErrorMessage(err));
     } finally {
       setSaving(false);
@@ -345,10 +302,7 @@ export function InstitutionFormPage() {
 
   const phoneFieldProps = {
     label: 'Phone Number',
-    type: 'tel',
-    inputMode: 'tel',
-    autoComplete: 'tel',
-    placeholder: isCollege ? '+91 94430 55667' : '+91 98400 12345',
+    ...PHONE_INPUT_ATTRS,
     value: form.phone,
     onChange: handlePhoneChange,
     onBlur: handlePhoneBlur,

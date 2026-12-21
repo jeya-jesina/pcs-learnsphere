@@ -16,6 +16,7 @@ use App\Models\EmailLog;
 use App\Models\QuizAttempt;
 use App\Models\Role;
 use App\Models\User;
+use App\Rules\IndianPhoneRule;
 use App\Services\AuditLogService;
 use App\Services\CertificateService;
 use App\Services\CodeGeneratorService;
@@ -65,7 +66,7 @@ class OrganizationController extends Controller
         $data = $request->validate([
             'company_name' => ['required', 'string', 'max:255'],
             'contact_person' => ['required', 'string', 'max:255'],
-            'phone' => ['required', 'string', 'max:40'],
+            'phone' => ['required', 'string', new IndianPhoneRule()],
             'address' => ['required', 'string', 'max:500'],
             'state' => ['nullable', 'string', 'max:100'],
             'district' => ['nullable', 'string', 'max:100'],
@@ -127,7 +128,18 @@ class OrganizationController extends Controller
             ->where('company_id', $companyId)
             ->when($role, fn ($q) => $q->whereHas('role', fn ($r) => $r->where('name', $role)))
             ->latest()
-            ->get();
+            ->get()
+            ->map(function (User $member) {
+                if ($member->role?->name === Role::TRAINER) {
+                    return [
+                        'id' => $member->id,
+                        'user_code' => $member->user_code,
+                        'name' => $member->name,
+                        'role' => $member->role?->toArray(),
+                    ];
+                }
+                return $member->toArray();
+            });
 
         return response()->json(['users' => $users]);
     }
@@ -554,10 +566,15 @@ class OrganizationController extends Controller
 
     public function userDetails(Request $request, User $user): JsonResponse
     {
-        $orgAdmin = $request->user();
+        $orgAdmin = $request->user()->load('role');
         $user->load('role');
         if ((int) $user->company_id !== (int) $orgAdmin->company_id || $user->role?->name === Role::SUPER_ADMIN) {
             return response()->json(['message' => 'Forbidden: user belongs to another organization.'], 403);
+        }
+        if ($user->role?->name === Role::TRAINER) {
+            return response()->json([
+                'user' => TenantAccessService::sanitizeTrainerForViewer($user, $orgAdmin),
+            ]);
         }
 
         return app(SuperAdminController::class)->userDetails($request, $user);
@@ -605,7 +622,7 @@ class OrganizationController extends Controller
             'members.*.role' => ['sometimes', Rule::in([Role::STUDENT])],
             'members.*.name' => ['required', 'string', 'max:255'],
             'members.*.email' => ['required', 'email', 'max:255'],
-            'members.*.phone' => ['required', 'string', 'max:40'],
+            'members.*.phone' => ['required', 'string', new IndianPhoneRule()],
             'members.*.college_name' => ['nullable', 'string', 'max:255'],
             'members.*.degree' => ['nullable', 'string', 'max:120'],
             'members.*.purpose_of_joining' => ['nullable', Rule::in(User::PURPOSES_OF_JOINING)],

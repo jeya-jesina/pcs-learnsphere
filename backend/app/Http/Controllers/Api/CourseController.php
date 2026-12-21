@@ -71,11 +71,13 @@ class CourseController extends Controller
 
     public static function buildCategoryCurriculumData(CourseCategory $category, User $user, ?Batch $batch = null): array
     {
+        $trainerSelect = $user->isSuperAdmin() ? 'id,user_code,name,email,expertise,company_id' : 'id,user_code,name';
+        $instructorSelect = $user->isSuperAdmin() ? 'id,user_code,name,email,expertise' : 'id,user_code,name';
         $coursesQuery = $category->courses()
             ->with([
                 'company:id,company_name,company_type',
-                'instructor:id,name,email,expertise',
-                'trainers:id,name,email,expertise,company_id',
+                'instructor:' . $instructorSelect,
+                'trainers:' . $trainerSelect,
                 'lessons' => fn ($q) => $q
                     ->orderByRaw('COALESCE(day_number, sort_order, id) ASC')
                     ->orderBy('sort_order')
@@ -262,8 +264,8 @@ class CourseController extends Controller
                 'thumbnail_url' => $course->thumbnail ? url('/api/storage/' . ltrim($course->thumbnail, '/')) : null,
                 'has_full_access' => $hasCategoryAccess,
                 'enrollment' => $enrollment,
-                'instructor' => ($user->isStudent() || $user->isTrainer()) ? null : $course->instructor,
-                'trainers' => ($user->isStudent() || $user->isTrainer()) ? [] : $course->trainers,
+                'instructor' => $user->isTrainer() ? null : TenantAccessService::sanitizeTrainerForViewer($course->instructor, $user),
+                'trainers' => $user->isTrainer() ? [] : TenantAccessService::sanitizeTrainerList($course->trainers, $user),
                 'lessons_count' => $lessons->count(),
                 'completed_lessons_count' => $lessons->where('is_completed', true)->count(),
                 'lessons' => $lessons,
@@ -293,11 +295,13 @@ class CourseController extends Controller
         $categoryId = $request->integer('category_id') ?: null;
         $companyId = $request->integer('company_id') ?: null;
 
+        $trainerSelect = $user->isSuperAdmin() ? 'id,user_code,name,email,expertise,company_id' : 'id,user_code,name';
+        $instructorSelect = $user->isSuperAdmin() ? 'id,user_code,name,email,expertise' : 'id,user_code,name';
         $query = Course::with([
             'company:id,company_name,company_type',
             'category:id,name',
-            'instructor:id,name,email,expertise',
-            'trainers:id,name,email,expertise,company_id',
+            'instructor:' . $instructorSelect,
+            'trainers:' . $trainerSelect,
             'modules' => fn ($q) => $q->withCount('lessons')->orderBy('sort_order'),
         ])->withCount(['modules', 'lessons', 'enrollments', 'batches']);
 
@@ -376,10 +380,17 @@ class CourseController extends Controller
                 ->values();
 
             $courseArr = $course->toArray();
-            if ($user->isStudent() || $user->isTrainer()) {
+            if ($user->isTrainer()) {
                 $courseArr['instructor'] = null;
                 $courseArr['trainers'] = [];
                 unset($courseArr['enrollments_count']);
+            } elseif ($user->isStudent()) {
+                $courseArr['instructor'] = TenantAccessService::sanitizeTrainerForViewer($course->instructor, $user);
+                $courseArr['trainers'] = TenantAccessService::sanitizeTrainerList($course->trainers, $user);
+                unset($courseArr['enrollments_count']);
+            } elseif ($user->isOrganization()) {
+                $courseArr['instructor'] = TenantAccessService::sanitizeTrainerForViewer($course->instructor, $user);
+                $courseArr['trainers'] = TenantAccessService::sanitizeTrainerList($course->trainers, $user);
             }
 
             return [
@@ -437,11 +448,14 @@ class CourseController extends Controller
             return response()->json(['message' => 'Forbidden: you do not have access to this course.'], 403);
         }
 
+        $trainerSelect = $user->isSuperAdmin() ? 'id,user_code,name,email,expertise,company_id' : 'id,user_code,name';
+        $instructorSelect = $user->isSuperAdmin() ? 'id,user_code,name,email,expertise' : 'id,user_code,name';
+        $batchTrainerSelect = $user->isSuperAdmin() ? 'id,user_code,name,email' : 'id,user_code,name';
         $course->load([
             'company:id,company_name,company_type',
             'category:id,name,description',
-            'instructor:id,name,email,expertise',
-            'trainers:id,name,email,expertise,company_id',
+            'instructor:' . $instructorSelect,
+            'trainers:' . $trainerSelect,
             'modules' => fn ($q) => $q->orderBy('sort_order')->orderBy('id'),
             'modules.lessons' => fn ($q) => $q
                 ->orderByRaw('COALESCE(day_number, sort_order, id) ASC')
@@ -451,7 +465,7 @@ class CourseController extends Controller
             'assignments',
             'liveClasses',
             'dailyTasks',
-            'batches' => fn ($q) => $q->with('trainers:id,name,email'),
+            'batches' => fn ($q) => $q->with('trainers:' . $batchTrainerSelect),
         ]);
 
         $enrollment = null;
@@ -612,7 +626,24 @@ class CourseController extends Controller
                 ->pluck('batch_id');
             $visibleBatches = $course->batches
                 ->whereIn('id', $studentBatchIds)
-                ->map(fn ($b) => tap($b, fn ($batchModel) => $batchModel->setRelation('trainers', collect())))
+                ->map(function ($b) use ($user) {
+                    $arr = $b->toArray();
+                    $arr['trainers'] = TenantAccessService::sanitizeTrainerList($b->trainers, $user);
+                    return $arr;
+                })
+                ->values();
+        } elseif ($user->isOrganization()) {
+            $orgBatchIds = Batch::where(fn ($q) => $q
+                ->where('owner_company_id', $user->company_id)
+                ->orWhereHas('participatingCompanies', fn ($sub) => $sub->where('companies.id', $user->company_id)))
+                ->pluck('id');
+            $visibleBatches = $course->batches
+                ->whereIn('id', $orgBatchIds)
+                ->map(function ($b) use ($user) {
+                    $arr = $b->toArray();
+                    $arr['trainers'] = TenantAccessService::sanitizeTrainerList($b->trainers, $user);
+                    return $arr;
+                })
                 ->values();
         } elseif ($user->isTrainer()) {
             $trainerBatchIds = TenantAccessService::trainerBatchIds($user);
@@ -621,8 +652,6 @@ class CourseController extends Controller
                 ->map(fn ($b) => tap($b, fn ($batchModel) => $batchModel->setRelation('trainers', collect())))
                 ->values();
         }
-
-        $isRestrictedCohortRole = $user->isStudent() || $user->isTrainer();
 
         return response()->json([
             'course' => [
@@ -642,8 +671,8 @@ class CourseController extends Controller
                 'offering' => $offering,
                 'company' => $course->company,
                 'category' => $course->category,
-                'instructor' => $isRestrictedCohortRole ? null : $course->instructor,
-                'trainers' => $isRestrictedCohortRole ? [] : $course->trainers,
+                'instructor' => $user->isTrainer() ? null : TenantAccessService::sanitizeTrainerForViewer($course->instructor, $user),
+                'trainers' => $user->isTrainer() ? [] : TenantAccessService::sanitizeTrainerList($course->trainers, $user),
                 'batches' => $visibleBatches,
                 'modules' => $modules,
                 'quizzes' => $hasFullAccess ? $course->quizzes : [],
