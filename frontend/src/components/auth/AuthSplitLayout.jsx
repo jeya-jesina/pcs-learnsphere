@@ -20,7 +20,7 @@ const HIGHLIGHTS = [
   },
 ];
 
-export function AuthSplitLayout({ children, headline, subheadline }) {
+export function AuthSplitLayout({ children, headline, subheadline, maxWidthClass = 'max-w-[440px]' }) {
   const reduced = useReducedMotion();
 
   return (
@@ -87,7 +87,7 @@ export function AuthSplitLayout({ children, headline, subheadline }) {
 
       {/* Right Login / Auth Form Section (50% on Desktop) */}
       <main className="flex min-h-screen items-center justify-center bg-white lg:bg-[#F5F7FC] px-4 py-8 sm:px-8 lg:px-12">
-        <div className="w-full max-w-[440px] space-y-6">
+        <div className={`w-full ${maxWidthClass} space-y-6`}>
           {/* Compact Mobile Logo Header */}
           <div className="flex flex-col items-center text-center lg:hidden">
             <div className="inline-flex items-center rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 shadow-xs">
