@@ -97,10 +97,7 @@ class MeetingScheduleService
         }
 
         $firstLesson = $batch->course_id
-            ? Lesson::where('course_id', $batch->course_id)
-                ->orderByRaw('COALESCE(day_number, sort_order, id) ASC')
-                ->orderBy('sort_order')
-                ->first()
+            ? (self::buildOrderedCurriculumForBatch($batch)['items']->first()['lesson'] ?? null)
             : null;
 
         $hasAnySession = LiveClass::where('batch_id', $batch->id)->exists();
@@ -216,8 +213,9 @@ class MeetingScheduleService
         }
 
         self::cancelObsoleteBatchSessions($batch, $classDays, $batchStartLocal, $batchEndLocal, $holidays, $tz);
+        self::assignMissingLessonsForBatch($batch);
 
-        return $synced;
+        return array_values(array_map(fn (LiveClass $s) => $s->fresh() ?? $s, $synced));
     }
 
     /**
@@ -1200,6 +1198,204 @@ class MeetingScheduleService
     }
 
     /**
+     * Build the ordered curriculum sequence (modules -> lessons, category courses -> lessons, or single course lessons)
+     * for a Batch. Single source of truth used by both schedule lesson mapping and day-sequence resolution.
+     *
+     * @return array{category_name: string, category_courses: \Illuminate\Support\Collection, items: \Illuminate\Support\Collection}
+     */
+    public static function buildOrderedCurriculumForBatch(Batch $batch): array
+    {
+        $batch->loadMissing([
+            'course.category:id,name',
+            'course.modules' => fn ($q) => $q->orderBy('sort_order')->orderBy('id'),
+            'course.modules.lessons' => fn ($q) => $q
+                ->orderByRaw('COALESCE(day_number, sort_order, id) ASC')
+                ->orderBy('sort_order')
+                ->orderBy('id'),
+        ]);
+
+        $course = $batch->course;
+        if (! $course) {
+            return [
+                'category_name' => 'Batch',
+                'category_courses' => collect(),
+                'items' => collect(),
+            ];
+        }
+
+        $courseModules = $course->modules ?? collect();
+        $hasNamedModules = $courseModules->count() > 1
+            || ($courseModules->count() === 1 && $courseModules->first()->title !== 'Daily Lesson Plan & Curriculum');
+
+        $orderedCurriculum = collect();
+        $categoryCourses = collect();
+
+        if ($hasNamedModules) {
+            foreach ($courseModules->values() as $modIdx => $mod) {
+                foreach ($mod->lessons as $lessonItem) {
+                    $orderedCurriculum->push([
+                        'module_number' => $modIdx + 1,
+                        'module_title' => $mod->title,
+                        'lesson' => $lessonItem,
+                    ]);
+                }
+            }
+        } elseif ($course->category_id) {
+            $categoryCourses = Course::with([
+                'lessons' => fn ($q) => $q
+                    ->orderByRaw('COALESCE(day_number, sort_order, id) ASC')
+                    ->orderBy('sort_order')
+                    ->orderBy('id'),
+            ])
+                ->where('category_id', $course->category_id)
+                ->orderBy('id')
+                ->get();
+
+            foreach ($categoryCourses->values() as $catIdx => $catCourse) {
+                foreach ($catCourse->lessons as $lessonItem) {
+                    $orderedCurriculum->push([
+                        'module_number' => $catIdx + 1,
+                        'module_title' => $catCourse->title,
+                        'lesson' => $lessonItem,
+                    ]);
+                }
+            }
+        } else {
+            $lessons = Lesson::where('course_id', $course->id)
+                ->orderByRaw('COALESCE(day_number, sort_order, id) ASC')
+                ->orderBy('sort_order')
+                ->orderBy('id')
+                ->get();
+            foreach ($lessons as $lessonItem) {
+                $orderedCurriculum->push([
+                    'module_number' => null,
+                    'module_title' => $course->title,
+                    'lesson' => $lessonItem,
+                ]);
+            }
+        }
+
+        return [
+            'category_name' => $course->category?->name ?? $course->title,
+            'category_courses' => $categoryCourses->map(fn ($c) => ['id' => $c->id, 'title' => $c->title, 'total_days' => $c->total_days])->values(),
+            'items' => $orderedCurriculum->values(),
+        ];
+    }
+
+    /**
+     * Persistently attach sequential curriculum lessons to active batch sessions whose lesson_id is still null.
+     * Never overwrites an existing lesson_id (so rescheduled, override, and completed sessions preserve their lesson identity).
+     * Never assigns the same lesson to two active/completed sessions in the same batch.
+     *
+     * @return int Number of sessions updated with a lesson_id.
+     */
+    public static function assignMissingLessonsForBatch(Batch $batch): int
+    {
+        if (! $batch->course_id) {
+            return 0;
+        }
+
+        $curriculum = self::buildOrderedCurriculumForBatch($batch);
+        $currItems = $curriculum['items'];
+        if ($currItems->isEmpty()) {
+            return 0;
+        }
+
+        $courseLabel = $curriculum['category_name'];
+        $sessions = LiveClass::where('batch_id', $batch->id)->get();
+        if ($sessions->isEmpty()) {
+            return 0;
+        }
+
+        $movedIds = [];
+        $moveLogs = ScheduleChangeLog::where('batch_id', $batch->id)
+            ->whereNotNull('metadata')
+            ->get(['metadata']);
+        foreach ($moveLogs as $log) {
+            $movedId = $log->metadata['moved_from_live_class_id'] ?? null;
+            if ($movedId) {
+                $movedIds[(int) $movedId] = true;
+            }
+        }
+
+        $isMovedTombstone = function (LiveClass $session) use ($movedIds): bool {
+            if ($session->status !== 'cancelled') {
+                return false;
+            }
+            if (isset($movedIds[(int) $session->id])) {
+                return true;
+            }
+            return is_string($session->cancellation_reason)
+                && preg_match('/Rescheduled to \d{4}-\d{2}-\d{2}/i', $session->cancellation_reason) === 1;
+        };
+
+        $activeSessions = $sessions
+            ->filter(fn (LiveClass $s) => ! in_array($s->status, ['cancelled', 'holiday'], true) && ! $isMovedTombstone($s))
+            ->sortBy(function (LiveClass $s) {
+                $origTs = ($s->original_scheduled_at ?? $s->scheduled_at)?->timestamp ?? PHP_INT_MAX;
+                $schedTs = $s->scheduled_at?->timestamp ?? PHP_INT_MAX;
+                return sprintf('%015d-%015d-%010d', $origTs, $schedTs, (int) $s->id);
+            })
+            ->values();
+
+        // Preserve every lesson already linked to an active/completed session so we never create duplicates.
+        $usedLessonIds = $activeSessions
+            ->pluck('lesson_id')
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->flip()
+            ->all();
+
+        $nextLessonIdx = 0;
+        $updated = 0;
+
+        foreach ($activeSessions as $seqIdx => $session) {
+            if ($session->lesson_id) {
+                continue;
+            }
+
+            $assignedLesson = null;
+            while ($nextLessonIdx < $currItems->count()) {
+                $candidate = $currItems->get($nextLessonIdx)['lesson'] ?? null;
+                $nextLessonIdx++;
+                if ($candidate && ! isset($usedLessonIds[(int) $candidate->id])) {
+                    $assignedLesson = $candidate;
+                    break;
+                }
+            }
+
+            if (! $assignedLesson) {
+                break;
+            }
+
+            $seqDay = $seqIdx + 1;
+            $updates = [
+                'lesson_id' => $assignedLesson->id,
+                'topic_title' => $session->topic_title ?: $assignedLesson->title,
+            ];
+
+            // Only replace generic auto-scheduled date placeholders; never overwrite custom/rescheduled titles.
+            $genericTitlePrefix = "{$courseLabel} — {$batch->name} (";
+            if (
+                ! $session->is_one_day_override
+                && ! $session->is_special_class
+                && ! in_array($session->status, ['completed', 'live'], true)
+                && is_string($session->title)
+                && str_starts_with($session->title, $genericTitlePrefix)
+            ) {
+                $updates['title'] = "{$courseLabel} — Day {$seqDay}: {$assignedLesson->title}";
+            }
+
+            $session->update($updates);
+            $usedLessonIds[(int) $assignedLesson->id] = true;
+            $updated++;
+        }
+
+        return $updated;
+    }
+
+    /**
      * Resolve stable curriculum Day sequence, module/lesson mapping, and moved-tombstone flags for LiveClasses.
      *
      * @param  iterable<int, LiveClass>  $liveClasses
@@ -1254,64 +1450,13 @@ class MeetingScheduleService
                 continue;
             }
 
-            $courseModules = $course->modules ?? collect();
-            $hasNamedModules = $courseModules->count() > 1
-                || ($courseModules->count() === 1 && $courseModules->first()->title !== 'Daily Lesson Plan & Curriculum');
-
-            $orderedCurriculum = collect();
-            $categoryCourses = collect();
-
-            if ($hasNamedModules) {
-                foreach ($courseModules->values() as $modIdx => $mod) {
-                    foreach ($mod->lessons as $lessonItem) {
-                        $orderedCurriculum->push([
-                            'module_number' => $modIdx + 1,
-                            'module_title' => $mod->title,
-                            'lesson' => $lessonItem,
-                        ]);
-                    }
-                }
-            } elseif ($course->category_id) {
-                $categoryCourses = Course::with([
-                    'lessons' => fn ($q) => $q
-                        ->orderByRaw('COALESCE(day_number, sort_order, id) ASC')
-                        ->orderBy('sort_order')
-                        ->orderBy('id'),
-                ])
-                    ->where('category_id', $course->category_id)
-                    ->orderBy('id')
-                    ->get();
-
-                foreach ($categoryCourses->values() as $catIdx => $catCourse) {
-                    foreach ($catCourse->lessons as $lessonItem) {
-                        $orderedCurriculum->push([
-                            'module_number' => $catIdx + 1,
-                            'module_title' => $catCourse->title,
-                            'lesson' => $lessonItem,
-                        ]);
-                    }
-                }
-            } else {
-                $lessons = Lesson::where('course_id', $course->id)
-                    ->orderByRaw('COALESCE(day_number, sort_order, id) ASC')
-                    ->orderBy('sort_order')
-                    ->orderBy('id')
-                    ->get();
-                foreach ($lessons as $lessonItem) {
-                    $orderedCurriculum->push([
-                        'module_number' => null,
-                        'module_title' => $course->title,
-                        'lesson' => $lessonItem,
-                    ]);
-                }
-            }
-
+            $built = self::buildOrderedCurriculumForBatch($batch);
             $curriculumByBatch[(int) $bid] = [
                 'batch' => $batch,
                 'course' => $course,
-                'category_name' => $course->category?->name ?? $course->title,
-                'category_courses' => $categoryCourses->map(fn ($c) => ['id' => $c->id, 'title' => $c->title, 'total_days' => $c->total_days])->values(),
-                'items' => $orderedCurriculum->values(),
+                'category_name' => $built['category_name'],
+                'category_courses' => $built['category_courses'],
+                'items' => $built['items'],
             ];
 
             $batchSessions = $allBatchSessionsByBatch->get($bid, collect());

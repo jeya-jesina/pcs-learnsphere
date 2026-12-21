@@ -38,17 +38,21 @@ class CertificateService
             'min_attendance_percent' => 0,
         ];
 
-        $totalMandatoryLessons = Lesson::where('course_id', $course->id)
+        $mandatoryLessonIds = Lesson::where('course_id', $course->id)
             ->where('is_mandatory', true)
-            ->count();
-        if ($totalMandatoryLessons === 0) {
-            $totalMandatoryLessons = Lesson::where('course_id', $course->id)->count();
-        }
+            ->pluck('id');
+        $targetLessonIds = $mandatoryLessonIds->isNotEmpty()
+            ? $mandatoryLessonIds
+            : Lesson::where('course_id', $course->id)->pluck('id');
+        $totalMandatoryLessons = $targetLessonIds->count();
 
-        $completedLessons = LessonProgress::where('user_id', $student->id)
-            ->where('course_id', $course->id)
-            ->where('is_completed', true)
-            ->count();
+        $completedLessons = $totalMandatoryLessons > 0
+            ? LessonProgress::where('user_id', $student->id)
+                ->whereIn('lesson_id', $targetLessonIds)
+                ->where('is_completed', true)
+                ->distinct('lesson_id')
+                ->count('lesson_id')
+            : 0;
 
         $lessonPercent = $totalMandatoryLessons > 0
             ? min(100, (int) round(($completedLessons / $totalMandatoryLessons) * 100))
@@ -96,15 +100,18 @@ class CertificateService
         $attendanceOk = true;
         $minAttendance = (int) ($rules['min_attendance_percent'] ?? 0);
         if ($minAttendance > 0) {
-            $totalClasses = LiveClass::where('course_id', $course->id)
+            $completedClassIds = LiveClass::where('course_id', $course->id)
+                ->when($enrollment->batch_id, fn ($q) => $q->where('batch_id', $enrollment->batch_id))
                 ->where('attendance_required', true)
                 ->where('status', 'completed')
-                ->count();
+                ->pluck('id');
+            $totalClasses = $completedClassIds->count();
             if ($totalClasses > 0) {
-                $attended = Attendance::where('course_id', $course->id)
+                $attended = Attendance::whereIn('live_class_id', $completedClassIds)
                     ->where('student_id', $student->id)
                     ->whereIn('status', ['present', 'late'])
-                    ->count();
+                    ->distinct('live_class_id')
+                    ->count('live_class_id');
                 $attendanceOk = (($attended / $totalClasses) * 100) >= $minAttendance;
             }
         }

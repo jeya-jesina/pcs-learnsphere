@@ -13,7 +13,7 @@ import { PcsLogo } from '../../components/ui/PcsLogo';
 import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
 import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
-import { formatDate, showApiErrorToast } from '../../utils/formatters';
+import { formatDate, getApiErrorMessage, showApiErrorToast } from '../../utils/formatters';
 
 function VerificationQrBadge({ certificateNumber }) {
   // Deterministic verification matrix SVG representing the unique Certificate verification code
