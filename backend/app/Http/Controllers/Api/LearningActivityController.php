@@ -95,6 +95,14 @@ class LearningActivityController extends Controller
         }
 
         $classes = $query->orderBy('scheduled_at')->get();
+        $sequenceMap = MeetingScheduleService::resolveBatchSessionSequenceMap($classes);
+
+        if ($user->isStudent()) {
+            $classes = $classes
+                ->reject(fn (LiveClass $lc) => (bool) ($sequenceMap[(int) $lc->id]['is_moved_tombstone'] ?? false))
+                ->values();
+        }
+
         $attMap = $user->isStudent() && $classes->isNotEmpty()
             ? Attendance::where('student_id', $user->id)
                 ->whereIn('live_class_id', $classes->pluck('id'))
@@ -102,47 +110,20 @@ class LearningActivityController extends Controller
                 ->keyBy('live_class_id')
             : collect();
 
-        $formatted = $classes->map(function (LiveClass $lc) use ($user, $attMap) {
+        $formatted = $classes->map(function (LiveClass $lc) use ($user, $attMap, $sequenceMap) {
             $arr = $lc->toArray();
             $access = $lc->accessState();
             $arr['access_state'] = $access;
             $arr['meeting_status'] = $access['meeting_status'];
 
-            $effectiveLesson = $lc->lesson;
-            if (! $effectiveLesson && $lc->course?->category_id) {
-                $catCourseIds = Course::where('category_id', $lc->course->category_id)->orderBy('id')->pluck('id');
-                $completedIds = $lc->batch_id
-                    ? LiveClass::where('batch_id', $lc->batch_id)
-                        ->whereNotNull('lesson_id')
-                        ->where(fn ($q) => $q->where('topic_completed', true)->orWhere('status', 'completed'))
-                        ->pluck('lesson_id')
-                        ->all()
-                    : [];
-                $orderedLessons = Lesson::with('course:id,title')
-                    ->whereIn('course_id', $catCourseIds)
-                    ->orderBy('course_id')
-                    ->orderByRaw('COALESCE(day_number, sort_order, id) ASC')
-                    ->get();
-                $effectiveLesson = $orderedLessons->first(fn ($l) => ! in_array($l->id, $completedIds, true)) ?? $orderedLessons->first();
-            }
-
-            $categoryCourses = $lc->course?->category_id
-                ? Course::where('category_id', $lc->course->category_id)->orderBy('id')->get(['id', 'title', 'total_days'])
-                : collect();
-
-            $moduleNumber = null;
-            if ($effectiveLesson && $categoryCourses->isNotEmpty()) {
-                $idx = $categoryCourses->search(fn ($c) => (int) $c->id === (int) $effectiveLesson->course_id);
-                if ($idx !== false) {
-                    $moduleNumber = $idx + 1;
-                }
-            }
+            $seq = $sequenceMap[(int) $lc->id] ?? null;
+            $effectiveLessonId = $seq['effective_lesson_id'] ?? $lc->lesson_id;
 
             $notesQuery = BatchNote::with('trainer:id,name')
-                ->where(function ($q) use ($lc, $effectiveLesson) {
+                ->where(function ($q) use ($lc, $effectiveLessonId) {
                     $q->where('live_class_id', $lc->id);
-                    if ($lc->batch_id && $effectiveLesson) {
-                        $q->orWhere(fn ($sub) => $sub->where('batch_id', $lc->batch_id)->where('lesson_id', $effectiveLesson->id));
+                    if ($lc->batch_id && $effectiveLessonId) {
+                        $q->orWhere(fn ($sub) => $sub->where('batch_id', $lc->batch_id)->where('lesson_id', $effectiveLessonId));
                     }
                 })
                 ->latest()
@@ -158,19 +139,14 @@ class LearningActivityController extends Controller
                     'created_at' => $n->created_at,
                 ]);
 
-            $subtopics = array_values(array_filter([
-                ...(is_array($effectiveLesson?->topics) ? $effectiveLesson->topics : []),
-                ...(is_array($effectiveLesson?->subtopics) ? $effectiveLesson->subtopics : []),
-            ]));
-
-            $arr['category_name'] = $lc->course?->category?->name;
-            $arr['category_courses'] = $categoryCourses->values();
-            $arr['current_module_title'] = $effectiveLesson?->course?->title ?? $lc->course?->title;
-            $arr['current_module_number'] = $moduleNumber;
-            $arr['current_day_number'] = $effectiveLesson?->day_number;
-            $arr['current_topic_title'] = $lc->topic_title ?? $effectiveLesson?->title ?? $lc->title;
-            $arr['current_topics'] = $subtopics;
-            $arr['effective_lesson_id'] = $effectiveLesson?->id;
+            $arr['category_name'] = $seq['category_name'] ?? ($lc->course?->category?->name ?? $lc->course?->title);
+            $arr['category_courses'] = $seq['category_courses'] ?? collect();
+            $arr['current_module_title'] = $seq['module_title'] ?? $lc->course?->title;
+            $arr['current_module_number'] = $seq['module_number'] ?? null;
+            $arr['current_day_number'] = $seq['sequence_day_number'] ?? null;
+            $arr['current_topic_title'] = $seq['topic_title'] ?? $lc->topic_title ?? $lc->title;
+            $arr['current_topics'] = $seq['topics'] ?? [];
+            $arr['effective_lesson_id'] = $effectiveLessonId;
             $arr['batch_notes'] = $notesQuery;
 
             if (! $user->isSuperAdmin() && ! $access['can_join']) {
@@ -181,6 +157,18 @@ class LearningActivityController extends Controller
                 $rec = $attMap[$lc->id] ?? null;
                 $arr['my_attendance'] = $rec;
                 $arr['join_status'] = $rec?->join_status ?? 'waiting_for_class';
+                unset($arr['trainer'], $arr['replacement_trainer'], $arr['trainer_id'], $arr['replacement_trainer_id']);
+                $arr['batch_notes'] = collect($arr['batch_notes'] ?? [])->map(function ($note) {
+                    unset($note['trainer_name']);
+                    return $note;
+                })->values();
+            } elseif ($user->isTrainer()) {
+                if ((int) $lc->trainer_id !== (int) $user->id) {
+                    unset($arr['trainer']);
+                }
+                if ((int) $lc->replacement_trainer_id !== (int) $user->id) {
+                    unset($arr['replacement_trainer']);
+                }
             }
 
             return $arr;
@@ -624,17 +612,21 @@ class LearningActivityController extends Controller
             }
 
             $tz = $liveClass->timezone ?? 'Asia/Kolkata';
+            $seqMeta = MeetingScheduleService::resolveBatchSessionSequenceMap([$liveClass])[(int) $liveClass->id] ?? [];
+            $resolvedLessonId = $liveClass->lesson_id ?: ($seqMeta['effective_lesson_id'] ?? null);
+            $resolvedLesson = $resolvedLessonId ? Lesson::find($resolvedLessonId) : null;
+
             $classUpdate = ClassCompletionUpdate::updateOrCreate(
                 ['live_class_id' => $liveClass->id],
                 [
                     'company_id' => $liveClass->company_id,
                     'batch_id' => $liveClass->batch_id,
                     'course_id' => $liveClass->course_id,
-                    'lesson_id' => $liveClass->lesson_id,
+                    'lesson_id' => $resolvedLessonId,
                     'trainer_id' => $user->isTrainer() ? $user->id : ($liveClass->replacement_trainer_id ?? $liveClass->trainer_id ?? $user->id),
-                    'day_number' => $data['day_number'] ?? $liveClass->lesson?->day_number,
+                    'day_number' => $data['day_number'] ?? ($seqMeta['sequence_day_number'] ?? $resolvedLesson?->day_number),
                     'class_date' => $data['class_date'] ?? $liveClass->scheduled_at->copy()->timezone($tz)->toDateString(),
-                    'topic_covered' => $data['topic_covered'] ?? $liveClass->topic_title ?? $liveClass->lesson?->title ?? $liveClass->title,
+                    'topic_covered' => $data['topic_covered'] ?? $liveClass->topic_title ?? $resolvedLesson?->title ?? ($seqMeta['topic_title'] ?? $liveClass->title),
                     'actual_start_time' => $data['actual_start_time'] ?? $liveClass->scheduled_at->copy()->timezone($tz)->format('H:i'),
                     'actual_end_time' => $data['actual_end_time'] ?? ($liveClass->end_time ? $liveClass->end_time->copy()->timezone($tz)->format('H:i') : null),
                     'class_summary' => $summaryText,
@@ -713,7 +705,7 @@ class LearningActivityController extends Controller
             }
 
             if ($isSuperAdmin) {
-                $this->applyConfirmedSessionCompletion($liveClass, $enrollments, (bool) $markTopic, $summaryText);
+                $this->applyConfirmedSessionCompletion($liveClass, $enrollments, (bool) $markTopic, $summaryText, $user->id, $resolvedLessonId);
             } else {
                 // Trainer submitted report: save notes & attendance, await Super Admin confirmation before unlocking next lesson
                 $liveClass->update([
@@ -767,7 +759,7 @@ class LearningActivityController extends Controller
         ]);
 
         if ($user->isTrainer()) {
-            $query->where(fn ($q) => $q->where('trainer_id', $user->id)->orWhereIn('batch_id', TenantAccessService::trainerBatchIds($user)));
+            $query->where('trainer_id', $user->id);
         } elseif ($user->isOrganization()) {
             $batchIds = Batch::where('owner_company_id', $user->company_id)
                 ->orWhereHas('participatingCompanies', fn ($q) => $q->where('companies.id', $user->company_id))
@@ -848,7 +840,10 @@ class LearningActivityController extends Controller
             ]);
 
             if ($liveClass) {
-                $this->applyConfirmedSessionCompletion($liveClass, $enrollments, (bool) $markTopic, $classUpdate->class_summary, $admin->id);
+                if (in_array($liveClass->status, ['cancelled', 'holiday'], true)) {
+                    abort(422, 'Holiday or cancelled classes cannot be confirmed as completed.');
+                }
+                $this->applyConfirmedSessionCompletion($liveClass, $enrollments, (bool) $markTopic, $classUpdate->class_summary, $admin->id, $classUpdate->lesson_id);
             }
         });
 
@@ -872,26 +867,52 @@ class LearningActivityController extends Controller
         ]);
     }
 
-    private function applyConfirmedSessionCompletion(LiveClass $liveClass, $enrollments, bool $markTopic, string $summaryText, ?int $actorUserId = null): void
-    {
-        $liveClass->update([
+    private function applyConfirmedSessionCompletion(
+        LiveClass $liveClass,
+        $enrollments,
+        bool $markTopic,
+        string $summaryText,
+        ?int $actorUserId = null,
+        ?int $preferredLessonId = null
+    ): void {
+        if (in_array($liveClass->status, ['cancelled', 'holiday'], true)) {
+            return;
+        }
+
+        // Preserve original lesson_id on rescheduled/existing sessions; fall back to class update or sequential day map.
+        $effectiveLessonId = $liveClass->lesson_id ?: $preferredLessonId;
+        if (! $effectiveLessonId) {
+            $seqMeta = MeetingScheduleService::resolveBatchSessionSequenceMap([$liveClass])[(int) $liveClass->id] ?? [];
+            $effectiveLessonId = $seqMeta['effective_lesson_id'] ?? null;
+        }
+        $lesson = $effectiveLessonId ? Lesson::with('course')->find($effectiveLessonId) : null;
+
+        $liveUpdates = [
             'status' => 'completed',
-            'topic_completed' => $markTopic,
+            'topic_completed' => $markTopic && $lesson !== null,
             'completed_at' => now(),
             'session_notes' => $summaryText ?: $liveClass->session_notes,
-        ]);
+        ];
+        if (! $liveClass->lesson_id && $lesson) {
+            $liveUpdates['lesson_id'] = $lesson->id;
+            $liveUpdates['topic_title'] = $liveClass->topic_title ?: $lesson->title;
+        }
+        $liveClass->update($liveUpdates);
 
-        if ($markTopic && $liveClass->lesson_id) {
+        if ($markTopic && $lesson) {
+            $targetCourse = $lesson->course ?? $liveClass->course;
+            $targetCourseId = (int) ($targetCourse?->id ?? $lesson->course_id ?? $liveClass->course_id);
+
             foreach ($enrollments as $en) {
                 $att = Attendance::where('live_class_id', $liveClass->id)->where('student_id', $en->user_id)->first();
                 if ($att && in_array($att->status, ['absent', 'approved_leave'], true)) {
                     continue;
                 }
                 LessonProgress::updateOrCreate(
-                    ['user_id' => $en->user_id, 'lesson_id' => $liveClass->lesson_id],
+                    ['user_id' => $en->user_id, 'lesson_id' => $lesson->id],
                     [
                         'company_id' => $en->company_id,
-                        'course_id' => $liveClass->course_id,
+                        'course_id' => $targetCourseId,
                         'status' => 'completed',
                         'is_completed' => true,
                         'started_at' => now(),
@@ -899,11 +920,11 @@ class LearningActivityController extends Controller
                         'time_spent_minutes' => (int) ($liveClass->duration_minutes ?? 60),
                     ]
                 );
-                if ($en->user) {
-                    $courseEnrollment = (int) $en->course_id === (int) $liveClass->course_id
+                if ($en->user && $targetCourse) {
+                    $courseEnrollment = (int) $en->course_id === $targetCourseId
                         ? $en
-                        : (Enrollment::where('user_id', $en->user_id)->where('course_id', $liveClass->course_id)->first() ?? $en);
-                    CertificateService::evaluateAndIssue($en->user, $liveClass->course, $courseEnrollment);
+                        : (Enrollment::where('user_id', $en->user_id)->where('course_id', $targetCourseId)->first() ?? $en);
+                    CertificateService::evaluateAndIssue($en->user, $targetCourse, $courseEnrollment);
                 }
             }
         }

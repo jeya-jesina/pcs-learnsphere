@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -32,7 +32,7 @@ import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
-import { formatDate, getApiErrorMessage } from '../../utils/formatters';
+import { formatDate, getApiErrorMessage, showApiErrorToast } from '../../utils/formatters';
 import { getActiveTimezone, resolveUserTimezone } from '../../utils/timezone';
 
 const WEEK_DAYS = [
@@ -103,6 +103,7 @@ export function BatchDetailsPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'super_admin';
   const canViewUserDetails = isAdmin || user?.role === 'organization';
+  const canViewTrainersAndStudents = isAdmin || user?.role === 'organization';
 
   const basePath =
     user?.role === 'super_admin'
@@ -178,18 +179,28 @@ export function BatchDetailsPage() {
     reason: '',
   });
 
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const loadBatch = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const { data: res } = await api.get(`/batches/${batchId}`);
+      if (!mountedRef.current) return;
       setData(res);
     } catch (err) {
-      const msg = getApiErrorMessage(err);
+      if (!mountedRef.current) return;
+      const msg = showApiErrorToast(err);
       setError(msg);
-      toast.error(msg);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   }, [batchId]);
 
@@ -493,9 +504,10 @@ export function BatchDetailsPage() {
   const nextScheduledSession = liveClasses.find(
     (lc) => !['completed', 'cancelled', 'holiday'].includes(lc.status)
   );
+  const hasMeetingConfigured = Boolean(batch.meeting_url || batch.has_meeting_url);
   const meetingActivationLabel = activeSession
     ? 'Active Now'
-    : batch.meeting_url
+    : hasMeetingConfigured
     ? 'Configured (Activates 2h before class)'
     : 'Not Configured';
 
@@ -505,7 +517,7 @@ export function BatchDetailsPage() {
       <PageHeader
         breadcrumbs={[
           { label: 'Dashboard', to: `${basePath}/dashboard` },
-          { label: 'Batch Management', to: `${basePath}/batches` },
+          { label: user?.role === 'student' ? 'My Batches' : 'Batch Management', to: `${basePath}/batches` },
           { label: batch.name },
         ]}
         backAction={
@@ -519,7 +531,11 @@ export function BatchDetailsPage() {
           </Link>
         }
         title="Batch Details"
-        subtitle={`Review complete batch details, assigned trainers, enrolled students, schedule, and meeting setup for ${batch.name}.`}
+        subtitle={
+          canViewTrainersAndStudents
+            ? `Review complete batch details, assigned trainers, enrolled students, schedule, and meeting setup for ${batch.name}.`
+            : `View batch information, course curriculum, schedule, and meeting setup for ${batch.name}.`
+        }
         actions={
           isAdmin ? (
             <div className="flex flex-wrap items-center gap-2">
@@ -574,14 +590,18 @@ export function BatchDetailsPage() {
                   <BookOpen className="h-3.5 w-3.5 text-[#4F6BED] shrink-0" />
                   <span className="font-medium text-[#171A35]">{courseTitle}</span>
                 </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <UserCheck className="h-3.5 w-3.5 text-[#4F6BED] shrink-0" />
-                  <span>{trainers.length} {trainers.length === 1 ? 'Trainer' : 'Trainers'}</span>
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <Users className="h-3.5 w-3.5 text-[#4F6BED] shrink-0" />
-                  <span>{enrollments.length} {enrollments.length === 1 ? 'Student' : 'Students'}</span>
-                </span>
+                {canViewTrainersAndStudents && (
+                  <>
+                    <span className="inline-flex items-center gap-1.5">
+                      <UserCheck className="h-3.5 w-3.5 text-[#4F6BED] shrink-0" />
+                      <span>{trainers.length} {trainers.length === 1 ? 'Trainer' : 'Trainers'}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Users className="h-3.5 w-3.5 text-[#4F6BED] shrink-0" />
+                      <span>{enrollments.length} {enrollments.length === 1 ? 'Student' : 'Students'}</span>
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -619,7 +639,9 @@ export function BatchDetailsPage() {
               <div className="rounded-xl bg-[#F8FAFF] border border-[#EEF2FF] px-3.5 py-2.5">
                 <dt className="text-[11px] font-medium text-slate-500">Capacity</dt>
                 <dd className="mt-0.5 text-sm font-semibold text-slate-800">
-                  {enrollments.length} / {batch.max_capacity} Students
+                  {canViewTrainersAndStudents
+                    ? `${enrollments.length} / ${batch.max_capacity} Students`
+                    : `${batch.max_capacity} Seats`}
                 </dd>
               </div>
             )}
@@ -756,7 +778,7 @@ export function BatchDetailsPage() {
           <div className="rounded-xl bg-[#F8FAFF] border border-[#EEF2FF] px-3.5 py-2.5">
             <p className="text-[11px] font-medium text-slate-500">Meeting Activation Status</p>
             <div className="mt-1">
-              <Badge tone={activeSession ? 'success' : batch.meeting_url ? 'blue' : 'neutral'}>
+              <Badge tone={activeSession ? 'success' : hasMeetingConfigured ? 'blue' : 'neutral'}>
                 {meetingActivationLabel}
               </Badge>
             </div>
@@ -774,6 +796,8 @@ export function BatchDetailsPage() {
                 <span className="truncate max-w-[240px]">{batch.meeting_url}</span>
                 <ExternalLink className="h-3.5 w-3.5 shrink-0" />
               </a>
+            ) : batch.has_meeting_url ? (
+              <p className="mt-0.5 text-sm font-medium text-slate-600">Unlocks 2 hours before class</p>
             ) : (
               <p className="mt-0.5 text-sm font-medium text-slate-500">Not configured</p>
             )}
@@ -861,8 +885,10 @@ export function BatchDetailsPage() {
         )}
       </Card>
 
-      {/* C. Trainer Information */}
-      <Card className="p-5 sm:p-6 border-[#E2E7FB] shadow-sm space-y-4">
+      {/* C. Trainer Information & D. Student Information (Super Admin / Organization only) */}
+      {canViewTrainersAndStudents && (
+        <>
+          <Card className="p-5 sm:p-6 border-[#E2E7FB] shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#EEF2FF]">
           <div className="flex items-center gap-2.5">
             <div className="h-8 w-8 rounded-lg bg-[#EEF2FF] text-[#2638A8] flex items-center justify-center">
@@ -1010,6 +1036,8 @@ export function BatchDetailsPage() {
           </div>
         )}
       </Card>
+        </>
+      )}
 
       {/* Edit Batch Modal */}
       <Modal

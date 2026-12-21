@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, BarChart3, MessageSquare, Pin, Reply, Search, Send, Smile, Trash2, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { PollComposer, PollMessageCard } from '../../components/chat/PollCard';
@@ -13,12 +13,14 @@ import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
-import { formatDate, getApiErrorMessage } from '../../utils/formatters';
+import { formatDate, getApiErrorMessage, getHomePathForUser, showApiErrorToast } from '../../utils/formatters';
 
 const QUICK_EMOJIS = ['👍', '👏', '💡', '🔥'];
 
 export function CourseDiscussionsPage() {
   const { user } = useAuth();
+  const canViewMembers = user?.role === 'super_admin' || user?.role === 'organization';
+  const mountedRef = useRef(true);
   const [rooms, setRooms] = useState([]);
   const [activeRoom, setActiveRoom] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -55,20 +57,34 @@ export function CourseDiscussionsPage() {
     }
   };
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const loadRooms = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const { data } = await api.get('/discussions');
+      if (!mountedRef.current) return;
       const list = data.discussions || [];
       setRooms(list);
-      setActiveRoom((prev) => prev || list[0] || null);
+      const firstRoom = list[0] || null;
+      setActiveRoom((prev) => prev || firstRoom);
+      if (firstRoom?.participants) {
+        setParticipants((prev) =>
+          (prev.students?.length || prev.trainers?.length || prev.courses?.length) ? prev : firstRoom.participants
+        );
+      }
     } catch (err) {
-      const msg = getApiErrorMessage(err);
+      if (!mountedRef.current) return;
+      const msg = showApiErrorToast(err);
       setError(msg);
-      toast.error(msg);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   }, []);
 
@@ -194,7 +210,7 @@ export function CourseDiscussionsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        breadcrumbs={[{ label: 'Dashboard', to: '/' }, { label: 'Course & Batch Discussions' }]}
+        breadcrumbs={[{ label: 'Dashboard', to: getHomePathForUser(user) }, { label: 'Course & Batch Discussions' }]}
         title="Course & Batch Group Discussions"
         subtitle="Real-time authorized cohort discussions, trainer announcements, and doubt resolution."
       />
@@ -231,7 +247,11 @@ export function CourseDiscussionsPage() {
                       )}
                     </div>
                     <p className={`mt-1 text-[11px] truncate ${isSelected ? 'text-white/80' : 'text-slate-500'}`}>
-                      {room.category_name || room.course?.title} · {room.students_count ?? 0} Students · {room.messages_count || 0} msgs
+                      {room.category_name || room.course?.title}
+                      {canViewMembers && room.students_count !== null && room.students_count !== undefined
+                        ? ` · ${room.students_count} Students`
+                        : ''}
+                      {' · '}{room.messages_count || 0} msgs
                     </p>
                   </button>
                 );
@@ -253,9 +273,11 @@ export function CourseDiscussionsPage() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button size="sm" variant="outline" onClick={() => setShowMembers((v) => !v)}>
-                    <Users className="h-3.5 w-3.5" /> Students ({participants.students?.length || 0})
-                  </Button>
+                  {canViewMembers && (
+                    <Button size="sm" variant="outline" onClick={() => setShowMembers((v) => !v)}>
+                      <Users className="h-3.5 w-3.5" /> Students ({participants.students?.length || 0})
+                    </Button>
+                  )}
                   <Input
                     placeholder="Search..."
                     icon={Search}
@@ -273,7 +295,7 @@ export function CourseDiscussionsPage() {
                 </div>
               </div>
 
-              {showMembers && (participants.students?.length > 0 || participants.trainers?.length > 0) && (
+              {canViewMembers && showMembers && (participants.students?.length > 0 || participants.trainers?.length > 0) && (
                 <div className="rounded-xl border border-[#E2E7FB] bg-white p-2.5 space-y-1.5">
                   <p className="text-[11px] font-bold text-[#11156B]">
                     Batch Group Members ({participants.trainers?.length || 0} Trainers · {participants.students?.length || 0} Students)

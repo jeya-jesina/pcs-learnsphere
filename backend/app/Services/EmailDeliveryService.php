@@ -26,34 +26,45 @@ class EmailDeliveryService
     ): array {
         $mailer = (string) config('mail.default', 'log');
 
-        $safeHighlight = $mailable->highlightBox
-            ? preg_replace('/((?:Temporary\s+)?Password:\s*).+/i', '$1********', $mailable->highlightBox)
-            : null;
+        $safeHighlight = self::sanitizeHighlight($mailable->highlightBox);
+        $safeActionUrl = self::sanitizeUrl($mailable->actionUrl);
+        $safeLines = array_map(
+            fn ($line) => is_string($line) ? self::sanitizeInlineTokens($line) : $line,
+            is_array($mailable->lines) ? $mailable->lines : []
+        );
 
         $payload = [
             'recipient_name' => $mailable->recipientName,
             'heading' => $mailable->heading,
-            'lines' => $mailable->lines,
+            'lines' => $safeLines,
             'action_label' => $mailable->actionLabel,
             'highlight_preview' => $safeHighlight,
         ];
 
-        $log = $existingLog ?? EmailLog::create([
-            'company_id' => $context['company_id'] ?? null,
-            'recipient_user_id' => $context['recipient_user_id'] ?? null,
-            'recipient_email' => $toEmail,
-            'recipient_name' => $mailable->recipientName,
-            'event_type' => $eventType,
-            'subject' => $mailable->mailSubject,
-            'heading' => $mailable->heading,
-            'payload' => $payload,
-            'action_url' => $mailable->actionUrl,
-            'status' => 'queued',
-            'mailer' => $mailer,
-            'attempts' => 0,
-            'related_type' => $context['related_type'] ?? null,
-            'related_id' => $context['related_id'] ?? null,
-        ]);
+        if ($existingLog) {
+            $existingLog->update([
+                'payload' => $payload,
+                'action_url' => $safeActionUrl,
+            ]);
+            $log = $existingLog;
+        } else {
+            $log = EmailLog::create([
+                'company_id' => $context['company_id'] ?? null,
+                'recipient_user_id' => $context['recipient_user_id'] ?? null,
+                'recipient_email' => $toEmail,
+                'recipient_name' => $mailable->recipientName,
+                'event_type' => $eventType,
+                'subject' => $mailable->mailSubject,
+                'heading' => $mailable->heading,
+                'payload' => $payload,
+                'action_url' => $safeActionUrl,
+                'status' => 'queued',
+                'mailer' => $mailer,
+                'attempts' => 0,
+                'related_type' => $context['related_type'] ?? null,
+                'related_id' => $context['related_id'] ?? null,
+            ]);
+        }
 
         $attempts = ((int) $log->attempts) + 1;
 
@@ -210,6 +221,20 @@ class EmailDeliveryService
             return $result;
         }
 
+        $nonResendableTokenEvents = ['password_reset', 'forgot_password', 'verification_token'];
+        $hasRedactedOrTokenUrl = is_string($log->action_url) && (
+            str_contains($log->action_url, 'token=REDACTED')
+            || preg_match('/[?&](?:token|reset_token|setup_token|verification_token)=/i', $log->action_url) === 1
+        );
+        if (in_array($log->event_type, $nonResendableTokenEvents, true) || $hasRedactedOrTokenUrl) {
+            return [
+                'sent' => false,
+                'status' => 'failed',
+                'message' => 'Password reset and verification links cannot be resent from email logs. Ask the user to request a new link.',
+                'email_log' => $log,
+            ];
+        }
+
         $payload = $log->payload ?? [];
         $mailable = new PlatformNotificationMail(
             mailSubject: $log->subject,
@@ -274,6 +299,46 @@ class EmailDeliveryService
         ];
     }
 
+    /**
+     * Redact sensitive query-string tokens (reset, setup, verification) before persisting URLs in email_logs.
+     */
+    public static function sanitizeUrl(?string $url): ?string
+    {
+        if ($url === null || $url === '') {
+            return $url;
+        }
+
+        return self::sanitizeInlineTokens($url);
+    }
+
+    /**
+     * Redact passwords, verification tokens, and tokenized setup/reset links inside highlight previews.
+     */
+    public static function sanitizeHighlight(?string $highlight): ?string
+    {
+        if ($highlight === null || $highlight === '') {
+            return $highlight;
+        }
+
+        $sanitized = preg_replace('/((?:Temporary\s+)?Password:\s*).+/i', '$1********', $highlight) ?? $highlight;
+        $sanitized = preg_replace('/(Verification\s+Token:\s*\r?\n?)\S+/i', '$1[REDACTED]', $sanitized) ?? $sanitized;
+        $sanitized = preg_replace('/((?:Reset|Setup|Verification)\s+(?:Token|Code):\s*)[^\r\n]+/i', '$1[REDACTED]', $sanitized) ?? $sanitized;
+
+        return self::sanitizeInlineTokens($sanitized);
+    }
+
+    /**
+     * Redact token query parameter values embedded in arbitrary text or URLs.
+     */
+    public static function sanitizeInlineTokens(string $text): string
+    {
+        return preg_replace(
+            '/([?&](?:token|reset_token|setup_token|verification_token)=)[^&\s\r\n]+/i',
+            '$1REDACTED',
+            $text
+        ) ?? $text;
+    }
+
     private static function sanitizeError(string $message): string
     {
         $password = (string) config('mail.mailers.smtp.password', '');
@@ -281,6 +346,6 @@ class EmailDeliveryService
             $message = str_replace($password, '***', $message);
         }
 
-        return Str::limit($message, 500);
+        return Str::limit(self::sanitizeInlineTokens($message), 500);
     }
 }

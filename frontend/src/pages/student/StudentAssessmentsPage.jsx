@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ListTodo, Send } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
@@ -13,9 +13,10 @@ import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
 import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
-import { formatDate, getApiErrorMessage } from '../../utils/formatters';
+import { formatDate, getApiErrorMessage, showApiErrorToast } from '../../utils/formatters';
 
 export function StudentAssessmentsPage() {
+  const mountedRef = useRef(true);
   const [tasks, setTasks] = useState([]);
   const [search, setSearch] = useState('');
   const [courseFilter, setCourseFilter] = useState('');
@@ -27,18 +28,26 @@ export function StudentAssessmentsPage() {
   const [taskForm, setTaskForm] = useState({ submission_text: '', code_snippet: '', resource_link: '', file: null });
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const tRes = await api.get('/daily-tasks');
+      if (!mountedRef.current) return;
       setTasks(tRes.data.daily_tasks || []);
     } catch (err) {
-      const msg = getApiErrorMessage(err);
+      if (!mountedRef.current) return;
+      const msg = showApiErrorToast(err);
       setError(msg);
-      toast.error(msg);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   }, []);
 

@@ -129,12 +129,20 @@ class TenantAccessService
      */
     public static function studentCourseIds(User $student): Collection
     {
-        $enrolledIds = Enrollment::where('user_id', $student->id)
+        $activeBatchEnrollments = Enrollment::where('user_id', $student->id)
             ->whereIn('status', self::ACTIVE_ENROLLMENT_STATUSES)
             ->whereNotNull('batch_id')
-            ->pluck('course_id');
+            ->get(['course_id', 'batch_id']);
 
-        $categoryIds = Course::whereIn('id', $enrolledIds)
+        $enrolledIds = $activeBatchEnrollments->pluck('course_id')->filter();
+        $batchIds = $activeBatchEnrollments->pluck('batch_id')->filter()->unique();
+        $batchCourseIds = $batchIds->isNotEmpty()
+            ? Batch::whereIn('id', $batchIds)->whereNotNull('course_id')->pluck('course_id')
+            : collect();
+
+        $directCourseIds = $enrolledIds->merge($batchCourseIds)->unique()->values();
+
+        $categoryIds = Course::whereIn('id', $directCourseIds)
             ->whereNotNull('category_id')
             ->pluck('category_id')
             ->unique();
@@ -143,7 +151,7 @@ class TenantAccessService
             ? Course::whereIn('category_id', $categoryIds)->where('status', 'published')->pluck('id')
             : collect();
 
-        return $enrolledIds->merge($categoryCourses)->unique()->values();
+        return $directCourseIds->merge($categoryCourses)->unique()->values();
     }
 
     /**
@@ -309,6 +317,19 @@ class TenantAccessService
     {
         $student->loadMissing(['company:id,vendor_code,organization_number,organization_code,company_name,company_type,organization_type', 'course:id,title,course_code', 'role:id,name,display_name', 'institution:id,institution_code,name,company_name,college_name,institution_type']);
 
+        if ($viewer->isStudent()) {
+            if ((int) $viewer->id !== (int) $student->id) {
+                return ['id' => $student->id];
+            }
+            return [
+                'id' => $student->id,
+                'user_code' => $student->user_code,
+                'name' => $student->name,
+                'email' => $student->email,
+                'phone' => $student->phone,
+            ];
+        }
+
         if ($viewer->isTrainer()) {
             return [
                 'id' => $student->id,
@@ -329,6 +350,26 @@ class TenantAccessService
         }
 
         return $data;
+    }
+
+    public static function sanitizeTrainerForViewer(?User $trainer, User $viewer): ?array
+    {
+        if (! $trainer) {
+            return null;
+        }
+
+        if ($viewer->isSuperAdmin() || $viewer->isOrganization()) {
+            return $trainer->toArray();
+        }
+
+        if ($viewer->isTrainer() && (int) $viewer->id === (int) $trainer->id) {
+            return [
+                'id' => $trainer->id,
+                'name' => $trainer->name,
+            ];
+        }
+
+        return null;
     }
 
     /**

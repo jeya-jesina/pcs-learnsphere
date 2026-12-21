@@ -1,3 +1,4 @@
+import toast from 'react-hot-toast';
 import { getActiveTimezone, isValidTimezone } from './timezone';
 
 export function formatCurrency(amount, currency = 'INR') {
@@ -78,4 +79,10 @@ export function getApiErrorMessage(err, fallback = 'Something went wrong. Please
     }
   }
   return data.message || fallback;
+}
+
+export function showApiErrorToast(errOrMessage, fallback = 'Something went wrong. Please try again.') {
+  const msg = typeof errOrMessage === 'string' ? errOrMessage : getApiErrorMessage(errOrMessage, fallback);
+  toast.error(msg, { id: `api-error:${msg}` });
+  return msg;
 }

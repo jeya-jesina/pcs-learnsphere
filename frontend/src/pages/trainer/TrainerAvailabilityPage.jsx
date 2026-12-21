@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CalendarClock, CheckCircle2, Plus, Trash2, XCircle } from 'lucide-react';
+import { CalendarClock, CheckCircle2, Plus, RotateCcw, Search, Trash2, XCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -7,7 +7,6 @@ import { Card } from '../../components/ui/Card';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
-import { FilterBar } from '../../components/ui/FilterBar';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
@@ -169,6 +168,15 @@ export function TrainerAvailabilityPage() {
     setBatchFilter('');
   };
 
+  const searchPlaceholder =
+    tab === 'student_leaves'
+      ? 'Search student, ID, batch, or leave reason...'
+      : tab === 'trainer_leave'
+      ? 'Search leave reason or batch...'
+      : 'Search availability notes or dates...';
+
+  const hasActiveFilters = Boolean(search.trim() || statusFilter || batchFilter);
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -179,47 +187,76 @@ export function TrainerAvailabilityPage() {
 
       <Tabs items={tabs} activeKey={tab} onChange={handleTabChange} />
 
-      <FilterBar
-        search={search}
-        onSearchChange={setSearch}
-        searchPlaceholder={
-          tab === 'student_leaves'
-            ? 'Search student, ID, batch, or leave reason...'
-            : tab === 'trainer_leave'
-            ? 'Search leave reason or batch...'
-            : 'Search availability notes or dates...'
-        }
-        selects={[
-          ...(tab !== 'availability'
-            ? [{
-                key: 'batch',
-                value: batchFilter,
-                onChange: setBatchFilter,
-                allLabel: 'All Batches',
-                options: batchOptions,
-              }]
-            : []),
-          {
-            key: 'status',
-            value: statusFilter,
-            onChange: setStatusFilter,
-            allLabel: 'All Statuses',
-            options:
-              tab === 'availability'
-                ? slotStatusOptions
-                : [
-                    { value: 'pending', label: 'Pending' },
-                    { value: 'approved', label: 'Approved' },
-                    { value: 'rejected', label: 'Rejected' },
-                  ],
-          },
-        ]}
-        onClear={() => {
-          setSearch('');
-          setStatusFilter('');
-          setBatchFilter('');
-        }}
-      />
+      <Card className="p-4 space-y-3">
+        <div className="flex flex-col md:flex-row md:items-center gap-3">
+          {tab !== 'availability' && (
+            <div className="w-full md:w-48 lg:w-52 shrink-0">
+              <Select
+                value={batchFilter}
+                onChange={(e) => setBatchFilter(e.target.value)}
+                aria-label="All Batches"
+              >
+                <option value="">All Batches</option>
+                {batchOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
+
+          <div className="w-full md:w-48 lg:w-52 shrink-0">
+            <Select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              aria-label="All Statuses"
+            >
+              <option value="">All Statuses</option>
+              {tab === 'availability' ? (
+                slotStatusOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))
+              ) : (
+                <>
+                  <option value="pending">Pending</option>
+                  <option value="approved">Approved</option>
+                  <option value="rejected">Rejected</option>
+                </>
+              )}
+            </Select>
+          </div>
+
+          <div className="w-full md:flex-1 min-w-0">
+            <Input
+              icon={Search}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={searchPlaceholder}
+              aria-label={searchPlaceholder}
+            />
+          </div>
+        </div>
+
+        {hasActiveFilters && (
+          <div className="flex flex-wrap items-center justify-end gap-2 text-xs text-slate-500">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setSearch('');
+                setStatusFilter('');
+                setBatchFilter('');
+              }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Clear Filters
+            </Button>
+          </div>
+        )}
+      </Card>
 
       {tab === 'student_leaves' && (
         <Card className="p-5 space-y-3">

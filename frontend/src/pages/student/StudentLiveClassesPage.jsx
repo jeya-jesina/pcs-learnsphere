@@ -1,22 +1,21 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowUpRight, CalendarOff, Clock, ExternalLink, Lock, Plus, RefreshCw, Video } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUpRight, CalendarOff, Clock, ExternalLink, Lock, Plus, RefreshCw, RotateCcw, Search, Video } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
-import { FilterBar } from '../../components/ui/FilterBar';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
 import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
-import { formatDate, getApiErrorMessage } from '../../utils/formatters';
+import { formatDate, getApiErrorMessage, showApiErrorToast } from '../../utils/formatters';
 
 export function StudentLiveClassesPage() {
+  const mountedRef = useRef(true);
   const [classes, setClasses] = useState([]);
   const [batches, setBatches] = useState([]);
   const [leaves, setLeaves] = useState([]);
@@ -24,7 +23,6 @@ export function StudentLiveClassesPage() {
   const [search, setSearch] = useState('');
   const [batchFilter, setBatchFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const [platformFilter, setPlatformFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [leaveOpen, setLeaveOpen] = useState(false);
@@ -56,6 +54,13 @@ export function StudentLiveClassesPage() {
     }
   };
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const loadData = useCallback(() => {
     setLoading(true);
     setError(null);
@@ -66,6 +71,7 @@ export function StudentLiveClassesPage() {
       api.get('/reallocation-requests'),
     ])
       .then(([clsRes, bRes, lRes, rRes]) => {
+        if (!mountedRef.current) return;
         setClasses(clsRes.data.live_classes || []);
         const bList = bRes.data.batches || [];
         setBatches(bList);
@@ -77,11 +83,13 @@ export function StudentLiveClassesPage() {
         }
       })
       .catch((err) => {
-        const msg = getApiErrorMessage(err);
+        if (!mountedRef.current) return;
+        const msg = showApiErrorToast(err);
         setError(msg);
-        toast.error(msg);
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (mountedRef.current) setLoading(false);
+      });
   }, []);
 
   useEffect(() => {
@@ -145,7 +153,6 @@ export function StudentLiveClassesPage() {
   const filteredClasses = useMemo(() => {
     return classes.filter((cls) => {
       if (batchFilter && String(cls.batch?.id ?? cls.batch_id ?? '') !== String(batchFilter)) return false;
-      if (platformFilter && cls.platform !== platformFilter) return false;
       if (statusFilter) {
         const access = cls.access_state || {};
         const canJoin = Boolean(access.can_join && cls.meeting_url);
@@ -162,14 +169,15 @@ export function StudentLiveClassesPage() {
           cls.current_module_title,
           cls.course?.title,
           cls.batch?.name,
-          cls.trainer?.name,
-          cls.replacement_trainer?.name,
+          cls.current_day_number ? `Day ${cls.current_day_number}` : '',
           ...(cls.current_topics || []),
         ],
         search
       );
     });
-  }, [classes, batchFilter, platformFilter, statusFilter, search]);
+  }, [classes, batchFilter, statusFilter, search]);
+
+  const hasActiveFilters = Boolean(search.trim() || batchFilter || statusFilter);
 
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadData} />;
@@ -195,50 +203,68 @@ export function StudentLiveClassesPage() {
       />
 
       {classes.length > 0 && (
-        <FilterBar
-          search={search}
-          onSearchChange={setSearch}
-          searchPlaceholder="Search topic, module, course, trainer, or batch..."
-          selects={[
-            {
-              key: 'batch',
-              value: batchFilter,
-              onChange: setBatchFilter,
-              allLabel: 'All Batches',
-              options: batchOptions,
-            },
-            {
-              key: 'status',
-              value: statusFilter,
-              onChange: setStatusFilter,
-              allLabel: 'All Statuses',
-              options: [
-                { value: 'active', label: 'Active (Join Now)' },
-                { value: 'scheduled', label: 'Scheduled / Upcoming' },
-                { value: 'completed', label: 'Completed' },
-                { value: 'inactive', label: 'Inactive / Cancelled' },
-              ],
-            },
-            {
-              key: 'platform',
-              value: platformFilter,
-              onChange: setPlatformFilter,
-              allLabel: 'All Platforms',
-              options: [
-                { value: 'zoom', label: 'Zoom' },
-                { value: 'google_meet', label: 'Google Meet' },
-              ],
-            },
-          ]}
-          resultCount={filteredClasses.length}
-          totalCount={classes.length}
-          onClear={() => {
-            setSearch('');
-            setBatchFilter('');
-            setStatusFilter('');
-            setPlatformFilter('');
-          }}
-        />
+        <Card className="p-4 space-y-3">
+          <div className="flex flex-col md:flex-row md:items-center gap-3">
+            <div className="w-full md:w-48 lg:w-52 shrink-0">
+              <Select
+                value={batchFilter}
+                onChange={(e) => setBatchFilter(e.target.value)}
+                aria-label="All Batches"
+              >
+                <option value="">All Batches</option>
+                {batchOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            <div className="w-full md:w-48 lg:w-52 shrink-0">
+              <Select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                aria-label="All Statuses"
+              >
+                <option value="">All Statuses</option>
+                <option value="active">Active (Join Now)</option>
+                <option value="scheduled">Scheduled / Upcoming</option>
+                <option value="completed">Completed</option>
+                <option value="inactive">Inactive / Cancelled</option>
+              </Select>
+            </div>
+
+            <div className="w-full md:flex-1 min-w-0">
+              <Input
+                icon={Search}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search topic, module, course, or batch..."
+                aria-label="Search topic, module, course, or batch..."
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span>
+              Showing {filteredClasses.length} of {classes.length} items
+            </span>
+            {hasActiveFilters && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setSearch('');
+                  setBatchFilter('');
+                  setStatusFilter('');
+                }}
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> Clear Filters
+              </Button>
+            )}
+          </div>
+        </Card>
       )}
 
       {filteredClasses.length === 0 ? (
@@ -260,7 +286,9 @@ export function StudentLiveClassesPage() {
             const attStatus = cls.my_attendance?.status;
             const moduleLabel = cls.current_module_number
               ? `Module ${cls.current_module_number} — ${cls.current_module_title}`
-              : (cls.current_module_title || cls.course?.title);
+              : (cls.current_module_title && cls.current_module_title !== (cls.category_name || cls.course?.title)
+                  ? cls.current_module_title
+                  : null);
 
             return (
               <Card key={cls.id} hover className="p-5 space-y-3">
@@ -276,10 +304,11 @@ export function StudentLiveClassesPage() {
                     <h3 className="mt-2 font-display text-base font-extrabold text-[#11156B]">
                       {cls.current_topic_title || cls.title}
                     </h3>
-                    <p className="text-xs text-slate-500">
-                      Trainer: {cls.replacement_trainer ? `${cls.replacement_trainer.name} (Substitute)` : cls.trainer?.name}
-                      {cls.batch ? ` · ${cls.batch.name}` : ''}
-                    </p>
+                    {cls.batch?.name && (
+                      <p className="text-xs text-slate-500">
+                        {cls.batch.name}
+                      </p>
+                    )}
                     {cls.current_topics?.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-1">
                         {cls.current_topics.map((topic) => (

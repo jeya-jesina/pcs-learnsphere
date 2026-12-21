@@ -527,6 +527,8 @@ class ChatbotScheduleAnalyzerService
                 $user->id
             );
         } elseif ($newDateStr !== $originalDateStr) {
+            $prevStart = $origSession->scheduled_at?->copy();
+            $prevEnd = $origSession->end_time?->copy();
             MeetingScheduleService::applyCancellation(
                 $origSession,
                 $user,
@@ -559,8 +561,25 @@ class ChatbotScheduleAnalyzerService
                     'chatbot',
                     $message,
                     "Rescheduled from {$originalDateStr}",
-                    $user->id
+                    $user->id,
+                    [
+                        'status' => 'rescheduled',
+                        'lesson_id' => $origSession->lesson_id,
+                        'topic_title' => $origSession->topic_title,
+                        'original_scheduled_at' => $origSession->original_scheduled_at ?? $prevStart,
+                        'original_end_time' => $origSession->original_end_time ?? $prevEnd,
+                        'metadata' => ['moved_from_date' => $originalDateStr, 'moved_from_live_class_id' => $origSession->id],
+                    ]
                 );
+            if ($targetExisting) {
+                $session->update([
+                    'lesson_id' => $origSession->lesson_id ?? $session->lesson_id,
+                    'topic_title' => $origSession->topic_title ?? $session->topic_title,
+                    'original_scheduled_at' => $origSession->original_scheduled_at ?? $prevStart,
+                    'original_end_time' => $origSession->original_end_time ?? $prevEnd,
+                ]);
+                $session = $session->fresh();
+            }
         } else {
             $changeType = $intent === 'reschedule' ? 'rescheduled' : 'one_day_time_change';
             $session = MeetingScheduleService::applyOneDayReschedule(

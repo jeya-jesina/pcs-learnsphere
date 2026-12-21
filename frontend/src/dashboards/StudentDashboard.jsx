@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Award,
@@ -16,7 +16,6 @@ import {
   UserCheck,
   Video,
 } from 'lucide-react';
-import toast from 'react-hot-toast';
 import {
   CustomizeCardsPanel,
   DashboardCollapsibleSection,
@@ -38,7 +37,7 @@ import { StatCard } from '../components/ui/StatCard';
 import { useAuth } from '../hooks/useAuth';
 import { useDashboardCards } from '../hooks/useDashboardCards';
 import api from '../services/api';
-import { formatDate, getApiErrorMessage } from '../utils/formatters';
+import { formatDate, showApiErrorToast } from '../utils/formatters';
 
 const STUDENT_DASHBOARD_CARDS = [
   { id: 'welcome_hero', label: 'Welcome & Quick Resume', description: 'Personalized welcome banner and quick resume button.', group: 'Highlights & Profile', defaultActive: true },
@@ -51,7 +50,6 @@ const STUDENT_DASHBOARD_CARDS = [
   { id: 'batch_courses', label: 'My Batch Courses & Modules', description: 'Cards for courses and modules in your assigned batch.', group: 'Learning & Schedule', defaultActive: true },
   { id: 'learning_progress_chart', label: 'Course Progress & Learning Chart', description: 'Customizable chart of your course progress, attendance, and completion split.', group: 'Learning & Schedule', defaultActive: true },
   { id: 'recent_lessons', label: 'Recently Accessed Lessons', description: 'Your recent lesson history.', group: 'Learning & Schedule', defaultActive: true },
-  { id: 'recommended_courses', label: 'Recommended Courses', description: 'Additional available courses in the catalog.', group: 'Learning & Schedule', defaultActive: true },
   { id: 'upcoming_deadlines', label: 'Upcoming Deadlines', description: 'Pending assignments and due dates.', group: 'Learning & Schedule', defaultActive: true },
   { id: 'upcoming_live_classes', label: 'Upcoming Live Classes', description: 'Live class sessions scheduled ahead.', group: 'Learning & Schedule', defaultActive: true },
   { id: 'announcements', label: 'Announcements & Alerts', description: 'Latest platform notifications and updates.', group: 'Learning & Schedule', defaultActive: true },
@@ -60,8 +58,8 @@ const STUDENT_DASHBOARD_CARDS = [
 
 export function StudentDashboard() {
   const { user } = useAuth();
+  const mountedRef = useRef(true);
   const [data, setData] = useState(null);
-  const [recommended, setRecommended] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadedKey, setLoadedKey] = useState(null);
@@ -102,30 +100,35 @@ export function StudentDashboard() {
     }
     try {
       const dashRes = await api.get('/student/dashboard', { params: dateParams });
+      if (!mountedRef.current) return;
       setData(dashRes.data);
       setLoadedKey(currentParamsKey);
     } catch (err) {
-      const msg = getApiErrorMessage(err);
+      if (!mountedRef.current) return;
+      const msg = showApiErrorToast(err);
       setError(msg);
-      toast.error(msg);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   }, [currentParamsKey, dateParams, loadedKey]);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     let active = true;
-    Promise.all([
-      api.get('/courses', { params: { catalog: 1 } }),
-      api.get('/notifications'),
-    ])
-      .then(([catalogRes, notifRes]) => {
+    api
+      .get('/notifications')
+      .then((notifRes) => {
         if (!active) return;
-        setRecommended((catalogRes.data.courses || []).filter((c) => !c.is_enrolled).slice(0, 3));
         setNotifications((notifRes.data.notifications || []).slice(0, 4));
       })
       .catch(() => {
-        // Supplemental catalog/notifications failure should not block student dashboard
+        // Supplemental notifications failure should not block student dashboard
       });
     return () => {
       active = false;
@@ -144,9 +147,8 @@ export function StudentDashboard() {
       })
       .catch((err) => {
         if (!active) return;
-        const msg = getApiErrorMessage(err);
+        const msg = showApiErrorToast(err);
         setError(msg);
-        toast.error(msg);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -203,8 +205,7 @@ export function StudentDashboard() {
   const showChartsRow = isActive('learning_progress_chart');
   const showLeftCol =
     isActive('batch_courses') ||
-    isActive('recent_lessons') ||
-    (isActive('recommended_courses') && recommended.length > 0);
+    isActive('recent_lessons');
   const showRightCol =
     isActive('upcoming_deadlines') ||
     isActive('upcoming_live_classes') ||
@@ -597,39 +598,6 @@ export function StudentDashboard() {
                   )}
                 </Card>
               )}
-
-              {/* Recommended Courses */}
-              {isActive('recommended_courses') && recommended.length > 0 && (
-                <Card to="/student/courses" className="p-6">
-                  <div className="mb-4 flex items-center justify-between">
-                    <div>
-                      <h2 className="font-display text-lg font-bold text-[#11156B]">Recommended Courses</h2>
-                      <p className="text-xs text-slate-500">Expand your skills with available courses</p>
-                    </div>
-                    <Link to="/student/courses" className="text-xs font-semibold text-[#2638A8] hover:underline">
-                      My Courses →
-                    </Link>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    {recommended.map((c) => (
-                      <Link
-                        key={c.id}
-                        to={`/student/courses/${c.id}`}
-                        className="rounded-xl border border-[#E2E7FB] p-4 transition hover:border-[#4F6BED] hover:shadow-sm flex flex-col justify-between"
-                      >
-                        <div>
-                          <Badge tone="blue">{c.category?.name}</Badge>
-                          <h3 className="mt-2 font-bold text-xs text-[#11156B] line-clamp-2">{c.title}</h3>
-                          <p className="mt-1 text-[11px] text-slate-500">{c.instructor?.name} · {c.duration}</p>
-                        </div>
-                        <p className="mt-3 text-xs font-extrabold text-[#2638A8]">
-                          Batch Allocation Course
-                        </p>
-                      </Link>
-                    ))}
-                  </div>
-                </Card>
-              )}
             </div>
           )}
 
@@ -685,8 +653,20 @@ export function StudentDashboard() {
                           to="/student/live-classes"
                           className="block rounded-xl border border-[#EDF1FE] p-3 transition hover:border-[#4F6BED] hover:bg-[#F8FAFF]"
                         >
-                          <p className="text-xs font-bold text-[#11156B]">{cls.title}</p>
-                          <p className="mt-0.5 text-[11px] text-slate-500">{cls.course?.title}</p>
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-bold text-[#11156B] truncate">
+                              {cls.current_topic_title || cls.title}
+                            </p>
+                            {cls.current_day_number && (
+                              <Badge tone="purple" className="shrink-0">Day {cls.current_day_number}</Badge>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-slate-500">
+                            {cls.category_name || cls.course?.title}
+                            {cls.current_module_title && cls.current_module_title !== (cls.category_name || cls.course?.title)
+                              ? ` · ${cls.current_module_title}`
+                              : ''}
+                          </p>
                           <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#2638A8]">
                             <Video className="h-3.5 w-3.5" />
                             {formatDate(cls.scheduled_at, true, cls.timezone || 'Asia/Kolkata')}
@@ -711,7 +691,13 @@ export function StudentDashboard() {
                       {notifications.map((n) => (
                         <Link
                           key={n.id}
-                          to={n.action_url?.startsWith('/') ? n.action_url : '/student/batches'}
+                          to={n.action_url?.startsWith('/student/') || n.action_url === '/profile' ? n.action_url : '/student/batches'}
+                          onClick={() => {
+                            if (!n.is_read) {
+                              api.patch(`/notifications/${n.id}/read`).catch(() => {});
+                              setNotifications((prev) => prev.map((item) => (item.id === n.id ? { ...item, is_read: true } : item)));
+                            }
+                          }}
                           className="block rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] p-3 transition hover:border-[#4F6BED]"
                         >
                           <p className="text-xs font-bold text-[#11156B]">{n.title}</p>

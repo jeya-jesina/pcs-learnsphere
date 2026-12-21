@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BookOpen, Layers, Search } from 'lucide-react';
-import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -11,27 +10,39 @@ import { Input, Select } from '../../components/ui/Input';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
-import { getApiErrorMessage } from '../../utils/formatters';
+import { showApiErrorToast } from '../../utils/formatters';
 
 export function StudentCoursesPage() {
+  const mountedRef = useRef(true);
   const [courses, setCourses] = useState([]);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const loadCourses = () => {
     setLoading(true);
     setError(null);
     api
       .get('/courses')
-      .then((res) => setCourses(res.data.courses || []))
-      .catch((err) => {
-        const msg = getApiErrorMessage(err);
-        setError(msg);
-        toast.error(msg);
+      .then((res) => {
+        if (mountedRef.current) setCourses(res.data.courses || []);
       })
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (!mountedRef.current) return;
+        const msg = showApiErrorToast(err);
+        setError(msg);
+      })
+      .finally(() => {
+        if (mountedRef.current) setLoading(false);
+      });
   };
 
   useEffect(() => {
@@ -43,9 +54,8 @@ export function StudentCoursesPage() {
       })
       .catch((err) => {
         if (!active) return;
-        const msg = getApiErrorMessage(err);
+        const msg = showApiErrorToast(err);
         setError(msg);
-        toast.error(msg);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -93,21 +103,28 @@ export function StudentCoursesPage() {
 
       {courses.length > 0 && (
         <Card className="p-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="sm:col-span-2">
+          <div className="flex flex-col md:flex-row md:items-center gap-3">
+            <div className="w-full md:w-56 shrink-0">
+              <Select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                aria-label="All Categories"
+              >
+                <option value="">All Categories</option>
+                {categories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>{cat.name}</option>
+                ))}
+              </Select>
+            </div>
+            <div className="w-full md:flex-1 min-w-0">
               <Input
                 icon={Search}
                 placeholder="Search category, course, or modules..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
+                aria-label="Search category, course, or modules..."
               />
             </div>
-            <Select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
-              <option value="">All Categories</option>
-              {categories.map((cat) => (
-                <option key={cat.id} value={cat.id}>{cat.name}</option>
-              ))}
-            </Select>
           </div>
         </Card>
       )}

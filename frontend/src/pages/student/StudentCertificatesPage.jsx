@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Award, Download, ExternalLink, Printer } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -13,7 +13,7 @@ import { PcsLogo } from '../../components/ui/PcsLogo';
 import { PageLoader } from '../../components/ui/Skeleton';
 import api from '../../services/api';
 import { extractUniqueOptions, matchesSearch } from '../../utils/filters';
-import { formatDate, getApiErrorMessage } from '../../utils/formatters';
+import { formatDate, getApiErrorMessage, showApiErrorToast } from '../../utils/formatters';
 
 function VerificationQrBadge({ certificateNumber }) {
   // Deterministic verification matrix SVG representing the unique Certificate verification code
@@ -40,6 +40,7 @@ function VerificationQrBadge({ certificateNumber }) {
 }
 
 export function StudentCertificatesPage() {
+  const mountedRef = useRef(true);
   const [certificates, setCertificates] = useState([]);
   const [search, setSearch] = useState('');
   const [courseFilter, setCourseFilter] = useState('');
@@ -47,18 +48,29 @@ export function StudentCertificatesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const loadCertificates = useCallback(() => {
     setLoading(true);
     setError(null);
     api
       .get('/certificates')
-      .then((res) => setCertificates(res.data.certificates || []))
-      .catch((err) => {
-        const msg = getApiErrorMessage(err);
-        setError(msg);
-        toast.error(msg);
+      .then((res) => {
+        if (mountedRef.current) setCertificates(res.data.certificates || []);
       })
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (!mountedRef.current) return;
+        const msg = showApiErrorToast(err);
+        setError(msg);
+      })
+      .finally(() => {
+        if (mountedRef.current) setLoading(false);
+      });
   }, []);
 
   useEffect(() => {

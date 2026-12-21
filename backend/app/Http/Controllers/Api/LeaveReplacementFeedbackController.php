@@ -176,6 +176,9 @@ class LeaveReplacementFeedbackController extends Controller
             if ($leave->student) {
                 $arr['student'] = TenantAccessService::sanitizeStudentForViewer($leave->student, $user);
             }
+            if ($user->isStudent() || ($user->isTrainer() && (int) $leave->trainer_id !== (int) $user->id)) {
+                unset($arr['trainer']);
+            }
             return $arr;
         });
 
@@ -608,6 +611,10 @@ class LeaveReplacementFeedbackController extends Controller
     public function trainerReplacements(Request $request): JsonResponse
     {
         $user = $request->user()->load('role');
+        if ($user->isStudent()) {
+            return response()->json(['message' => 'Forbidden.'], 403);
+        }
+
         $batchId = $request->integer('batch_id') ?: null;
 
         $query = TrainerReplacement::with([
@@ -619,15 +626,30 @@ class LeaveReplacementFeedbackController extends Controller
             'assigner:id,name',
         ]);
 
-        if ($batchId) {
-            $query->where('batch_id', $batchId);
-        } elseif ($user->isOrganization()) {
+        if ($user->isOrganization()) {
             $query->where('company_id', $user->company_id);
         } elseif ($user->isTrainer()) {
             $query->where(fn ($q) => $q->where('original_trainer_id', $user->id)->orWhere('replacement_trainer_id', $user->id));
         }
 
-        return response()->json(['replacements' => $query->latest()->get()]);
+        if ($batchId) {
+            $query->where('batch_id', $batchId);
+        }
+
+        $replacements = $query->latest()->get()->map(function (TrainerReplacement $rep) use ($user) {
+            $arr = $rep->toArray();
+            if ($user->isTrainer()) {
+                if ((int) $rep->original_trainer_id !== (int) $user->id) {
+                    $arr['original_trainer'] = null;
+                }
+                if ((int) $rep->replacement_trainer_id !== (int) $user->id) {
+                    $arr['replacement_trainer'] = null;
+                }
+            }
+            return $arr;
+        });
+
+        return response()->json(['replacements' => $replacements]);
     }
 
     public function storeTrainerReplacement(Request $request): JsonResponse
@@ -945,6 +967,9 @@ class LeaveReplacementFeedbackController extends Controller
             $arr = $req->toArray();
             if ($req->student) {
                 $arr['student'] = TenantAccessService::sanitizeStudentForViewer($req->student, $user);
+            }
+            if ($user->isStudent() || ($user->isTrainer() && (int) $req->assigned_trainer_id !== (int) $user->id)) {
+                $arr['assigned_trainer'] = null;
             }
             if ($user->isSuperAdmin()) {
                 $attCounts = Attendance::where('student_id', $req->student_id)

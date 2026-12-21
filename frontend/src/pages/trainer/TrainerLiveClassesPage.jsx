@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, CheckCircle2, ClipboardCheck, Clock, ExternalLink, Lock, Video } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, ClipboardCheck, Clock, ExternalLink, Lock, RotateCcw, Search, Video } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
-import { FilterBar } from '../../components/ui/FilterBar';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
@@ -21,7 +20,6 @@ export function TrainerLiveClassesPage() {
   const [search, setSearch] = useState('');
   const [batchFilter, setBatchFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const [platformFilter, setPlatformFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -177,7 +175,6 @@ export function TrainerLiveClassesPage() {
   const filteredClasses = useMemo(() => {
     return classes.filter((cls) => {
       if (batchFilter && String(cls.batch?.id ?? cls.batch_id ?? '') !== String(batchFilter)) return false;
-      if (platformFilter && cls.platform !== platformFilter) return false;
       if (statusFilter) {
         const accessState = cls.access_state?.state || '';
         const meetingStatus = cls.access_state?.meeting_status || '';
@@ -200,7 +197,7 @@ export function TrainerLiveClassesPage() {
         search
       );
     });
-  }, [classes, batchFilter, platformFilter, statusFilter, search]);
+  }, [classes, batchFilter, statusFilter, search]);
 
   const filteredUpdates = useMemo(() => {
     return classUpdates.filter((u) => {
@@ -208,6 +205,8 @@ export function TrainerLiveClassesPage() {
       return matchesSearch([u.topic_covered, u.class_summary, u.batch?.name, u.course?.title], search);
     });
   }, [classUpdates, batchFilter, search]);
+
+  const hasActiveFilters = Boolean(search.trim() || batchFilter || statusFilter);
 
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadData} />;
@@ -221,50 +220,68 @@ export function TrainerLiveClassesPage() {
       />
 
       {(classes.length > 0 || classUpdates.length > 0) && (
-        <FilterBar
-          search={search}
-          onSearchChange={setSearch}
-          searchPlaceholder="Search topic, module, course, or batch..."
-          selects={[
-            {
-              key: 'batch',
-              value: batchFilter,
-              onChange: setBatchFilter,
-              allLabel: 'All Batches',
-              options: batchOptions,
-            },
-            {
-              key: 'status',
-              value: statusFilter,
-              onChange: setStatusFilter,
-              allLabel: 'All Statuses',
-              options: [
-                { value: 'active', label: 'Active / Live' },
-                { value: 'scheduled', label: 'Scheduled / Upcoming' },
-                { value: 'completed', label: 'Completed' },
-                { value: 'cancelled', label: 'Cancelled / Holiday' },
-              ],
-            },
-            {
-              key: 'platform',
-              value: platformFilter,
-              onChange: setPlatformFilter,
-              allLabel: 'All Platforms',
-              options: [
-                { value: 'zoom', label: 'Zoom' },
-                { value: 'google_meet', label: 'Google Meet' },
-              ],
-            },
-          ]}
-          resultCount={filteredClasses.length}
-          totalCount={classes.length}
-          onClear={() => {
-            setSearch('');
-            setBatchFilter('');
-            setStatusFilter('');
-            setPlatformFilter('');
-          }}
-        />
+        <Card className="p-4 space-y-3">
+          <div className="flex flex-col md:flex-row md:items-center gap-3">
+            <div className="w-full md:w-48 lg:w-52 shrink-0">
+              <Select
+                value={batchFilter}
+                onChange={(e) => setBatchFilter(e.target.value)}
+                aria-label="All Batches"
+              >
+                <option value="">All Batches</option>
+                {batchOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            <div className="w-full md:w-48 lg:w-52 shrink-0">
+              <Select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                aria-label="All Statuses"
+              >
+                <option value="">All Statuses</option>
+                <option value="active">Active / Live</option>
+                <option value="scheduled">Scheduled / Upcoming</option>
+                <option value="completed">Completed</option>
+                <option value="cancelled">Cancelled / Holiday</option>
+              </Select>
+            </div>
+
+            <div className="w-full md:flex-1 min-w-0">
+              <Input
+                icon={Search}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search topic, module, course, or batch..."
+                aria-label="Search topic, module, course, or batch..."
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span>
+              Showing {filteredClasses.length} of {classes.length} items
+            </span>
+            {hasActiveFilters && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setSearch('');
+                  setBatchFilter('');
+                  setStatusFilter('');
+                }}
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> Clear Filters
+              </Button>
+            )}
+          </div>
+        </Card>
       )}
 
       {filteredClasses.length === 0 ? (
