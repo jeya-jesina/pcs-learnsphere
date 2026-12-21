@@ -128,6 +128,7 @@ export function OrganizationRegisterPage() {
     <AuthSplitLayout
       headline="Partner With PCS LearnSphere"
       subheadline="External colleges, institutions, and companies can register as Organizations to manage their Students and track batch progress and certificates."
+      maxWidthClass="max-w-[580px]"
     >
       <div className="rounded-3xl border border-[#E2E7FB] bg-white p-7 shadow-[0_12px_40px_-10px_rgba(17,21,107,0.12)]">
         <Link
@@ -151,11 +152,11 @@ export function OrganizationRegisterPage() {
         )}
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 items-end gap-3.5">
             <Input
               label="Institution / Company Name"
               icon={Building2}
-              placeholder="e.g. St. Joseph Engineering College"
+              placeholder="e.g. St. Joseph College"
               value={form.company_name}
               onChange={(e) => updateField('company_name', e.target.value)}
               error={errors.company_name}
@@ -177,7 +178,7 @@ export function OrganizationRegisterPage() {
             </Select>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 items-end gap-3.5">
             <Input
               label="Contact Person Name"
               icon={User}
@@ -200,7 +201,7 @@ export function OrganizationRegisterPage() {
             </Select>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 items-end gap-3.5">
             <Input
               label="Official Email"
               type="email"
@@ -232,7 +233,7 @@ export function OrganizationRegisterPage() {
             required
           />
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 items-end gap-3.5">
             <Input
               label="State"
               icon={MapPin}
@@ -263,12 +264,12 @@ export function OrganizationRegisterPage() {
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 items-end gap-3.5">
             <Input
               label="Official Website (Optional)"
               type="url"
               icon={Globe}
-              placeholder="https://www.organization.edu"
+              placeholder="https://www.college.edu"
               value={form.website}
               onChange={(e) => updateField('website', e.target.value)}
               error={errors.website}
@@ -276,7 +277,7 @@ export function OrganizationRegisterPage() {
             <Input
               label="Proof ID / Registration Number"
               icon={ShieldCheck}
-              placeholder="AISHE / CIN / Registration No."
+              placeholder="AISHE / CIN / Reg. No."
               value={form.registration_number}
               onChange={(e) => updateField('registration_number', e.target.value)}
               error={errors.registration_number}

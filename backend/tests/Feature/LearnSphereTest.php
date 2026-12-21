@@ -515,4 +515,58 @@ class LearnSphereTest extends TestCase
             ->assertOk()
             ->assertJsonPath('valid', false);
     }
+
+    public function test_attendance_assignments_and_cross_company_certificate_isolation(): void
+    {
+        $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
+        $abcOrg = User::where('email', 'org@abc.gmail.com')->firstOrFail();
+        $trainer = User::where('email', 'arunpcs@gmail.com')->firstOrFail();
+        $abcStudent = User::where('email', 'abcstudent@gmail.com')->firstOrFail();
+        $pcsStudent = User::where('email', 'pcsstudent@gmail.com')->firstOrFail();
+        $course = Course::where('slug', 'enterprise-laravel-react-architecture')->firstOrFail();
+        $batch = \App\Models\Batch::where('course_id', $course->id)->firstOrFail();
+
+        // 1. GET /api/attendance must work without RelationNotFoundException for all roles
+        foreach ([$superAdmin, $abcOrg, $trainer, $abcStudent] as $actor) {
+            Sanctum::actingAs($actor);
+            $this->getJson('/api/attendance')->assertOk()->assertJsonStructure(['attendance']);
+        }
+
+        // 2. GET /api/assignments must work for Organization Admin without unknown batch_id column SQL error
+        Sanctum::actingAs($abcOrg);
+        $this->getJson('/api/assignments')->assertOk()->assertJsonStructure(['assignments']);
+
+        // 3. Cross-company batch certificates must stay isolated per organization
+        \App\Models\Certificate::create([
+            'company_id' => $pcsStudent->company_id,
+            'user_id' => $pcsStudent->id,
+            'course_id' => $course->id,
+            'batch_id' => $batch->id,
+            'certificate_number' => 'PCS-CERT-2026-PCSONLY1',
+            'verification_hash' => hash('sha256', 'PCS-CERT-2026-PCSONLY1'),
+            'status' => 'valid',
+            'released_to_student' => true,
+            'issued_at' => now(),
+        ]);
+
+        \App\Models\Certificate::create([
+            'company_id' => $abcStudent->company_id,
+            'user_id' => $abcStudent->id,
+            'course_id' => $course->id,
+            'batch_id' => $batch->id,
+            'certificate_number' => 'PCS-CERT-2026-ABCONLY1',
+            'verification_hash' => hash('sha256', 'PCS-CERT-2026-ABCONLY1'),
+            'status' => 'valid',
+            'released_to_student' => false,
+            'issued_at' => now(),
+        ]);
+
+        Sanctum::actingAs($abcOrg);
+        $certNums = collect($this->getJson('/api/certificates')->assertOk()->json('certificates'))
+            ->pluck('certificate_number')
+            ->all();
+
+        $this->assertContains('PCS-CERT-2026-ABCONLY1', $certNums);
+        $this->assertNotContains('PCS-CERT-2026-PCSONLY1', $certNums);
+    }
 }

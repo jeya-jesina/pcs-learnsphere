@@ -1214,10 +1214,12 @@ class LearningActivityController extends Controller
         $query = Assignment::with(['course:id,title', 'trainer:id,name', 'submissions.student:id,user_code,name,company_id', 'submissions.student.role:id,name', 'submissions.student.company:id,company_type']);
 
         if ($user->isOrganization()) {
-            $batchIds = Batch::where('owner_company_id', $user->company_id)
+            $batchCourseIds = Batch::where('owner_company_id', $user->company_id)
                 ->orWhereHas('participatingCompanies', fn ($q) => $q->where('companies.id', $user->company_id))
-                ->pluck('id');
-            $query->where(fn ($q) => $q->where('company_id', $user->company_id)->orWhereIn('batch_id', $batchIds));
+                ->pluck('course_id')
+                ->filter()
+                ->unique();
+            $query->where(fn ($q) => $q->where('company_id', $user->company_id)->orWhereIn('course_id', $batchCourseIds));
         } elseif ($user->isTrainer()) {
             $courseIds = TenantAccessService::trainerCourseIds($user);
             $query->whereIn('course_id', $courseIds);
@@ -1675,10 +1677,7 @@ class LearningActivityController extends Controller
         ]);
 
         if ($user->isOrganization()) {
-            $batchIds = Batch::where('owner_company_id', $user->company_id)
-                ->orWhereHas('participatingCompanies', fn ($q) => $q->where('companies.id', $user->company_id))
-                ->pluck('id');
-            $query->where(fn ($q) => $q->where('company_id', $user->company_id)->orWhereIn('batch_id', $batchIds));
+            $query->where('company_id', $user->company_id);
         } elseif ($user->isTrainer()) {
             $query->whereIn('course_id', TenantAccessService::trainerCourseIds($user));
         } elseif ($user->isStudent()) {
