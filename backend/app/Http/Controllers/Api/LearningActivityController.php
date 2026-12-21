@@ -68,8 +68,8 @@ class LearningActivityController extends Controller
             $batchIds = TenantAccessService::trainerBatchIds($user);
             $query->where(fn ($q) => $q->where('trainer_id', $user->id)
                 ->orWhere('replacement_trainer_id', $user->id)
-                ->orWhereIn('course_id', $courseIds)
-                ->orWhereIn('batch_id', $batchIds));
+                ->orWhereIn('batch_id', $batchIds)
+                ->orWhere(fn ($sub) => $sub->whereNull('batch_id')->whereIn('course_id', $courseIds)));
         } elseif ($user->isStudent()) {
             $enrollments = Enrollment::where('user_id', $user->id)
                 ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
@@ -530,6 +530,21 @@ class LearningActivityController extends Controller
 
         if (in_array($liveClass->status, ['cancelled', 'holiday'], true)) {
             return response()->json(['message' => 'Holiday or cancelled classes cannot be marked completed.'], 422);
+        }
+
+        $hasExistingUpdate = ClassCompletionUpdate::where('live_class_id', $liveClass->id)->exists();
+        if (! $user->isSuperAdmin() && ! $hasExistingUpdate) {
+            $access = $liveClass->accessState();
+            if (! ($access['has_ended'] ?? false)) {
+                $message = ($access['has_started'] ?? false)
+                    ? 'This class is still in progress. You can complete the class and upload documents after the scheduled end time.'
+                    : 'This class has not started yet. You can complete the class and upload documents only after the class finishes.';
+
+                return response()->json([
+                    'message' => $message,
+                    'access_state' => $access,
+                ], 422);
+            }
         }
 
         $data = $request->validate([

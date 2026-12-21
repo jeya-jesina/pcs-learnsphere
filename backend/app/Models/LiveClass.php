@@ -147,6 +147,9 @@ class LiveClass extends Model
      *   state: string,
      *   meeting_status: string,
      *   can_join: bool,
+     *   has_started: bool,
+     *   has_ended: bool,
+     *   can_complete: bool,
      *   starts_at: string|null,
      *   ends_at: string|null,
      *   activate_at: string|null,
@@ -162,6 +165,8 @@ class LiveClass extends Model
         $endsAt = ($this->end_time ?? $this->scheduled_at?->copy()->addMinutes((int) ($this->duration_minutes ?? 60)))?->copy()->timezone($tz);
         $activateAt = $this->activate_at?->copy()->timezone($tz);
         $deactivateAt = $this->deactivate_at?->copy()->timezone($tz);
+        $hasStarted = $startsAt ? $current->gte($startsAt) : false;
+        $hasEnded = $endsAt ? $current->gte($endsAt) : false;
 
         if ($this->meeting_status === self::MEETING_STATUS_CANCELLED || in_array($this->status, ['cancelled', 'holiday', 'completed'], true)) {
             $isCancelled = $this->meeting_status === self::MEETING_STATUS_CANCELLED || in_array($this->status, ['cancelled', 'holiday'], true);
@@ -169,6 +174,9 @@ class LiveClass extends Model
                 'state' => $isCancelled ? ($this->status === 'holiday' ? 'holiday' : 'cancelled') : 'completed',
                 'meeting_status' => $isCancelled ? self::MEETING_STATUS_CANCELLED : self::MEETING_STATUS_INACTIVE,
                 'can_join' => false,
+                'has_started' => $hasStarted,
+                'has_ended' => $hasEnded,
+                'can_complete' => false,
                 'starts_at' => $startsAt?->toIso8601String(),
                 'ends_at' => $endsAt?->toIso8601String(),
                 'activate_at' => $activateAt?->toIso8601String(),
@@ -182,6 +190,9 @@ class LiveClass extends Model
                 'state' => $this->is_auto_scheduled ? self::MEETING_STATUS_SCHEDULED : 'upcoming',
                 'meeting_status' => self::MEETING_STATUS_SCHEDULED,
                 'can_join' => false,
+                'has_started' => false,
+                'has_ended' => false,
+                'can_complete' => false,
                 'starts_at' => $startsAt?->toIso8601String(),
                 'ends_at' => $endsAt?->toIso8601String(),
                 'activate_at' => $activateAt?->toIso8601String(),
@@ -212,6 +223,9 @@ class LiveClass extends Model
                 'state' => $state,
                 'meeting_status' => $meetingStatus,
                 'can_join' => $canJoin,
+                'has_started' => $hasStarted,
+                'has_ended' => $hasEnded,
+                'can_complete' => $hasEnded,
                 'starts_at' => $startsAt->toIso8601String(),
                 'ends_at' => $endsAt->toIso8601String(),
                 'activate_at' => $windowStart->toIso8601String(),
@@ -238,6 +252,9 @@ class LiveClass extends Model
             'state' => $state,
             'meeting_status' => $meetingStatus,
             'can_join' => $canJoin,
+            'has_started' => $hasStarted,
+            'has_ended' => $hasEnded,
+            'can_complete' => $hasEnded,
             'starts_at' => $startsAt->toIso8601String(),
             'ends_at' => $endsAt->toIso8601String(),
             'activate_at' => null,

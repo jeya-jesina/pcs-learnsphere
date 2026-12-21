@@ -299,7 +299,14 @@ export function TrainerLiveClassesPage() {
           {filteredClasses.map((cls) => {
             const updateRec = classUpdates.find((u) => Number(u.live_class_id) === Number(cls.id));
             const access = cls.access_state || {};
+            const sessionTz = cls.timezone || access.timezone || 'Asia/Kolkata';
             const canJoin = Boolean(access.can_join && cls.meeting_url);
+            const hasStarted = Boolean(access.has_started);
+            const hasEnded = Boolean(access.has_ended);
+            const canComplete = Boolean(updateRec || access.can_complete || hasEnded);
+            const endTimeLabel = access.ends_at
+              ? new Intl.DateTimeFormat('en-US', { timeZone: sessionTz, hour: '2-digit', minute: '2-digit', hour12: true }).format(new Date(access.ends_at))
+              : null;
             const meetingBadgeStatus = access.meeting_status || access.state || cls.status;
             const isExpiredOrDone = ['expired', 'inactive'].includes(access.state) || ['cancelled', 'holiday', 'completed'].includes(cls.status);
             const moduleLabel = cls.current_module_number
@@ -377,10 +384,17 @@ export function TrainerLiveClassesPage() {
                           {['scheduled', 'upcoming'].includes(access.state) ? 'Scheduled (Locked)' : isExpiredOrDone ? 'Link Inactive' : 'Link Locked'}
                         </Button>
                       )}
-                      <Button size="sm" variant="secondary" onClick={() => openCompleteWorkflow(cls)}>
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        {updateRec ? 'Update Class Report & Attendance' : 'Complete Class & Upload Docs'}
-                      </Button>
+                      {canComplete ? (
+                        <Button size="sm" variant="secondary" onClick={() => openCompleteWorkflow(cls)}>
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          {updateRec ? 'Update Class Report & Attendance' : 'Complete Class & Upload Docs'}
+                        </Button>
+                      ) : hasStarted ? (
+                        <Button size="sm" variant="outline" disabled>
+                          <Clock className="h-3.5 w-3.5" />
+                          {endTimeLabel ? `Unlocks after ${endTimeLabel}` : 'Available after class ends'}
+                        </Button>
+                      ) : null}
                     </>
                   )}
                 </div>

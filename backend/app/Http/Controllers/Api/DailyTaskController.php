@@ -113,7 +113,7 @@ class DailyTaskController extends Controller
             'due_date' => ['nullable', 'date'],
             'max_marks' => ['nullable', 'integer', 'min:1', 'max:1000'],
             'allow_resubmit' => ['sometimes', 'boolean'],
-            'attachment' => ['nullable', 'file', 'mimes:pdf,doc,docx,txt,zip,png,jpg,jpeg,py,js,php', 'max:15360'],
+            'attachment' => ['nullable', 'file', 'extensions:pdf,doc,docx,zip,txt,c,cpp,h,hpp,py,js,ts,html,css,php,java,sql,json,csv,md,png,jpg,jpeg', 'max:15360'],
         ]);
 
         $course = Course::findOrFail($data['course_id']);
@@ -195,7 +195,7 @@ class DailyTaskController extends Controller
             'submission_text' => ['nullable', 'string'],
             'code_snippet' => ['nullable', 'string'],
             'resource_link' => ['nullable', 'url', 'max:500'],
-            'file' => ['nullable', 'file', 'mimes:pdf,doc,docx,zip,txt,py,js,php,java', 'max:15360'],
+            'file' => ['nullable', 'file', 'extensions:pdf,doc,docx,zip,txt,c,cpp,h,hpp,py,js,ts,html,css,php,java,sql,json,csv,md,png,jpg,jpeg', 'max:15360'],
         ]);
 
         $statusAction = $data['status_action'] ?? 'submitted';

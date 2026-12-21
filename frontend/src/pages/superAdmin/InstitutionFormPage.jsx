@@ -517,7 +517,7 @@ export function InstitutionFormPage() {
                   required
                 />
                 <Input
-                  label="Name"
+                  label="Contact Name"
                   placeholder="e.g. Karthik Rajan"
                   value={form.name}
                   onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}

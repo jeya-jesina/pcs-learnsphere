@@ -281,7 +281,8 @@ class LearnSphereTest extends TestCase
         Sanctum::actingAs($student);
         $this->postJson("/api/lessons/{$lesson->id}/complete")->assertForbidden();
 
-        // Trainer submits Class Completion Update -> Super Admin confirms -> Certificate issued to Organization
+        // Trainer submits Class Completion Update after class ends -> Super Admin confirms -> Certificate issued to Organization
+        $this->travelTo($sat->copy()->addMinutes(65));
         Sanctum::actingAs($arunTrainer);
         $updRes = $this->postJson("/api/live-classes/{$lcId}/class-update", [
             'records' => [['student_id' => $student->id, 'status' => 'present']],

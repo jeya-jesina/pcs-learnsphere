@@ -224,13 +224,27 @@ class PcsBusinessWorkflowsTest extends TestCase
         // Join attempt at 09:00 -> 403
         $this->postJson("/api/live-classes/{$lc1['id']}/join")->assertForbidden();
 
+        // Trainer cannot complete class before start or while still in progress -> 422
+        Sanctum::actingAs($arunTrainer);
+        $this->postJson("/api/live-classes/{$lc1['id']}/class-update", [
+            'records' => [['student_id' => $pcsStudent->id, 'status' => 'present']],
+        ])->assertStatus(422);
+
         // Join attempt at 10:15 (within window) -> 200 & link exposed
+        Sanctum::actingAs($pcsStudent);
         $this->travelTo($sat->copy()->setTime(10, 15));
         $this->postJson("/api/live-classes/{$lc1['id']}/join")
             ->assertOk()
             ->assertJsonPath('meeting_url', 'https://meet.google.com/seq-day1-001');
 
+        // Trainer still cannot complete class while in progress (10:15 < 11:00) -> 422
+        Sanctum::actingAs($arunTrainer);
+        $this->postJson("/api/live-classes/{$lc1['id']}/class-update", [
+            'records' => [['student_id' => $pcsStudent->id, 'status' => 'present']],
+        ])->assertStatus(422);
+
         // Join attempt AFTER 11:00 (at 11:05) -> 403 expired
+        Sanctum::actingAs($pcsStudent);
         $this->travelTo($sat->copy()->setTime(11, 5));
         $this->postJson("/api/live-classes/{$lc1['id']}/join")->assertForbidden();
 
@@ -329,6 +343,7 @@ class PcsBusinessWorkflowsTest extends TestCase
             'scheduled_at' => $sat->format('Y-m-d H:i:s'),
         ])->assertCreated()->json('live_class');
 
+        $this->travelTo($sat->copy()->addMinutes(65));
         Sanctum::actingAs($arunTrainer);
         $upd = $this->postJson("/api/live-classes/{$lc1['id']}/class-update", [
             'records' => [['student_id' => $pcsStudent->id, 'status' => 'present']],

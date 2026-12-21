@@ -17,6 +17,7 @@ import { formatDate, getApiErrorMessage, showApiErrorToast } from '../../utils/f
 
 export function StudentAssessmentsPage() {
   const mountedRef = useRef(true);
+  const fileInputRef = useRef(null);
   const [tasks, setTasks] = useState([]);
   const [search, setSearch] = useState('');
   const [courseFilter, setCourseFilter] = useState('');
@@ -27,6 +28,21 @@ export function StudentAssessmentsPage() {
   const [taskModal, setTaskModal] = useState(null);
   const [taskForm, setTaskForm] = useState({ submission_text: '', code_snippet: '', resource_link: '', file: null });
   const [saving, setSaving] = useState(false);
+
+  const resetTaskForm = () => {
+    setTaskForm({ submission_text: '', code_snippet: '', resource_link: '', file: null });
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const openTaskModal = (task) => {
+    resetTaskForm();
+    setTaskModal(task);
+  };
+
+  const closeTaskModal = () => {
+    setTaskModal(null);
+    resetTaskForm();
+  };
 
   useEffect(() => {
     mountedRef.current = true;
@@ -64,12 +80,11 @@ export function StudentAssessmentsPage() {
       if (taskForm.submission_text) fd.append('submission_text', taskForm.submission_text);
       if (taskForm.code_snippet) fd.append('code_snippet', taskForm.code_snippet);
       if (taskForm.resource_link) fd.append('resource_link', taskForm.resource_link);
-      if (taskForm.file) fd.append('file', taskForm.file);
+      if (taskForm.file instanceof File) fd.append('file', taskForm.file);
 
       await api.post(`/daily-tasks/${taskModal.id}/submit`, fd);
       toast.success('Task submitted!');
-      setTaskModal(null);
-      setTaskForm({ submission_text: '', code_snippet: '', resource_link: '', file: null });
+      closeTaskModal();
       loadData();
     } catch (err) {
       toast.error(getApiErrorMessage(err));
@@ -175,7 +190,7 @@ export function StudentAssessmentsPage() {
                       <span className="font-bold text-emerald-700">Marks: {sub.marks}/{t.max_marks}</span>
                     )}
                     {(!sub || sub.status === 'resubmit' || t.allow_resubmit) && (
-                      <Button size="sm" onClick={() => setTaskModal(t)}>
+                      <Button size="sm" onClick={() => openTaskModal(t)}>
                         <Send className="h-3.5 w-3.5" />
                         {sub ? 'Resubmit' : 'Submit Task'}
                       </Button>
@@ -189,7 +204,7 @@ export function StudentAssessmentsPage() {
       </div>
 
       {/* Task Submission Modal */}
-      <Modal open={Boolean(taskModal)} onClose={() => setTaskModal(null)} title="Submit Task" subtitle={taskModal?.title}>
+      <Modal open={Boolean(taskModal)} onClose={closeTaskModal} title="Submit Task" subtitle={taskModal?.title}>
         <form onSubmit={submitDailyTask} className="space-y-3.5">
           {taskModal?.instructions && <p className="rounded-xl bg-[#F6F8FC] p-3 text-xs text-slate-600">{taskModal.instructions}</p>}
           <Textarea label="Written Answer / Notes" rows={3} value={taskForm.submission_text} onChange={(e) => setTaskForm({ ...taskForm, submission_text: e.target.value })} />
@@ -199,10 +214,33 @@ export function StudentAssessmentsPage() {
           <Input label="Resource / GitHub / Solution Link (Optional)" type="url" value={taskForm.resource_link} onChange={(e) => setTaskForm({ ...taskForm, resource_link: e.target.value })} />
           <div>
             <label className="block text-xs font-medium text-[#171A35] mb-1">Attach File (Optional)</label>
-            <input type="file" onChange={(e) => setTaskForm({ ...taskForm, file: e.target.files?.[0] || null })} className="text-xs" />
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.doc,.docx,.zip,.txt,.c,.cpp,.h,.hpp,.py,.js,.ts,.html,.css,.php,.java,.sql,.json,.csv,.md,.png,.jpg,.jpeg"
+                onChange={(e) => setTaskForm({ ...taskForm, file: e.target.files?.[0] || null })}
+                className="text-xs"
+              />
+              {taskForm.file && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTaskForm({ ...taskForm, file: null });
+                    if (fileInputRef.current) fileInputRef.current.value = '';
+                  }}
+                  className="text-xs font-medium text-rose-600 hover:underline"
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+            <p className="mt-1 text-[11px] text-slate-500">
+              Allowed: pdf, doc, docx, zip, txt, c, cpp, h, py, js, ts, html, css, php, java, sql, json, csv, md, png, jpg (max 15 MB)
+            </p>
           </div>
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setTaskModal(null)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={closeTaskModal}>Cancel</Button>
             <Button type="submit" loading={saving}>Submit Task</Button>
           </div>
         </form>

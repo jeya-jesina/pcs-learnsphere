@@ -790,7 +790,8 @@ class EnterpriseLmsEndToEndTest extends TestCase
         ])->assertCreated();
         $liveClassId = $lcRes->json('live_class.id');
 
-        // 22 & 23 & 24. Trainer submits Class Completion Update -> Super Admin confirms -> Certificate auto-issued
+        // 22 & 23 & 24. Trainer submits Class Completion Update after class ends -> Super Admin confirms -> Certificate auto-issued
+        $this->travelTo($sat->copy()->addMinutes(65));
         Sanctum::actingAs($arunTrainer);
         $updRes = $this->postJson("/api/live-classes/{$liveClassId}/complete-session", [
             'records' => [
