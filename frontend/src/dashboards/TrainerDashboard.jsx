@@ -22,6 +22,7 @@ import { StatCard } from '../components/ui/StatCard';
 import { useDashboardCards } from '../hooks/useDashboardCards';
 import api from '../services/api';
 import { formatDate, getApiErrorMessage } from '../utils/formatters';
+import { getNextSixUpcomingClasses } from '../utils/liveClasses';
 
 const TRAINER_DASHBOARD_CARDS = [
   { id: 'assigned_courses', label: 'Assigned Courses', description: 'Total courses assigned to your teaching cohorts.', group: 'Summary Cards', defaultActive: true },
@@ -130,11 +131,12 @@ export function TrainerDashboard() {
     stats = {},
     courses = [],
     assigned_companies = [],
-    upcoming_classes = [],
+    upcoming_classes: rawUpcomingClasses = [],
     pending_submissions = [],
     attendance_overview = {},
     course_progress_chart = [],
   } = data;
+  const upcoming_classes = getNextSixUpcomingClasses(rawUpcomingClasses);
   const uniqueCompanies = Array.from(
     new Map((assigned_companies || []).map((a) => [a.company?.id, a.company])).values()
   ).filter(Boolean);

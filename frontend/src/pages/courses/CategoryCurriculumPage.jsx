@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  ArrowLeft,
   BookOpen,
   CheckCircle2,
   ChevronLeft,
@@ -12,7 +11,6 @@ import {
   FileText,
   Layers,
   Lock,
-  MessageSquare,
   Plus,
   Sparkles,
   Trash2,
@@ -25,9 +23,9 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { ErrorState } from '../../components/ui/ErrorState';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
-import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { Tabs } from '../../components/ui/Tabs';
+import { CourseDetailsHeader } from '../../components/courses/CourseDetailsHeader';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { getApiErrorMessage, showApiErrorToast } from '../../utils/formatters';
@@ -438,62 +436,21 @@ export function CategoryCurriculumPage() {
       ? '/trainer/courses'
       : '/student/courses';
 
-  const discussionsRoute =
-    user?.role === 'super_admin'
-      ? '/super-admin/discussions'
-      : user?.role === 'organization'
-      ? '/organization/discussions'
-      : user?.role === 'trainer'
-      ? '/trainer/discussions'
-      : '/student/discussions';
-
   return (
     <div className="space-y-6">
-      <PageHeader
+      <CourseDetailsHeader
         breadcrumbs={[
           { label: 'Dashboard', to: dashboardRoute },
           { label: user?.role === 'super_admin' ? 'Course Management' : 'Courses', to: listRoute },
           { label: category.name },
         ]}
         title={category.name}
-        subtitle={category.description || 'Explore modules, daily lesson plans, and learning resources in this course curriculum.'}
+        modulesCount={modules_count}
+        durationDays={total_duration_days}
+        onBack={() => navigate(listRoute)}
+        viewMode={viewMode}
+        onViewModeChange={switchMode}
       />
-
-      <div className="rounded-2xl border border-[#E2E7FB] bg-white p-4 sm:p-5 shadow-[0_4px_20px_-6px_rgba(17,21,107,0.08)] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => navigate(listRoute)} className="shrink-0">
-            <ArrowLeft className="h-4 w-4" />
-            Back
-          </Button>
-          <span className="hidden sm:inline-block h-4 w-px bg-[#E2E7FB] mx-0.5" aria-hidden="true" />
-          <Badge tone="blue">{category.name}</Badge>
-          <Badge tone="navy">
-            {modules_count} {modules_count === 1 ? 'Module' : 'Modules'}
-          </Badge>
-          <span className="inline-flex items-center rounded-full border border-[#E2E7FB] bg-[#F5F7FF] px-2.5 py-0.5 text-xs font-semibold text-[#11156B]">
-            {total_duration_days} {total_duration_days === 1 ? 'Day' : 'Days'}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {hasFullAccess && (
-            <Link to={discussionsRoute}>
-              <Button variant="outline" size="sm">
-                <MessageSquare className="h-4 w-4" />
-                Cohort Chat
-              </Button>
-            </Link>
-          )}
-          <Tabs
-            activeTab={viewMode}
-            onChange={switchMode}
-            tabs={[
-              { value: 'overview', label: 'Course Overview', icon: BookOpen },
-              { value: 'player', label: 'Study Workspace', icon: FileText },
-            ]}
-          />
-        </div>
-      </div>
 
       {viewMode === 'overview' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

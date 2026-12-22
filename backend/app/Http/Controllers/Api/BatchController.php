@@ -963,12 +963,13 @@ class BatchController extends Controller
 
     public function show(Request $request, Batch $batch): JsonResponse
     {
-        MeetingScheduleService::reconcileIfDue();
-
         $user = $request->user()->load('role');
         if (! TenantAccessService::canAccessBatch($user, $batch)) {
             return response()->json(['message' => 'Forbidden.'], 403);
         }
+
+        MeetingScheduleService::extendMissingFutureSessions($batch);
+        MeetingScheduleService::reconcileIfDue();
 
         $batch->load([
             'course' => fn ($q) => $q->with(['category:id,name,description', 'modules.lessons', 'company:id,company_name', 'instructor:id,user_code,name']),

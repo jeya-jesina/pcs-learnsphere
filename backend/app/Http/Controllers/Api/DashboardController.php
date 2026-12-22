@@ -157,6 +157,17 @@ class DashboardController extends Controller
         });
     }
 
+    /**
+     * Shared base query for the rolling window of upcoming/active class sessions.
+     * Excludes completed, cancelled, and holiday sessions; sorted chronologically.
+     */
+    private function baseUpcomingClassesQuery()
+    {
+        return LiveClass::whereIn('status', ['scheduled', 'rescheduled', 'live'])
+            ->orderBy('scheduled_at')
+            ->orderBy('id');
+    }
+
     public function superAdmin(Request $request): JsonResponse
     {
         MeetingScheduleService::reconcileIfDue();
@@ -165,6 +176,13 @@ class DashboardController extends Controller
         $studentRoleId = Role::where('name', Role::STUDENT)->value('id');
 
         $companyId = $request->integer('company_id') ?: null;
+        $batchId = $request->integer('batch_id') ?: null;
+        if ($batchId) {
+            $selectedBatch = Batch::find($batchId);
+            if ($selectedBatch) {
+                MeetingScheduleService::extendMissingFutureSessions($selectedBatch);
+            }
+        }
         $resolvedRange = $this->resolveDateRange($request);
         $rangeStart = $resolvedRange['start'];
         $rangeEnd = $resolvedRange['end'];
@@ -193,11 +211,13 @@ class DashboardController extends Controller
         }
 
         $liveClassCompanyScope = function ($q) use ($companyId) {
-            $q->where('company_id', $companyId)
-                ->orWhereHas('batch', function ($bq) use ($companyId) {
-                    $bq->where('owner_company_id', $companyId)
-                        ->orWhereHas('participatingCompanies', fn ($pq) => $pq->where('companies.id', $companyId));
-                });
+            $q->where(function ($sub) use ($companyId) {
+                $sub->where('company_id', $companyId)
+                    ->orWhereHas('batch', function ($bq) use ($companyId) {
+                        $bq->where('owner_company_id', $companyId)
+                            ->orWhereHas('participatingCompanies', fn ($pq) => $pq->where('companies.id', $companyId));
+                    });
+            });
         };
 
         $organizationCompaniesQuery = $applyDateRange(Company::where('company_type', 'organization'));
@@ -255,18 +275,17 @@ class DashboardController extends Controller
             return $arr;
         };
 
-        $upcomingQuery = LiveClass::with($sessionRelations)
+        $upcomingQuery = $this->baseUpcomingClassesQuery()
+            ->with($sessionRelations)
             ->withCount([
                 'attendanceRecords',
                 'attendanceRecords as present_attendance_count' => fn ($q) => $q->whereIn('status', ['present', 'late']),
             ])
             ->when($companyId, $liveClassCompanyScope)
-            ->tap(fn ($q) => $applyDateRange($q, 'scheduled_at'))
-            ->whereIn('status', ['scheduled', 'rescheduled', 'live'])
-            ->where('scheduled_at', '>=', now()->subHours(2))
-            ->orderBy('scheduled_at');
+            ->when($batchId, fn ($q) => $q->where('batch_id', $batchId))
+            ->tap(fn ($q) => $applyDateRange($q, 'scheduled_at'));
 
-        $upcomingModels = (clone $upcomingQuery)->take(8)->get();
+        $upcomingModels = (clone $upcomingQuery)->take(6)->get();
 
         $upcomingBatchIds = $upcomingModels->pluck('batch_id')->filter()->unique()->values();
         $recentPastModels = LiveClass::with($sessionRelations)
@@ -861,14 +880,28 @@ class DashboardController extends Controller
             ->distinct('user_id')
             ->count('user_id');
 
+        foreach ($batches->whereIn('status', ['upcoming', 'active']) as $assignedBatch) {
+            MeetingScheduleService::extendMissingFutureSessions($assignedBatch);
+        }
         MeetingScheduleService::reconcileIfDue();
 
         $upcomingClasses = $applyDateRange(
-            LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'company:id,company_name'])
-                ->where(fn ($q) => $q->where('trainer_id', $trainer->id)->orWhere('replacement_trainer_id', $trainer->id)->orWhereIn('batch_id', $batchIds))
-                ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
-                ->where('scheduled_at', '>=', now()->subHours(2))
-                ->orderBy('scheduled_at'),
+            $this->baseUpcomingClassesQuery()
+                ->with(['course:id,title', 'batch:id,name,batch_code', 'company:id,company_name'])
+                ->where(function ($q) use ($trainer, $batchIds) {
+                    $q->where('trainer_id', $trainer->id)
+                        ->orWhere('replacement_trainer_id', $trainer->id)
+                        ->orWhereIn('batch_id', $batchIds);
+                })
+                ->when($companyId, function ($q) use ($companyId) {
+                    $q->where(function ($sub) use ($companyId) {
+                        $sub->where('company_id', $companyId)
+                            ->orWhereHas('batch', function ($bq) use ($companyId) {
+                                $bq->where('owner_company_id', $companyId)
+                                    ->orWhereHas('participatingCompanies', fn ($pq) => $pq->where('companies.id', $companyId));
+                            });
+                    });
+                }),
             'scheduled_at'
         )
             ->take(6)
@@ -1060,16 +1093,18 @@ class DashboardController extends Controller
 
         $continueLearning = $enrollments->where('status', '!=', 'completed')->sortByDesc('updated_at')->first();
 
+        foreach ($enrollments->pluck('batch')->filter()->unique('id')->whereIn('status', ['upcoming', 'active']) as $enrolledBatch) {
+            MeetingScheduleService::extendMissingFutureSessions($enrolledBatch);
+        }
         MeetingScheduleService::reconcileIfDue();
 
         $rawUpcoming = $applyDateRange(
-            LiveClass::with(['course:id,title,category_id', 'course.category:id,name', 'batch:id,name,batch_code', 'lesson:id,title,day_number', 'trainer:id,user_code,name', 'replacementTrainer:id,user_code,name'])
-                ->whereIn('batch_id', $enrolledBatchIds)
-                ->where('scheduled_at', '>=', now()->subHours(2))
-                ->orderBy('scheduled_at'),
+            $this->baseUpcomingClassesQuery()
+                ->with(['course:id,title,category_id', 'course.category:id,name', 'batch:id,name,batch_code', 'lesson:id,title,day_number', 'trainer:id,user_code,name', 'replacementTrainer:id,user_code,name'])
+                ->whereIn('batch_id', $enrolledBatchIds),
             'scheduled_at'
         )
-            ->take(15)
+            ->take(6)
             ->get();
 
         $seqMap = MeetingScheduleService::resolveBatchSessionSequenceMap($rawUpcoming);

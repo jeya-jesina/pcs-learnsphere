@@ -33,6 +33,7 @@ import { StatCard } from '../components/ui/StatCard';
 import { useDashboardCards } from '../hooks/useDashboardCards';
 import api from '../services/api';
 import { formatDate, getApiErrorMessage } from '../utils/formatters';
+import { getNextSixUpcomingClasses } from '../utils/liveClasses';
 
 const SUPER_ADMIN_DASHBOARD_CARDS = [
   { id: 'courses_batches', label: 'Platform Courses & Batches', description: 'Active courses and cohort batches across the platform.', group: 'Summary Cards', defaultActive: true },
@@ -231,8 +232,9 @@ export function SuperAdminDashboard() {
     company_chart = [],
     course_enrollment_chart = [],
     pie_charts = {},
-    upcoming_schedules = [],
+    upcoming_schedules: rawUpcomingSchedules = [],
   } = data;
+  const upcoming_schedules = getNextSixUpcomingClasses(rawUpcomingSchedules);
 
   const summaryCardRenderers = {
     courses_batches: (idx) => (
