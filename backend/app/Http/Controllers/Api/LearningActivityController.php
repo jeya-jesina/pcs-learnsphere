@@ -1716,6 +1716,7 @@ class LearningActivityController extends Controller
 
         $certs = $query->latest('issued_at')->get()->map(function (Certificate $c) use ($user) {
             $arr = $c->toArray();
+            $arr['display_certificate_no'] = $c->display_certificate_no;
             if ($c->user) {
                 $arr['user'] = TenantAccessService::sanitizeStudentForViewer($c->user, $user);
             }
@@ -1737,15 +1738,23 @@ class LearningActivityController extends Controller
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
-        if (! $certificate->pdf_path || ! Storage::disk('local')->exists($certificate->pdf_path)) {
+        if (! $certificate->pdf_path || ! str_starts_with($certificate->pdf_path, 'certificates/v2-') || ! Storage::disk('local')->exists($certificate->pdf_path)) {
             CertificateService::generateAndStorePdf($certificate);
             $certificate->refresh();
         }
 
-        return response()->download(
+        $response = response()->download(
             Storage::disk('local')->path($certificate->pdf_path),
-            $certificate->certificate_number . '.pdf'
+            $certificate->certificate_number . '.pdf',
+            [
+                'Cache-Control' => 'private, no-store, no-cache, must-revalidate, max-age=0',
+                'Pragma' => 'no-cache',
+                'Expires' => '0',
+            ]
         );
+        $response->setPrivate();
+
+        return $response;
     }
 
     public function verifyPublicCertificate(string $certificateNumber): JsonResponse
@@ -1768,6 +1777,7 @@ class LearningActivityController extends Controller
             'valid' => $certificate->status === 'valid',
             'certificate' => [
                 'certificate_number' => $certificate->certificate_number,
+                'display_certificate_no' => $certificate->display_certificate_no,
                 'status' => $certificate->status,
                 'issued_at' => $certificate->issued_at,
                 'start_date' => $certificate->start_date?->toDateString(),
@@ -1776,11 +1786,12 @@ class LearningActivityController extends Controller
                 'completion_date' => $certificate->completion_date ?? $certificate->issued_at,
                 'revoked_at' => $certificate->revoked_at,
                 'revocation_reason' => $certificate->revocation_reason,
-                'student_name' => $certificate->user?->name,
+                'student_name' => $certificate->recipient_name ?: $certificate->user?->name,
                 'student_code' => $certificate->user?->user_code,
-                'organization' => $certificate->company?->company_name,
-                'course_title' => $certificate->course?->title,
-                'course_provider' => $certificate->course?->company?->company_name,
+                'purpose_of_joining' => $certificate->purpose_of_joining ?: 'Course',
+                'organization' => $certificate->company?->company_name ?: 'PCS Software Solutions',
+                'course_title' => $certificate->course_name ?: $certificate->course?->title,
+                'course_provider' => $certificate->course?->company?->company_name ?: 'Pavitha Consultancy Services (PCS)',
                 'trainer_name' => $certificate->course?->instructor?->name,
             ],
         ]);

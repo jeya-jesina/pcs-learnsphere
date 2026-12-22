@@ -172,12 +172,45 @@ class CodeGeneratorService
         return $code;
     }
 
+    /**
+     * Allocate the next sequential PCS certificate code (e.g. PCS001, PCS002, ...).
+     *
+     * @return array{sequence: int, code: string}
+     */
+    public static function allocateNextCertificateIdentity(): array
+    {
+        $maxSeq = (int) (Certificate::query()->max('display_sequence') ?? 0);
+
+        $existingCodes = Certificate::query()
+            ->where('certificate_number', 'like', 'PCS%')
+            ->pluck('certificate_number');
+
+        foreach ($existingCodes as $existing) {
+            if (is_string($existing) && preg_match('/^PCS(\d+)$/i', $existing, $m)) {
+                $num = (int) $m[1];
+                if ($num > $maxSeq) {
+                    $maxSeq = $num;
+                }
+            }
+        }
+
+        $next = $maxSeq + 1;
+        do {
+            $code = 'PCS' . str_pad((string) $next, 3, '0', STR_PAD_LEFT);
+            $exists = Certificate::where('certificate_number', $code)->exists();
+            if ($exists) {
+                $next++;
+            }
+        } while ($exists);
+
+        return [
+            'sequence' => $next,
+            'code' => $code,
+        ];
+    }
+
     public static function certificateNumber(): string
     {
-        do {
-            $code = 'PCS-CERT-' . date('Y') . '-' . strtoupper(Str::random(8));
-        } while (Certificate::where('certificate_number', $code)->exists());
-
-        return $code;
+        return self::allocateNextCertificateIdentity()['code'];
     }
 }

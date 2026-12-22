@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { PcsLogo } from '../components/ui/PcsLogo';
+import { FloatingBatchChatWidget } from '../components/chat/FloatingBatchChatWidget';
 import { GlobalHeaderSearch } from '../components/ui/GlobalHeaderSearch';
 import { PageLoader } from '../components/ui/Skeleton';
 import pcsIconImg from '../assets/pcs-icon.png';
@@ -51,7 +52,8 @@ const NAV_BY_ROLE = {
     { label: 'Batches', to: '/super-admin/batches', icon: Layers },
     { label: 'Class Updates', to: '/super-admin/class-updates', icon: CheckCheck },
     { label: 'Reallocation Requests', to: '/super-admin/reallocation-requests', icon: CalendarClock },
-    { label: 'Batch Discussions', to: '/super-admin/discussions', icon: MessageSquare },
+    // { label: 'Batch Discussions', to: '/super-admin/discussions', icon: MessageSquare },
+    { label: 'Certificates', to: '/super-admin/certificates', icon: Award },
     { label: 'Reports', to: '/super-admin/reports', icon: BarChart3 },
     { label: 'Email Delivery Logs', to: '/super-admin/emails', icon: Mail },
     { label: 'Audit Logs', to: '/super-admin/audit-logs', icon: ShieldCheck },
@@ -61,7 +63,7 @@ const NAV_BY_ROLE = {
     { label: 'Students', to: '/organization/students', icon: GraduationCap },
     { label: 'Platform Course Catalog', to: '/organization/courses', icon: BookOpen },
     { label: 'Assigned Batches', to: '/organization/batches', icon: Layers },
-    { label: 'Batch Group Chat', to: '/organization/discussions', icon: MessageSquare },
+    // { label: 'Batch Group Chat', to: '/organization/discussions', icon: MessageSquare },
     { label: 'Reports & Certificates', to: '/organization/reports', icon: BarChart3 },
     { label: 'Email Delivery Logs', to: '/organization/emails', icon: Mail },
     { label: 'Audit Logs', to: '/organization/audit-logs', icon: ShieldCheck },
@@ -72,7 +74,7 @@ const NAV_BY_ROLE = {
     { label: 'Assigned Batches', to: '/trainer/batches', icon: Layers },
     { label: 'Live Classes & Attendance', to: '/trainer/live-classes', icon: Video },
     { label: 'Tasks', to: '/trainer/assignments', icon: ClipboardCheck },
-    { label: 'Batch Group Chat', to: '/trainer/discussions', icon: MessageSquare },
+    // { label: 'Batch Group Chat', to: '/trainer/discussions', icon: MessageSquare },
     { label: 'Leave & Availability', to: '/trainer/availability', icon: CalendarClock },
   ],
   student: [
@@ -81,7 +83,7 @@ const NAV_BY_ROLE = {
     { label: 'My Batch Courses', to: '/student/courses', icon: GraduationCap },
     { label: 'Live Classes & Leave', to: '/student/live-classes', icon: Video },
     { label: 'Tasks', to: '/student/assessments', icon: ClipboardCheck },
-    { label: 'Batch Group Chat', to: '/student/discussions', icon: MessageSquare },
+    // { label: 'Batch Group Chat', to: '/student/discussions', icon: MessageSquare },
     { label: 'Certificates', to: '/student/certificates', icon: Award },
   ],
 };
@@ -574,6 +576,8 @@ export function DashboardLayout() {
           </div>
         </main>
       </div>
+
+      <FloatingBatchChatWidget />
     </div>
   );
 }

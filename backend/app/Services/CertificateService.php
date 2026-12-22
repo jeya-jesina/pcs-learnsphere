@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Mail\PlatformNotificationMail;
 use App\Models\AssignmentSubmission;
 use App\Models\Attendance;
 use App\Models\Batch;
@@ -18,7 +17,6 @@ use App\Models\LessonProgress;
 use App\Models\LiveClass;
 use App\Models\Quiz;
 use App\Models\QuizAttempt;
-use App\Models\Role;
 use App\Models\User;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -161,10 +159,13 @@ class CertificateService
                     ->first();
 
                 if (! $certificate) {
-                    $certNumber = CodeGeneratorService::certificateNumber();
+                    $identity = CodeGeneratorService::allocateNextCertificateIdentity();
+                    $certNumber = $identity['code'];
                     $verificationHash = hash('sha256', $certNumber . '|' . $student->id . '|' . $course->id . '|' . Str::uuid());
-                    $student->loadMissing('company');
-                    $isOrgStudent = $student->company?->company_type === 'organization';
+                    $rawPurpose = trim((string) ($student->purpose_of_joining ?? 'Course'));
+                    $purpose = in_array(ucfirst(strtolower($rawPurpose)), Certificate::PURPOSES, true)
+                        ? ucfirst(strtolower($rawPurpose))
+                        : 'Course';
 
                     $certificate = Certificate::create([
                         'company_id' => $enrollment->company_id,
@@ -173,10 +174,17 @@ class CertificateService
                         'enrollment_id' => $enrollment->id,
                         'batch_id' => $enrollment->batch_id,
                         'certificate_number' => $certNumber,
+                        'display_sequence' => $identity['sequence'],
+                        'recipient_name' => $student->name,
+                        'recipient_email' => $student->email,
+                        'purpose_of_joining' => $purpose,
+                        'course_name' => $course->title,
+                        'generation_source' => 'auto',
                         'verification_hash' => $verificationHash,
                         'status' => 'valid',
-                        'released_to_student' => ! $isOrgStudent,
-                        'released_at' => ! $isOrgStudent ? now() : null,
+                        // Flow 1: auto-generated certificates stay visible to Super Admin ONLY until confirmed & sent.
+                        'released_to_student' => false,
+                        'released_at' => null,
                         'completion_date' => $endDate,
                         'start_date' => $startDate,
                         'end_date' => $endDate,
@@ -186,41 +194,11 @@ class CertificateService
 
                     self::generateAndStorePdf($certificate);
 
-                    if ($isOrgStudent) {
-                        // Deliver to Organization dashboard & notify Organization Admin to share with their own Student
-                        $orgAdmins = User::where('company_id', $enrollment->company_id)
-                            ->whereHas('role', fn ($q) => $q->where('name', Role::ORGANIZATION))
-                            ->where('status', 'active')
-                            ->get();
-
-                        foreach ($orgAdmins as $orgAdmin) {
-                            TenantAccessService::notify(
-                                $orgAdmin->id,
-                                'Student Certificate Ready for Delivery',
-                                "{$student->name} ({$student->user_code}) completed {$course->title}. Certificate {$certificate->certificate_number} is ready in your dashboard to share with the student.",
-                                'certificate_ready_for_organization',
-                                '/organization/reports',
-                                $enrollment->company_id,
-                                true
-                            );
-                        }
-                    } else {
-                        TenantAccessService::notify(
-                            $student->id,
-                            'Certificate Issued!',
-                            "Congratulations! Your certificate {$certificate->certificate_number} for {$course->title} is ready.",
-                            'certificate_issued',
-                            '/student/certificates',
-                            $enrollment->company_id,
-                            true
-                        );
-                    }
-
                     TenantAccessService::notifySuperAdmins(
-                        'Certificate Generated',
-                        "{$student->name} ({$student->user_code}) completed {$course->title} and earned certificate {$certificate->certificate_number}.",
+                        'Certificate Generated — Ready to Review & Send',
+                        "{$student->name} ({$student->user_code}) completed {$course->title} ({$purpose}). Certificate {$certificate->certificate_number} has been auto-generated and is waiting for your confirmation in Certificates.",
                         'info',
-                        '/super-admin/reports'
+                        '/super-admin/certificates'
                     );
 
                     // Notify Super Admin if entire Batch has completed the course
@@ -282,167 +260,15 @@ class CertificateService
     }
 
     /**
-     * Generates a clean, self-contained valid PDF certificate document stored on the private disk.
+     * Generates a rich, executive A4 landscape PCS Certificate PDF stored on the private disk.
      */
     public static function generateAndStorePdf(Certificate $certificate): string
     {
-        $certificate->loadMissing(['user', 'course.company', 'course.instructor', 'company', 'batch']);
-
-        $studentName = $certificate->user?->name ?? 'Learner';
-        $studentCode = $certificate->user?->user_code ?? ('USR-' . $certificate->user_id);
-        $courseTitle = $certificate->course?->title ?? 'Course';
-        $durationLabel = $certificate->duration_label ?? $certificate->course?->duration ?? 'Program Schedule';
-        $providerName = 'Pavitha Consultancy Services (PCS)';
-        $startDate = $certificate->start_date?->format('d M Y') ?? ($certificate->batch?->start_date?->format('d M Y') ?? '—');
-        $endDate = $certificate->end_date?->format('d M Y') ?? ($certificate->completion_date?->format('d M Y') ?? ($certificate->issued_at ?? now())->format('d M Y'));
-        $issuedDate = ($certificate->issued_at ?? now())->format('d M Y');
-        $certNo = $certificate->certificate_number;
-        $verifyUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/') . '/verify/' . $certNo;
-
-        $tpl = is_array($certificate->company?->certificate_template) ? $certificate->company->certificate_template : [];
-        $useCustom = (bool) ($tpl['enabled'] ?? false);
-        $hidePcsBranding = $useCustom && (bool) ($tpl['hide_pcs_branding'] ?? false);
-        $fallbackOrg = $certificate->company?->company_name ?? $providerName;
-
-        $headerLine = ($useCustom && ! empty($tpl['issuer_name']))
-            ? strtoupper($tpl['issuer_name'])
-            : ($hidePcsBranding ? strtoupper($fallbackOrg) : 'PAVITHA CONSULTANCY SERVICES (PCS) - PCS LEARNSPHERE');
-        $titleLine = ($useCustom && ! empty($tpl['title']))
-            ? strtoupper($tpl['title'])
-            : 'CERTIFICATE OF COURSE COMPLETION';
-        $subtitleLine = ($useCustom && ! empty($tpl['subtitle']))
-            ? $tpl['subtitle']
-            : 'Has successfully completed the training program:';
-
-        $customSignatoryParts = array_filter([
-            $useCustom ? ($tpl['signatory_name'] ?? null) : null,
-            $useCustom ? ($tpl['signatory_title'] ?? null) : null,
-        ]);
-        $signatoryLine = ! empty($customSignatoryParts)
-            ? 'Authorized Signature: ' . implode(', ', $customSignatoryParts)
-            : ($hidePcsBranding ? "Authorized Signature: {$fallbackOrg}" : 'Authorized Signature: Director, Pavitha Consultancy Services (PCS)');
-        $footerLine = ($useCustom && ! empty($tpl['footer_text']))
-            ? $tpl['footer_text']
-            : ($hidePcsBranding ? "Issued by {$fallbackOrg}" : 'Verified by PCS LearnSphere');
-
-        $showOrgLine = ! $useCustom || ($tpl['show_company_name'] ?? true);
-        $orgLine = $showOrgLine
-            ? ('Organization: ' . ($certificate->company?->company_name ?? $providerName))
-            : ('Issued via ' . $providerName);
-
-        $accentHex = ($useCustom && ! empty($tpl['accent_color'])) ? $tpl['accent_color'] : '#11156B';
-        $accentRgb = self::hexToPdfRgb($accentHex);
-
-        $pdfBytes = self::buildPdfDocument([
-            $headerLine,
-            $titleLine,
-            'Certificate ID: ' . $certNo,
-            $studentName . ' (' . $studentCode . ')',
-            $orgLine,
-            $subtitleLine,
-            $courseTitle,
-            'Course Duration: ' . $durationLabel . ' | Start Date: ' . $startDate . ' | End Date: ' . $endDate,
-            'Issue Date: ' . $issuedDate . ' | Status: ' . strtoupper($certificate->status ?? 'VALID'),
-            $signatoryLine,
-            $footerLine,
-            'Verify Authenticity / QR Link: ' . $verifyUrl,
-        ], $accentRgb);
-
-        $path = 'certificates/' . $certNo . '.pdf';
+        $pdfBytes = PcsPdfCertificateRenderer::render($certificate);
+        $path = 'certificates/v2-' . $certificate->certificate_number . '.pdf';
         Storage::disk('local')->put($path, $pdfBytes);
         $certificate->update(['pdf_path' => $path]);
 
         return $path;
-    }
-
-    private static function hexToPdfRgb(string $hex): string
-    {
-        $clean = ltrim(trim($hex), '#');
-        if (strlen($clean) !== 6 || ! ctype_xdigit($clean)) {
-            return '0.067 0.082 0.420';
-        }
-        $r = number_format(hexdec(substr($clean, 0, 2)) / 255, 3, '.', '');
-        $g = number_format(hexdec(substr($clean, 2, 2)) / 255, 3, '.', '');
-        $b = number_format(hexdec(substr($clean, 4, 2)) / 255, 3, '.', '');
-
-        return "{$r} {$g} {$b}";
-    }
-
-    private static function buildPdfDocument(array $lines, string $accentRgb = '0.067 0.082 0.420'): string
-    {
-        $esc = fn (string $s): string => str_replace(['\\', '(', ')'], ['\\\\', '\\(', '\\)'], preg_replace('/[^\x20-\x7E]/', ' ', $s));
-
-        $streamLines = [
-            $accentRgb . ' RG',
-            '2 w',
-            '36 36 720 540 re S',
-            '0.149 0.220 0.659 RG',
-            '0.75 w',
-            '44 44 704 524 re S',
-            $accentRgb . ' rg',
-            'BT',
-            '/F2 11 Tf',
-            '70 520 Td',
-            '(' . $esc($lines[0]) . ') Tj',
-            '0 -34 Td',
-            '/F2 22 Tf',
-            '(' . $esc($lines[1]) . ') Tj',
-            '0 -28 Td',
-            '/F1 11 Tf',
-            '0.31 0.42 0.93 rg',
-            '(' . $esc($lines[2]) . ') Tj',
-            '0 -32 Td',
-            '0.09 0.10 0.21 rg',
-            '/F2 18 Tf',
-            '(' . $esc($lines[3]) . ') Tj',
-            '0 -22 Td',
-            '/F1 11 Tf',
-            '(' . $esc($lines[4]) . ') Tj',
-            '0 -28 Td',
-            '(' . $esc($lines[5]) . ') Tj',
-            '0 -24 Td',
-            $accentRgb . ' rg',
-            '/F2 16 Tf',
-            '(' . $esc($lines[6]) . ') Tj',
-            '0 -32 Td',
-            '0.09 0.10 0.21 rg',
-            '/F1 11 Tf',
-            '(' . $esc($lines[7]) . ') Tj',
-            '0 -18 Td',
-            '(' . $esc($lines[8]) . ') Tj',
-            '0 -18 Td',
-            '(' . $esc($lines[9]) . ') Tj',
-            '0 -18 Td',
-            '(' . $esc($lines[10]) . ') Tj',
-            '0 -28 Td',
-            '0.31 0.42 0.93 rg',
-            '/F1 9 Tf',
-            '(' . $esc($lines[11]) . ') Tj',
-            'ET',
-        ];
-
-        $contentStream = implode("\n", $streamLines);
-        $objects = [];
-        $objects[1] = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
-        $objects[2] = "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n";
-        $objects[3] = "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 612] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>\nendobj\n";
-        $objects[4] = "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n";
-        $objects[5] = "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n";
-        $objects[6] = "6 0 obj\n<< /Length " . strlen($contentStream) . " >>\nstream\n" . $contentStream . "\nendstream\nendobj\n";
-
-        $pdf = "%PDF-1.4\n";
-        $offsets = [0];
-        foreach ($objects as $num => $obj) {
-            $offsets[$num] = strlen($pdf);
-            $pdf .= $obj;
-        }
-        $xrefPos = strlen($pdf);
-        $pdf .= "xref\n0 " . (count($objects) + 1) . "\n0000000000 65535 f \n";
-        for ($i = 1; $i <= count($objects); $i++) {
-            $pdf .= sprintf("%010d 00000 n \n", $offsets[$i]);
-        }
-        $pdf .= "trailer\n<< /Size " . (count($objects) + 1) . " /Root 1 0 R >>\nstartxref\n" . $xrefPos . "\n%%EOF";
-
-        return $pdf;
     }
 }

@@ -69,7 +69,7 @@ export function CertificateVerifyPage() {
           >
             <div className="flex-1">
               <Input
-                placeholder="Enter Certificate ID (e.g. PCS-CERT-2026-...)"
+                placeholder="Enter Certificate Code (e.g. PCS001)"
                 value={lookupCode}
                 onChange={(e) => setLookupCode(e.target.value)}
                 required
@@ -128,8 +128,11 @@ export function CertificateVerifyPage() {
                   <p className="font-mono font-bold text-[#2638A8]">{result.certificate.certificate_number}</p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Course Completed</p>
+                  <p className="text-slate-500">Purpose & Program</p>
                   <p className="font-bold text-[#11156B]">{result.certificate.course_title}</p>
+                  {result.certificate.purpose_of_joining && (
+                    <p className="text-[11px] font-semibold text-[#4F6BED]">{result.certificate.purpose_of_joining}</p>
+                  )}
                 </div>
                 <div>
                   <p className="text-slate-500">Course Provider</p>

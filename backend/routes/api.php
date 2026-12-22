@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\LearningActivityController;
 use App\Http\Controllers\Api\LeaveReplacementFeedbackController;
 use App\Http\Controllers\Api\MeetingScheduleController;
 use App\Http\Controllers\Api\OrganizationController;
+use App\Http\Controllers\Api\SuperAdminCertificateController;
 use App\Http\Controllers\Api\SuperAdminController;
 use App\Http\Controllers\Api\TrainerSharingController;
 use Illuminate\Support\Facades\Route;
@@ -105,6 +106,15 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::patch('/meeting-schedules/{liveClass}', [MeetingScheduleController::class, 'superAdminUpdate']);
             Route::get('/settings', [SuperAdminController::class, 'settings']);
             Route::put('/settings', [SuperAdminController::class, 'updateSettings']);
+
+            // Super Admin Certificates Studio (Auto + Manual + Bulk Excel + Send + ZIP Download)
+            Route::get('/certificates', [SuperAdminCertificateController::class, 'index']);
+            Route::post('/certificates', [SuperAdminCertificateController::class, 'store']);
+            Route::post('/certificates/bulk', [SuperAdminCertificateController::class, 'bulkStore']);
+            Route::post('/certificates/send-bulk', [SuperAdminCertificateController::class, 'sendBulk']);
+            Route::post('/certificates/download-zip', [SuperAdminCertificateController::class, 'downloadZip']);
+            Route::post('/certificates/{certificate}/send', [SuperAdminCertificateController::class, 'send']);
+            Route::delete('/certificates/{certificate}', [SuperAdminCertificateController::class, 'destroy']);
         });
 
         // Organization Admin (Tenant-Isolated — Student management, batch/attendance/progress/certificate viewing ONLY)
