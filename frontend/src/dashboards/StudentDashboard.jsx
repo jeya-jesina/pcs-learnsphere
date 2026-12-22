@@ -38,6 +38,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useDashboardCards } from '../hooks/useDashboardCards';
 import api from '../services/api';
 import { formatDate, showApiErrorToast } from '../utils/formatters';
+import { getNextSixUpcomingClasses } from '../utils/liveClasses';
 
 const STUDENT_DASHBOARD_CARDS = [
   { id: 'welcome_hero', label: 'Welcome & Quick Resume', description: 'Personalized welcome banner and quick resume button.', group: 'Highlights & Profile', defaultActive: true },
@@ -166,13 +167,14 @@ export function StudentDashboard() {
     continue_learning,
     enrollments = [],
     courses = [],
-    upcoming_classes = [],
+    upcoming_classes: rawUpcomingClasses = [],
     pending_assignments = [],
     certificates = [],
     recent_lessons = [],
     course_progress_chart = [],
     pie_charts = {},
   } = data;
+  const upcoming_classes = getNextSixUpcomingClasses(rawUpcomingClasses);
 
   const displayCourses = courses.length > 0
     ? courses

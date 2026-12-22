@@ -33,6 +33,7 @@ import { PageLoader } from '../../components/ui/Skeleton';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { formatDate, getApiErrorMessage, showApiErrorToast } from '../../utils/formatters';
+import { getUpcomingLiveClasses, sortLiveClassesChronologically } from '../../utils/liveClasses';
 import { getActiveTimezone, resolveUserTimezone } from '../../utils/timezone';
 
 const WEEK_DAYS = [
@@ -503,10 +504,12 @@ export function BatchDetailsPage() {
     .map((c) => c.company_name)
     .filter(Boolean);
 
-  const activeSession = liveClasses.find((lc) => Boolean(lc.access_state?.can_join && lc.meeting_url));
-  const nextScheduledSession = liveClasses.find(
-    (lc) => !['completed', 'cancelled', 'holiday'].includes(lc.status)
-  );
+  const sortedLiveClasses = sortLiveClassesChronologically(liveClasses);
+  const upcomingLiveClasses = getUpcomingLiveClasses(sortedLiveClasses);
+  const displayedLiveClasses = upcomingLiveClasses.slice(0, 6);
+
+  const activeSession = sortedLiveClasses.find((lc) => Boolean(lc.access_state?.can_join && lc.meeting_url));
+  const nextScheduledSession = upcomingLiveClasses[0] || null;
   const hasMeetingConfigured = Boolean(batch.meeting_url || batch.has_meeting_url);
   const meetingActivationLabel = activeSession
     ? 'Active Now'
@@ -828,11 +831,26 @@ export function BatchDetailsPage() {
 
         {liveClasses.length > 0 && (
           <div className="space-y-2.5 pt-1">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Scheduled Class Sessions ({liveClasses.length})
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Scheduled Class Sessions ({upcomingLiveClasses.length} Upcoming / {liveClasses.length} Total)
+              </p>
+              {displayedLiveClasses.length > 0 && (
+                <p className="text-[11px] text-slate-500">
+                  Showing next {displayedLiveClasses.length} of {upcomingLiveClasses.length} upcoming
+                  {displayedLiveClasses.length > 1
+                    ? ` · ${formatDate(displayedLiveClasses[0].scheduled_at, false, displayedLiveClasses[0].timezone || batch.timezone || 'Asia/Kolkata')} – ${formatDate(displayedLiveClasses[displayedLiveClasses.length - 1].scheduled_at, false, displayedLiveClasses[displayedLiveClasses.length - 1].timezone || batch.timezone || 'Asia/Kolkata')}`
+                    : ` · ${formatDate(displayedLiveClasses[0].scheduled_at, false, displayedLiveClasses[0].timezone || batch.timezone || 'Asia/Kolkata')}`}
+                </p>
+              )}
+            </div>
+            {displayedLiveClasses.length === 0 ? (
+              <p className="rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] px-4 py-3 text-xs text-slate-500">
+                No upcoming class sessions remaining.
+              </p>
+            ) : (
             <div className="space-y-2">
-              {liveClasses.slice(0, 6).map((lc) => {
+              {displayedLiveClasses.map((lc) => {
                 const access = lc.access_state || {};
                 const canJoin = Boolean(access.can_join && lc.meeting_url);
                 const meetingStatus = access.meeting_status || lc.meeting_status || lc.status;
@@ -888,6 +906,7 @@ export function BatchDetailsPage() {
                 );
               })}
             </div>
+            )}
           </div>
         )}
       </Card>

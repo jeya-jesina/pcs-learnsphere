@@ -247,7 +247,7 @@ export function CourseManagementPage() {
           }
         />
       ) : (
-        <motion.div layout={!reduced} className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+        <motion.div layout={!reduced} className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 auto-rows-fr items-stretch">
           <AnimatePresence mode="popLayout">
             {filteredCourses.map((course, idx) => {
               const displayTitle = course.title || course.module_names;
@@ -270,10 +270,10 @@ export function CourseManagementPage() {
                   exit={reduced ? undefined : { opacity: 0, scale: 0.96 }}
                   transition={{ duration: 0.28, delay: reduced ? 0 : Math.min(idx * 0.04, 0.24), ease: 'easeOut' }}
                   whileHover={reduced ? undefined : { y: -5 }}
-                  className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-[#E2E7FB] bg-white shadow-[0_4px_20px_-6px_rgba(17,21,107,0.08)] transition-all duration-300 hover:border-[#4F6BED]/55 hover:shadow-[0_18px_38px_-12px_rgba(38,56,168,0.22)]"
+                  className="group flex h-full flex-col overflow-hidden rounded-2xl border border-[#E2E7FB] bg-white shadow-[0_4px_20px_-6px_rgba(17,21,107,0.08)] transition-all duration-300 hover:border-[#4F6BED]/55 hover:shadow-[0_18px_38px_-12px_rgba(38,56,168,0.22)]"
                 >
-                  <div>
-                    <div className="relative h-40 overflow-hidden bg-gradient-to-br from-[#11156B] via-[#2638A8] to-[#4F6BED] p-4 flex flex-col justify-between text-white">
+                  <div className="flex flex-1 flex-col min-h-0">
+                    <div className="relative h-40 shrink-0 overflow-hidden bg-gradient-to-br from-[#11156B] via-[#2638A8] to-[#4F6BED] p-4 flex flex-col justify-between text-white">
                       {course.thumbnail_url && (
                         <img
                           src={course.thumbnail_url}
@@ -286,58 +286,62 @@ export function CourseManagementPage() {
                       <div className="pointer-events-none absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/15 to-transparent transition-transform duration-700 group-hover:translate-x-full" />
 
                       <div className="relative z-10 flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-md">
-                          <Sparkles className="h-3 w-3 text-[#E9EDFF]" />
-                          {course.category?.name || 'General'}
+                        <span
+                          className="inline-flex min-w-0 max-w-[68%] items-center gap-1.5 rounded-full border border-white/25 bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-md"
+                          title={course.category?.name || 'General'}
+                        >
+                          <Sparkles className="h-3 w-3 shrink-0 text-[#E9EDFF]" />
+                          <span className="truncate">{course.category?.name || 'General'}</span>
                         </span>
-                        <Badge status={course.status}>{course.status}</Badge>
+                        <Badge status={course.status} className="shrink-0">{course.status}</Badge>
                       </div>
 
-                      <div className="relative z-10 space-y-1">
-                        {course.course_code && (
-                          <span className="inline-block rounded-md bg-white/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white/90 backdrop-blur-xs">
-                            {course.course_code}
-                          </span>
-                        )}
-                        <h3 className="font-display text-base font-extrabold leading-snug line-clamp-2 drop-shadow-xs" title={displayTitle}>
+                      <div className="relative z-10 flex flex-col gap-1">
+                        <div className="h-5 flex items-center">
+                          {course.course_code && (
+                            <span className="inline-block truncate max-w-full rounded-md bg-white/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white/90 backdrop-blur-xs">
+                              {course.course_code}
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="h-[2.75rem] font-display text-base font-extrabold leading-[1.375rem] line-clamp-2 overflow-hidden drop-shadow-xs" title={displayTitle}>
                           {displayTitle}
                         </h3>
                       </div>
                     </div>
 
-                    <div className="p-4 space-y-3 text-xs">
-                      <p className="text-slate-600 line-clamp-2 leading-relaxed min-h-[2.25rem]">
+                    <div className="flex flex-1 flex-col p-4 gap-3 text-xs">
+                      <p className="h-[2.5rem] text-slate-600 line-clamp-2 leading-[1.25rem] overflow-hidden" title={course.description || `Includes ${displayTitle}.`}>
                         {course.description || `Includes ${displayTitle}.`}
                       </p>
 
-                      {moduleChips.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {moduleChips.slice(0, 3).map((modTitle, mIdx) => (
-                            <span
-                              key={`${course.id}-mod-${mIdx}`}
-                              className="inline-flex items-center rounded-md border border-[#E2E7FB] bg-[#F5F7FF] px-2 py-0.5 text-[11px] font-semibold text-[#2638A8]"
-                            >
-                              {modTitle}
-                            </span>
-                          ))}
-                          {moduleChips.length > 3 && (
-                            <span className="inline-flex items-center rounded-md bg-[#E9EDFF] px-2 py-0.5 text-[11px] font-semibold text-[#11156B]">
-                              +{moduleChips.length - 3} more
-                            </span>
-                          )}
-                        </div>
-                      )}
+                      <div className="h-[3.25rem] flex flex-wrap content-start items-start gap-1.5 overflow-hidden">
+                        {moduleChips.slice(0, 3).map((modTitle, mIdx) => (
+                          <span
+                            key={`${course.id}-mod-${mIdx}`}
+                            title={modTitle}
+                            className="inline-flex max-w-full items-center truncate rounded-md border border-[#E2E7FB] bg-[#F5F7FF] px-2 py-0.5 text-[11px] font-semibold leading-4 text-[#2638A8]"
+                          >
+                            <span className="truncate">{modTitle}</span>
+                          </span>
+                        ))}
+                        {moduleChips.length > 3 && (
+                          <span className="inline-flex shrink-0 items-center rounded-md bg-[#E9EDFF] px-2 py-0.5 text-[11px] font-semibold leading-4 text-[#11156B]">
+                            +{moduleChips.length - 3} more
+                          </span>
+                        )}
+                      </div>
 
-                      <div className="grid grid-cols-3 gap-2 pt-1">
-                        <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-2.5 py-2 text-center">
+                      <div className="mt-auto grid grid-cols-3 gap-2 pt-1 shrink-0">
+                        <div className="h-[3.5rem] flex flex-col items-center justify-center rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-2.5 text-center">
                           <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Modules</p>
                           <p className="mt-0.5 font-display text-sm font-extrabold text-[#11156B]">{modulesCount}</p>
                         </div>
-                        <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-2.5 py-2 text-center">
+                        <div className="h-[3.5rem] flex flex-col items-center justify-center rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-2.5 text-center">
                           <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Lessons</p>
                           <p className="mt-0.5 font-display text-sm font-extrabold text-[#11156B]">{lessonsCount}</p>
                         </div>
-                        <div className="rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-2.5 py-2 text-center">
+                        <div className="h-[3.5rem] flex flex-col items-center justify-center rounded-xl border border-[#EDF1FE] bg-[#F8FAFF] px-2.5 text-center">
                           <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Duration</p>
                           <p className="mt-0.5 font-display text-sm font-extrabold text-[#2638A8]">{durationDays}d</p>
                         </div>
@@ -345,14 +349,14 @@ export function CourseManagementPage() {
                     </div>
                   </div>
 
-                  <div className="border-t border-[#EDF1FE] p-3.5 space-y-2 bg-[#F8FAFF]/80">
+                  <div className="mt-auto shrink-0 border-t border-[#EDF1FE] p-3.5 space-y-2 bg-[#F8FAFF]/80">
                     <Link to={`${courseBasePath}/${course.id}`} className="block">
-                      <Button size="sm" variant="primary" className="w-full justify-between px-3.5">
-                        <span className="inline-flex items-center gap-1.5">
-                          <Layers className="h-3.5 w-3.5" />
-                          Curriculum & Daily Plan
+                      <Button size="sm" variant="primary" className="w-full h-9 justify-between px-3.5 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                          <Layers className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">Curriculum & Daily Plan</span>
                         </span>
-                        <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+                        <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5" />
                       </Button>
                     </Link>
                     {canCreateCourse && (
@@ -363,9 +367,9 @@ export function CourseManagementPage() {
                           variant="outline"
                           onClick={() => openEditCourse(course)}
                           title={`Edit ${displayTitle}`}
-                          className="w-full"
+                          className="w-full h-9 whitespace-nowrap"
                         >
-                          <Edit3 className="h-3.5 w-3.5 text-[#2638A8]" />
+                          <Edit3 className="h-3.5 w-3.5 shrink-0 text-[#2638A8]" />
                           Edit
                         </Button>
                         <Button
@@ -374,9 +378,9 @@ export function CourseManagementPage() {
                           variant="outline"
                           onClick={() => setDeleteTarget(course)}
                           title={`Delete ${displayTitle}`}
-                          className="w-full border-rose-200 text-rose-600 hover:bg-rose-50 hover:border-rose-300"
+                          className="w-full h-9 whitespace-nowrap border-rose-200 text-rose-600 hover:bg-rose-50 hover:border-rose-300"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Trash2 className="h-3.5 w-3.5 shrink-0" />
                           Delete
                         </Button>
                       </div>

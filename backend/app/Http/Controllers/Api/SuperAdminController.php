@@ -115,6 +115,7 @@ class SuperAdminController extends Controller
     public function companies(Request $request): JsonResponse
     {
         $status = $request->string('status')->toString();
+        $companyType = $request->string('company_type')->toString();
         $search = $request->string('search')->toString();
 
         $companies = Company::query()
@@ -126,14 +127,21 @@ class SuperAdminController extends Controller
                 'batches',
             ])
             ->when($status, fn ($q) => $q->where('status', $status))
+            ->when(in_array($companyType, ['owner', 'organization'], true), fn ($q) => $q->where('company_type', $companyType))
             ->when($search, fn ($q) => $q->where(function ($sub) use ($search) {
                 $sub->where('company_name', 'like', "%{$search}%")
                     ->orWhere('company_email', 'like', "%{$search}%")
                     ->orWhere('organization_code', 'like', "%{$search}%")
                     ->orWhere('vendor_code', 'like', "%{$search}%");
             }))
-            ->orderByRaw("CASE WHEN company_type = 'owner' THEN 0 ELSE 1 END")
-            ->latest()
+            ->when(
+                $companyType === 'organization',
+                fn ($q) => $q->orderByRaw('CASE WHEN organization_number IS NULL THEN 1 ELSE 0 END')
+                    ->orderBy('organization_number')
+                    ->orderBy('company_name'),
+                fn ($q) => $q->orderByRaw("CASE WHEN company_type = 'owner' THEN 0 ELSE 1 END")
+                    ->latest()
+            )
             ->get()
             ->map(function (Company $c) {
                 return [
@@ -1015,11 +1023,13 @@ class SuperAdminController extends Controller
         $viewer = $request->user()->load('role');
         $role = $request->string('role')->toString();
         $companyId = $request->integer('company_id') ?: null;
+        $companyType = $request->string('company_type')->toString();
         $institutionId = $request->integer('institution_id') ?: null;
         $managementType = $request->string('management_type')->toString();
-        $search = $request->string('search')->toString();
+        $search = trim($request->string('search')->toString());
+        $perPage = $request->integer('per_page') ?: null;
 
-        $users = User::with([
+        $query = User::with([
             'role:id,name,display_name',
             'company:id,vendor_code,organization_number,organization_code,company_name,company_type,organization_type',
             'institution:id,institution_code,name,company_name,college_name,institution_type',
@@ -1030,21 +1040,44 @@ class SuperAdminController extends Controller
             ->withCount(['enrollments'])
             ->when($role, fn ($q) => $q->whereHas('role', fn ($r) => $r->where('name', $role)))
             ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
+            ->when(in_array($companyType, ['owner', 'organization'], true), fn ($q) => $q->whereHas('company', fn ($c) => $c->where('company_type', $companyType)))
             ->when($institutionId, fn ($q) => $q->where('institution_id', $institutionId))
             ->when($managementType, fn ($q) => $q->where('management_type', $managementType))
-            ->when($search, fn ($q) => $q->where(function ($sub) use ($search) {
+            ->when($search !== '', fn ($q) => $q->where(function ($sub) use ($search) {
                 $sub->where('name', 'like', "%{$search}%")
                     ->orWhere('user_code', 'like', "%{$search}%")
                     ->orWhere('college_name', 'like', "%{$search}%")
                     ->orWhere('degree', 'like', "%{$search}%")
                     ->orWhere('expertise', 'like', "%{$search}%")
+                    ->orWhereHas('course', fn ($cr) => $cr->where('title', 'like', "%{$search}%")->orWhere('course_code', 'like', "%{$search}%"))
+                    ->orWhereHas('company', fn ($c) => $c->where('company_name', 'like', "%{$search}%")
+                        ->orWhere('organization_code', 'like', "%{$search}%"))
                     ->orWhere(function ($emailSub) use ($search) {
                         $emailSub->where('email', 'like', "%{$search}%")
                             ->whereHas('company', fn ($c) => $c->where('company_type', 'owner'));
                     });
             }))
-            ->latest()
-            ->get()
+            ->latest();
+
+        if ($perPage !== null) {
+            $perPage = max(1, min(100, $perPage));
+            $paginator = $query->paginate($perPage);
+            $items = collect($paginator->items())
+                ->map(fn (User $u) => TenantAccessService::sanitizeStudentForViewer($u, $viewer))
+                ->values();
+
+            return response()->json([
+                'users' => $items,
+                'pagination' => [
+                    'current_page' => $paginator->currentPage(),
+                    'last_page' => $paginator->lastPage(),
+                    'per_page' => $paginator->perPage(),
+                    'total' => $paginator->total(),
+                ],
+            ]);
+        }
+
+        $users = $query->get()
             ->map(fn (User $u) => TenantAccessService::sanitizeStudentForViewer($u, $viewer));
 
         return response()->json(['users' => $users]);

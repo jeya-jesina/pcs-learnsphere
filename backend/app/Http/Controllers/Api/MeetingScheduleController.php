@@ -25,6 +25,7 @@ class MeetingScheduleController extends Controller
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
+        MeetingScheduleService::extendMissingFutureSessions($batch);
         MeetingScheduleService::reconcileIfDue();
 
         $liveClasses = LiveClass::with(['trainer:id,user_code,name', 'replacementTrainer:id,user_code,name', 'lesson:id,title,day_number'])

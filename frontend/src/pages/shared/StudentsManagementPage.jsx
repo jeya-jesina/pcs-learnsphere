@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowUpRight, GraduationCap, MailWarning, Plus, RefreshCw, Search, Upload } from 'lucide-react';
+import { ArrowUpRight, Building2, GraduationCap, MailWarning, Plus, RefreshCw, Search, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -12,6 +12,7 @@ import { Input, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Pagination } from '../../components/ui/Pagination';
+import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { Tabs } from '../../components/ui/Tabs';
 import { useAuth } from '../../hooks/useAuth';
@@ -45,7 +46,11 @@ export function StudentsManagementPage() {
   const basePath = isSuperAdmin ? '/super-admin' : '/organization';
 
   const [students, setStudents] = useState([]);
+  const [organizations, setOrganizations] = useState([]);
+  const [orgScopedStudents, setOrgScopedStudents] = useState(null);
+  const [orgFilterLoading, setOrgFilterLoading] = useState(false);
   const [studentTab, setStudentTab] = useState('all');
+  const [selectedOrgId, setSelectedOrgId] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -67,9 +72,21 @@ export function StudentsManagementPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await api.get(`${baseApi}/users`, { params: { role: 'student' } });
-      const list = (res.data.users || []).filter((u) => u.role?.name === 'student');
+      const requests = [api.get(`${baseApi}/users`, { params: { role: 'student' } })];
+      if (isSuperAdmin) {
+        requests.push(
+          api.get('/super-admin/organizations', { params: { company_type: 'organization' } })
+        );
+      }
+      const [usersRes, orgsRes] = await Promise.all(requests);
+      const list = (usersRes.data.users || []).filter((u) => u.role?.name === 'student');
       setStudents(list);
+      if (isSuperAdmin && orgsRes) {
+        const orgList = (orgsRes.data.organizations || orgsRes.data.companies || []).filter(
+          (c) => c.company_type === 'organization'
+        );
+        setOrganizations(orgList);
+      }
     } catch (err) {
       const msg = getApiErrorMessage(err);
       setError(msg);
@@ -77,21 +94,101 @@ export function StudentsManagementPage() {
     } finally {
       setLoading(false);
     }
-  }, [baseApi]);
+  }, [baseApi, isSuperAdmin]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
+  // Exercise backend company_id filtering whenever a specific organization is selected on the Organization Students tab.
+  useEffect(() => {
+    if (!isSuperAdmin || studentTab !== 'organization' || !selectedOrgId) {
+      setOrgScopedStudents(null);
+      setOrgFilterLoading(false);
+      return undefined;
+    }
+
+    let active = true;
+    setOrgFilterLoading(true);
+    api
+      .get('/super-admin/users', {
+        params: {
+          role: 'student',
+          company_type: 'organization',
+          company_id: selectedOrgId,
+        },
+      })
+      .then((res) => {
+        if (!active) return;
+        const list = (res.data.users || []).filter((u) => u.role?.name === 'student');
+        setOrgScopedStudents(list);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setOrgScopedStudents([]);
+        toast.error(getApiErrorMessage(err, 'Failed to filter students by organization.'));
+      })
+      .finally(() => {
+        if (active) setOrgFilterLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isSuperAdmin, studentTab, selectedOrgId]);
+
+  const organizationOptions = useMemo(() => {
+    return organizations.map((org) => {
+      const label = org.organization_label
+        ? `${org.organization_label} — ${org.company_name}`
+        : org.company_name;
+      const code = org.organization_code || org.vendor_code || '';
+      const subParts = [code, org.organization_type, org.status !== 'active' ? org.status : null].filter(Boolean);
+      return {
+        value: String(org.id),
+        label,
+        sublabel: subParts.join(' · '),
+        searchText: `${org.organization_label || ''} ${org.company_name || ''} ${code} ${org.organization_type || ''} ${org.status || ''}`,
+        badge: org.students_count ?? 0,
+      };
+    });
+  }, [organizations]);
+
+  const selectedOrg = useMemo(
+    () => organizations.find((o) => String(o.id) === String(selectedOrgId)) || null,
+    [organizations, selectedOrgId]
+  );
+
+  const selectedOrgDisplay = selectedOrg
+    ? (selectedOrg.organization_label
+        ? `${selectedOrg.organization_label} — ${selectedOrg.company_name}`
+        : selectedOrg.company_name)
+    : '';
+
+  const allOrgStudentsCount = useMemo(
+    () => students.filter((s) => s.company?.company_type === 'organization').length,
+    [students]
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return students.filter((s) => {
+    const baseList =
+      isSuperAdmin && studentTab === 'organization' && selectedOrgId
+        ? (orgScopedStudents ?? [])
+        : students;
+
+    return baseList.filter((s) => {
       const isOrgStud = s.company?.company_type === 'organization';
       if (isSuperAdmin && studentTab === 'pcs' && isOrgStud) return false;
-      if (isSuperAdmin && studentTab === 'organization' && !isOrgStud) return false;
+      if (isSuperAdmin && studentTab === 'organization') {
+        if (!isOrgStud) return false;
+        if (selectedOrgId && String(s.company_id ?? s.company?.id ?? '') !== String(selectedOrgId)) {
+          return false;
+        }
+      }
       if (
         q &&
-        !`${s.name} ${s.email || ''} ${s.phone || ''} ${s.user_code || ''} ${s.college_name || ''} ${s.degree || ''} ${s.course?.title || ''} ${s.purpose_of_joining || ''} ${getStudentCompanyLabel(s)} ${getStudentTypeLabel(s)}`
+        !`${s.name} ${s.email || ''} ${s.phone || ''} ${s.user_code || ''} ${s.college_name || ''} ${s.degree || ''} ${s.course?.title || ''} ${s.course?.course_code || ''} ${s.purpose_of_joining || ''} ${getStudentCompanyLabel(s)} ${getStudentTypeLabel(s)}`
           .toLowerCase()
           .includes(q)
       ) {
@@ -99,7 +196,7 @@ export function StudentsManagementPage() {
       }
       return true;
     });
-  }, [students, isSuperAdmin, studentTab, search]);
+  }, [students, orgScopedStudents, isSuperAdmin, studentTab, selectedOrgId, search]);
 
   const pageSize = 10;
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
@@ -187,7 +284,13 @@ export function StudentsManagementPage() {
       ];
     });
 
-    const scopeName = isSuperAdmin && studentTab !== 'all' ? `${studentTab}_students` : 'all_students';
+    const orgSlug =
+      isSuperAdmin && studentTab === 'organization' && selectedOrg
+        ? (selectedOrg.organization_code || `org_${selectedOrg.id}`)
+        : '';
+    const scopeName = isSuperAdmin && studentTab !== 'all'
+      ? `${studentTab}_students${orgSlug ? `_${orgSlug}` : ''}`
+      : 'all_students';
     const safeScope = scopeName
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '_')
@@ -209,9 +312,15 @@ export function StudentsManagementPage() {
 
     const { headers, rows, filename } = buildStudentsExportPayload();
     if (format === 'pdf') {
+      const scopeParts = [
+        isSuperAdmin && studentTab !== 'all' ? `Scope: ${studentTab} students` : 'Scope: All students',
+      ];
+      if (isSuperAdmin && studentTab === 'organization' && selectedOrgDisplay) {
+        scopeParts.push(`Organization: ${selectedOrgDisplay}`);
+      }
       downloadTableAsPdf({
         title: 'Student Management Report',
-        subtitle: isSuperAdmin && studentTab !== 'all' ? `Scope: ${studentTab} students` : 'Scope: All students',
+        subtitle: scopeParts.join(' · '),
         headers,
         rows,
         filename,
@@ -278,34 +387,67 @@ export function StudentsManagementPage() {
         </Card>
       )}
 
-      <Card className="p-3 sm:p-4">
+      <Card className="relative z-20 p-3 sm:p-4">
         <div className="flex flex-col lg:flex-row lg:items-center gap-3">
           {isSuperAdmin && (
             <Tabs
               activeKey={studentTab}
-              onChange={(k) => { setStudentTab(k); setPage(1); }}
+              onChange={(k) => {
+                setStudentTab(k);
+                if (k === 'organization') {
+                  setSearch('');
+                } else {
+                  setSelectedOrgId('');
+                }
+                setPage(1);
+              }}
               className="shrink-0"
               items={[
                 { key: 'all', label: `All Students (${students.length})` },
                 { key: 'pcs', label: `PCS Students (${students.filter((s) => s.company?.company_type !== 'organization').length})` },
-                { key: 'organization', label: `Organization Students (${students.filter((s) => s.company?.company_type === 'organization').length})` },
+                { key: 'organization', label: `Organization Students (${allOrgStudentsCount})` },
               ]}
             />
           )}
           <div className="w-full lg:flex-1 min-w-0">
-            <Input
-              icon={Search}
-              placeholder="Search student name, Student ID, email, college, or degree..."
-              value={search}
-              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-              aria-label="Search students"
-            />
+            {isSuperAdmin && studentTab === 'organization' ? (
+              <SearchableSelect
+                icon={Building2}
+                value={selectedOrgId}
+                onChange={(nextId) => { setSelectedOrgId(nextId); setPage(1); }}
+                options={organizationOptions}
+                allLabel="All Organizations"
+                searchPlaceholder="Search organization name or code..."
+                emptyText="No matching organizations"
+                ariaLabel="Filter by organization"
+              />
+            ) : (
+              <Input
+                icon={Search}
+                placeholder="Search student name, Student ID, email, college, or degree..."
+                value={search}
+                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                aria-label="Search students"
+              />
+            )}
           </div>
         </div>
       </Card>
 
-        {filtered.length === 0 ? (
-          <EmptyState icon={GraduationCap} title="No students found" description="Add students to issue their Student ID and enroll them in training batches." />
+        {orgFilterLoading ? (
+          <Card className="p-10 text-center text-xs font-medium text-slate-500">
+            Loading students for {selectedOrgDisplay || 'selected organization'}...
+          </Card>
+        ) : filtered.length === 0 ? (
+          <EmptyState
+            icon={GraduationCap}
+            title="No students found"
+            description={
+              isSuperAdmin && studentTab === 'organization' && selectedOrgId
+                ? 'No students found for the selected organization.'
+                : 'Add students to issue their Student ID and enroll them in training batches.'
+            }
+          />
         ) : (
           <Card className="overflow-hidden">
             <div className="overflow-x-auto">

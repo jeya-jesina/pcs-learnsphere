@@ -1179,6 +1179,114 @@ class MeetingScheduleService
     }
 
     /**
+     * Strictly append-only extension for missing future recurring sessions within the rolling horizon.
+     * Never modifies or cancels already-generated schedules, overrides, holidays, or tombstones.
+     */
+    public static function extendMissingFutureSessions(Batch $batch, int $horizonDays = self::DEFAULT_HORIZON_DAYS): int
+    {
+        if (empty($batch->meeting_url) || ! in_array($batch->status, ['upcoming', 'active'], true)) {
+            return 0;
+        }
+
+        $classDays = Batch::normalizeClassDays($batch->class_days ?? []) ?? [];
+        if (empty($classDays)) {
+            return 0;
+        }
+
+        $tz = $batch->timezone ?: self::DEFAULT_TIMEZONE;
+        $todayLocal = Carbon::now($tz)->startOfDay();
+        $batchStartLocal = $batch->start_date
+            ? Carbon::parse($batch->start_date->toDateString(), $tz)->startOfDay()
+            : $todayLocal->copy();
+
+        $windowStart = $batchStartLocal->greaterThan($todayLocal) ? $batchStartLocal->copy() : $todayLocal->copy();
+        $maxEnd = $windowStart->copy()->addDays(max(1, $horizonDays));
+        $batchEndLocal = $batch->end_date
+            ? Carbon::parse($batch->end_date->toDateString(), $tz)->startOfDay()
+            : null;
+        $windowEnd = ($batchEndLocal && $batchEndLocal->lessThan($maxEnd)) ? $batchEndLocal->copy() : $maxEnd;
+
+        if ($windowEnd->lt($windowStart)) {
+            return 0;
+        }
+
+        $batch->loadMissing(['course.category', 'trainers']);
+        $primaryTrainerId = $batch->trainers
+            ->sortByDesc(fn ($t) => (bool) ($t->pivot?->is_primary ?? false))
+            ->first()?->id
+            ?? $batch->course?->instructor_id;
+
+        if (! $primaryTrainerId) {
+            return 0;
+        }
+
+        $holidays = collect($batch->holidays ?? [])
+            ->map(fn ($d) => substr(trim((string) $d), 0, 10))
+            ->filter()
+            ->unique()
+            ->all();
+        $startTimeStr = $batch->start_time ?: '10:00';
+        $endTimeStr = $batch->end_time;
+        $courseLabel = $batch->course?->category?->name ?? $batch->course?->title ?? 'Batch';
+
+        $created = 0;
+        $cursor = $windowStart->copy();
+        while ($cursor->lte($windowEnd)) {
+            $dayShort = $cursor->format('D');
+            $dateStr = $cursor->toDateString();
+
+            if (! in_array($dayShort, $classDays, true) || in_array($dateStr, $holidays, true)) {
+                $cursor->addDay();
+                continue;
+            }
+
+            if (self::findBatchSessionForDate($batch->id, $dateStr, $tz)) {
+                $cursor->addDay();
+                continue;
+            }
+
+            [$scheduledAt, $endAt] = self::buildUtcBounds($dateStr, $startTimeStr, $endTimeStr, $tz);
+            [$activateAt, $deactivateAt] = self::computeActivationWindow($scheduledAt, $endAt);
+
+            $liveClass = LiveClass::create([
+                'company_id' => $batch->owner_company_id,
+                'course_id' => $batch->course_id,
+                'batch_id' => $batch->id,
+                'class_date' => $dateStr,
+                'trainer_id' => $primaryTrainerId,
+                'title' => "{$courseLabel} — {$batch->name} ({$cursor->format('d M')})",
+                'platform' => $batch->platform ?: 'zoom',
+                'meeting_url' => $batch->meeting_url,
+                'scheduled_at' => $scheduledAt,
+                'end_time' => $endAt,
+                'activate_at' => $activateAt,
+                'deactivate_at' => $deactivateAt,
+                'timezone' => $tz,
+                'duration_minutes' => max(15, (int) $scheduledAt->diffInMinutes($endAt)),
+                'attendance_required' => true,
+                'reminder_minutes_before' => 15,
+                'status' => 'scheduled',
+                'meeting_status' => LiveClass::MEETING_STATUS_SCHEDULED,
+                'is_auto_scheduled' => true,
+                'is_one_day_override' => false,
+                'is_special_class' => false,
+                'original_scheduled_at' => $scheduledAt,
+                'original_end_time' => $endAt,
+            ]);
+
+            self::upsertSessionJobs($liveClass);
+            $created++;
+            $cursor->addDay();
+        }
+
+        if ($created > 0) {
+            self::assignMissingLessonsForBatch($batch);
+        }
+
+        return $created;
+    }
+
+    /**
      * Extend rolling recurring schedules across all active/upcoming batches with meeting URLs.
      */
     public static function extendRollingSchedules(int $horizonDays = self::DEFAULT_HORIZON_DAYS): int
