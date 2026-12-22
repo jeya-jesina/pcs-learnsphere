@@ -71,7 +71,11 @@ export function OrganizationReportsPage() {
 
   const downloadCertPdf = async (cert) => {
     try {
-      const res = await api.get(`/certificates/${cert.id}/pdf`, { responseType: 'blob' });
+      const res = await api.get(`/certificates/${cert.id}/pdf`, {
+        responseType: 'blob',
+        cache: false,
+        params: { t: Date.now() },
+      });
       const url = URL.createObjectURL(res.data);
       const a = document.createElement('a');
       a.href = url;
