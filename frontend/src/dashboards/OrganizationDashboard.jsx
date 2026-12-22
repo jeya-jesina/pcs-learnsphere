@@ -468,7 +468,7 @@ export function OrganizationDashboard() {
                   <p className="text-sm font-bold text-[#11156B]">{lc.title}</p>
                   <p className="text-xs text-slate-500">
                     <Calendar className="inline h-3 w-3 mr-1" />
-                    {lc.batch?.name} · Trainer: {lc.trainer?.name || 'TBA'} · {formatDate(lc.scheduled_at, true)}
+                    {lc.batch?.name} · Trainer: {lc.trainer?.name ? `${lc.trainer.name}${lc.trainer.user_code ? ` (${lc.trainer.user_code})` : ''}` : 'TBA'} · {formatDate(lc.scheduled_at, true)}
                   </p>
                 </div>
                 <Badge status={lc.status}>{lc.status}</Badge>

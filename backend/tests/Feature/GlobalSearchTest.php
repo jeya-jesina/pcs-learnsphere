@@ -38,7 +38,7 @@ class GlobalSearchTest extends TestCase
             'subscription_status' => 'active',
             'status' => 'active',
             'contact_person' => 'Alice',
-            'phone' => '+91 98400 11111',
+            'phone' => '9840011111',
             'address' => 'Chennai',
         ]);
 
@@ -51,7 +51,7 @@ class GlobalSearchTest extends TestCase
             'subscription_status' => 'active',
             'status' => 'active',
             'contact_person' => 'Bob',
-            'phone' => '+91 98400 22222',
+            'phone' => '9840022222',
             'address' => 'Coimbatore',
         ]);
 

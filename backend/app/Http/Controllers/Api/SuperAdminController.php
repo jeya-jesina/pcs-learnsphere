@@ -29,6 +29,7 @@ use App\Models\StudentLeave;
 use App\Models\TrainerAssignment;
 use App\Models\TrainerLeave;
 use App\Models\User;
+use App\Rules\IndianPhoneRule;
 use App\Services\AuditLogService;
 use App\Services\BatchScheduleConflictService;
 use App\Services\CodeGeneratorService;
@@ -151,7 +152,7 @@ class SuperAdminController extends Controller
             'organization_type' => ['nullable', Rule::in(['Institution', 'College Management', 'College', 'University', 'Company', 'Training Partner', 'Other'])],
             'company_email' => ['required', 'email', 'max:255', 'unique:companies,company_email', 'unique:users,email'],
             'contact_person' => ['required', 'string', 'max:255'],
-            'phone' => ['required', 'string', 'max:40'],
+            'phone' => ['required', 'string', new IndianPhoneRule()],
             'address' => ['required', 'string', 'max:500'],
             'state' => ['nullable', 'string', 'max:100'],
             'district' => ['nullable', 'string', 'max:100'],
@@ -569,7 +570,7 @@ class SuperAdminController extends Controller
                 'institution_type' => ['required', Rule::in(['institution'])],
                 'company_name' => ['required', 'string', 'max:255'],
                 'contact_email' => ['required', 'email', 'max:255', 'unique:users,email', 'unique:companies,company_email'],
-                'phone' => ['required', 'string', 'max:40'],
+                'phone' => ['required', 'string', new IndianPhoneRule()],
                 'registration_type' => ['nullable', Rule::in(['gst', 'pan', 'license'])],
                 'gst_number' => ['nullable', 'string', 'max:50'],
                 'pan_number' => ['nullable', 'string', 'max:50'],
@@ -698,7 +699,7 @@ class SuperAdminController extends Controller
                 'institution_type' => ['required', Rule::in(['college_management'])],
                 'contact_person' => ['required', 'string', 'max:255'],
                 'contact_email' => ['required', 'email', 'max:255', 'unique:users,email', 'unique:companies,company_email'],
-                'phone' => ['required', 'string', 'max:40'],
+                'phone' => ['required', 'string', new IndianPhoneRule()],
                 'college_name' => ['required', 'string', 'max:255'],
                 'id_proof' => ['required', 'file', 'mimes:pdf,png,jpg,jpeg,doc,docx', 'max:10240'],
             ], [
@@ -820,7 +821,7 @@ class SuperAdminController extends Controller
             'institution_type' => ['required', Rule::in(['college', 'internship', 'campus', 'program'])],
             'contact_person' => ['nullable', 'string', 'max:255'],
             'contact_email' => ['nullable', 'email', 'max:255'],
-            'phone' => ['nullable', 'string', 'max:40'],
+            'phone' => ['nullable', 'string', new IndianPhoneRule()],
             'city' => ['nullable', 'string', 'max:120'],
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
@@ -877,7 +878,7 @@ class SuperAdminController extends Controller
                 Rule::unique('users', 'email')->ignore($adminUser?->id),
                 Rule::unique('companies', 'company_email')->ignore($company?->id),
             ],
-            'phone' => ['nullable', 'string', 'max:40'],
+            'phone' => ['nullable', 'string', new IndianPhoneRule()],
             'registration_type' => ['nullable', Rule::in(['gst', 'pan', 'license'])],
             'gst_number' => ['nullable', 'string', 'max:50'],
             'pan_number' => ['nullable', 'string', 'max:50'],
@@ -1265,13 +1266,13 @@ class SuperAdminController extends Controller
             'students' => ['required', 'array', 'min:1', 'max:200'],
             'students.*.name' => ['required', 'string', 'max:255'],
             'students.*.email' => ['required', 'email', 'max:255'],
-            'students.*.phone' => ['nullable', 'string', 'max:40'],
+            'students.*.phone' => ['nullable', 'string', new IndianPhoneRule()],
             'course_id' => ['nullable', 'integer', 'exists:courses,id'],
             'batch_id' => ['nullable', 'integer', 'exists:batches,id'],
             'batch_name' => ['nullable', 'string', 'max:255'],
             'trainer_id' => ['nullable', 'integer', 'exists:users,id'],
             'start_date' => ['nullable', 'date'],
-            'end_date' => ['nullable', 'date'],
+            'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
             'class_days' => ['nullable', 'array'],
             'start_time' => ['nullable', 'string', 'max:10'],
             'end_time' => ['nullable', 'string', 'max:10'],
@@ -1501,7 +1502,7 @@ class SuperAdminController extends Controller
             $rules['college_name'] = ['required', 'string', 'max:255'];
             $rules['degree'] = ['required', 'string', 'max:120'];
             $rules['purpose_of_joining'] = ['required', Rule::in(User::PURPOSES_OF_JOINING)];
-            $rules['phone'] = ['sometimes', 'nullable', 'string', 'max:40'];
+            $rules['phone'] = ['sometimes', 'nullable', 'string', new IndianPhoneRule()];
         }
 
         $data = $request->validate($rules, User::studentFieldValidationMessages());

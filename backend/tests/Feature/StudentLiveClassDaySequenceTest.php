@@ -206,9 +206,13 @@ class StudentLiveClassDaySequenceTest extends TestCase
         // Day 5 beyond the 4 curriculum lessons must still be Day 5, never Day 1
         $this->assertSame(5, $active1[4]['current_day_number']);
 
-        // Trainer details stripped from Student LiveClass cards
-        $this->assertArrayNotHasKey('trainer', $active1[0]);
-        $this->assertArrayNotHasKey('replacement_trainer', $active1[0]);
+        // Students receive ONLY Trainer Name + ID (no email/phone/expertise) on LiveClass cards
+        if ($active1[0]['trainer'] !== null) {
+            $this->assertSame(['id', 'user_code', 'name'], array_keys($active1[0]['trainer']));
+        }
+        if ($active1[0]['replacement_trainer'] !== null) {
+            $this->assertSame(['id', 'user_code', 'name'], array_keys($active1[0]['replacement_trainer']));
+        }
 
         // 2. Cancel Day 4 session directly via Super Admin -> should not consume a Day number
         Sanctum::actingAs($superAdmin);

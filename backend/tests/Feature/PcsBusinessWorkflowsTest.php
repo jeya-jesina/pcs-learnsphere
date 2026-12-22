@@ -110,7 +110,7 @@ class PcsBusinessWorkflowsTest extends TestCase
             'company_email' => 'hod@incompletedocs.edu',
             'contact_person' => 'Dr. Kumar',
             'designation' => 'HOD',
-            'phone' => '+91 98400 88991',
+            'phone' => '9840088991',
             'address' => 'Coimbatore',
             'state' => 'Tamil Nadu',
             'district' => 'Coimbatore',

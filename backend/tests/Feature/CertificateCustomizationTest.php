@@ -44,7 +44,7 @@ class CertificateCustomizationTest extends TestCase
             'subscription_status' => 'active',
             'status' => 'active',
             'contact_person' => 'Dr. Meera',
-            'phone' => '+91 98400 99887',
+            'phone' => '9840099887',
             'address' => 'Chennai',
         ]);
 

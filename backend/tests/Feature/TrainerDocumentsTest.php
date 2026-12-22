@@ -33,7 +33,7 @@ class TrainerDocumentsTest extends TestCase
             'role' => 'trainer',
             'name' => 'Raghavendra Rao',
             'email' => 'raghav.trainer@pcs.test',
-            'phone' => '+91 98400 11223',
+            'phone' => '9840011223',
             'employment_type' => 'full_time',
             'expertise' => 'Laravel, React',
             'resume' => UploadedFile::fake()->create('raghav-resume.pdf', 120, 'application/pdf'),

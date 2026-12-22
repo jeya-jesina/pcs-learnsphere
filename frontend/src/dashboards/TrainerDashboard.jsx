@@ -408,6 +408,11 @@ export function TrainerDashboard() {
                     >
                       <div>
                         <p className="text-sm font-bold text-[#11156B]">{sub.assignment?.title || 'Assignment Submission'}</p>
+                        {sub.student?.name && (
+                          <p className="text-xs font-medium text-[#2638A8]">
+                            {sub.student.name}{sub.student.user_code ? ` (${sub.student.user_code})` : ''}
+                          </p>
+                        )}
                         <p className="text-xs text-slate-500">
                           {sub.submitted_at ? `Submitted ${formatDate(sub.submitted_at, true)}` : 'Awaiting evaluation'}
                         </p>

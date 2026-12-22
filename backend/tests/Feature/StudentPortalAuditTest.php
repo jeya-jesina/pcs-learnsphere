@@ -305,7 +305,7 @@ class StudentPortalAuditTest extends TestCase
         // Profile update & logout
         $this->putJson('/api/auth/profile', [
             'name' => 'Rohan Verma Updated',
-            'phone' => '+91 98400 11223',
+            'phone' => '9840011223',
         ])->assertOk()->assertJsonPath('user.name', 'Rohan Verma Updated');
 
         $token = $pcsStudent->createToken('audit-session')->plainTextToken;

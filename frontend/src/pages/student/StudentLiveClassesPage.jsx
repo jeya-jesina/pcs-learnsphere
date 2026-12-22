@@ -309,6 +309,14 @@ export function StudentLiveClassesPage() {
                         {cls.batch.name}
                       </p>
                     )}
+                    {(cls.replacement_trainer?.name || cls.trainer?.name) && (
+                      <p className="text-xs text-slate-600">
+                        Trainer: {(cls.replacement_trainer || cls.trainer).name}
+                        {(cls.replacement_trainer || cls.trainer).user_code
+                          ? ` (${(cls.replacement_trainer || cls.trainer).user_code})`
+                          : ''}
+                      </p>
+                    )}
                     {cls.current_topics?.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-1">
                         {cls.current_topics.map((topic) => (
@@ -429,7 +437,7 @@ export function StudentLiveClassesPage() {
             <Input label="From Date" type="date" value={leaveForm.from_date} onChange={(e) => setLeaveForm({ ...leaveForm, from_date: e.target.value })} required />
             <Input label="To Date" type="date" value={leaveForm.to_date} onChange={(e) => setLeaveForm({ ...leaveForm, to_date: e.target.value })} required />
           </div>
-          <Textarea label="Leave Reason" rows={3} value={leaveForm.reason} onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })} required />
+          <Textarea label="Leave Reason" rows={3} placeholder="Explain the reason for your leave request" value={leaveForm.reason} onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })} required />
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setLeaveOpen(false)}>Cancel</Button>
             <Button type="submit" loading={saving}>Submit Leave Request</Button>

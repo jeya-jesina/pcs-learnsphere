@@ -358,18 +358,51 @@ class TenantAccessService
             return null;
         }
 
-        if ($viewer->isSuperAdmin() || $viewer->isOrganization()) {
+        if ($viewer->isSuperAdmin()) {
             return $trainer->toArray();
+        }
+
+        if ($viewer->isOrganization() || $viewer->isStudent()) {
+            $minimal = [
+                'id' => $trainer->id,
+                'user_code' => $trainer->user_code,
+                'name' => $trainer->name,
+            ];
+            if ($trainer->relationLoaded('pivot') && $trainer->pivot) {
+                $minimal['pivot'] = [
+                    'is_primary' => (bool) ($trainer->pivot->is_primary ?? false),
+                ];
+            }
+            return $minimal;
         }
 
         if ($viewer->isTrainer() && (int) $viewer->id === (int) $trainer->id) {
             return [
                 'id' => $trainer->id,
+                'user_code' => $trainer->user_code,
                 'name' => $trainer->name,
             ];
         }
 
         return null;
+    }
+
+    /**
+     * Sanitize a collection of trainers strictly according to the viewer's role.
+     *
+     * @param iterable<User> $trainers
+     * @return array<int, array<string, mixed>>
+     */
+    public static function sanitizeTrainerList(iterable $trainers, User $viewer): array
+    {
+        $result = [];
+        foreach ($trainers as $trainer) {
+            $sanitized = self::sanitizeTrainerForViewer($trainer, $viewer);
+            if ($sanitized !== null) {
+                $result[] = $sanitized;
+            }
+        }
+        return $result;
     }
 
     /**

@@ -37,31 +37,44 @@ class RoleBasedPrivacyAndBatchAccessTest extends TestCase
         Mail::fake();
 
         $superAdmin = User::where('email', 'jesipcs@gmail.com')->firstOrFail();
+        $orgAdmin = User::whereHas('role', fn ($q) => $q->where('name', Role::ORGANIZATION))->firstOrFail();
         $trainerRole = Role::where('name', Role::TRAINER)->firstOrFail();
         $studentRole = Role::where('name', Role::STUDENT)->firstOrFail();
 
         $trainerPrimary = User::where('email', 'arunpcs@gmail.com')->firstOrFail();
         $trainerCo = User::where('email', 'divyapcs@gmail.com')->firstOrFail();
         $trainerCo->update(['status' => 'active']);
+        if (! $trainerPrimary->phone) {
+            $trainerPrimary->update(['phone' => '9876500001']);
+        }
+        if (! $trainerCo->phone) {
+            $trainerCo->update(['phone' => '9876500002']);
+        }
 
         $studentA = User::create([
             'role_id' => $studentRole->id,
-            'company_id' => $superAdmin->company_id,
+            'company_id' => $orgAdmin->company_id,
             'name' => 'Privacy Student Alpha',
             'user_code' => 'STD-PRIV-A',
             'email' => 'priv.alpha@example.com',
-            'phone' => '+91 98111 00001',
+            'phone' => '9811100001',
+            'college_name' => 'Private College A',
+            'degree' => 'B.Tech CS',
+            'purpose_of_joining' => 'Internship',
             'password' => Hash::make('Password@123'),
             'status' => 'active',
         ]);
 
         $studentB = User::create([
             'role_id' => $studentRole->id,
-            'company_id' => $superAdmin->company_id,
+            'company_id' => $orgAdmin->company_id,
             'name' => 'Privacy Student Beta',
             'user_code' => 'STD-PRIV-B',
             'email' => 'priv.beta@example.com',
-            'phone' => '+91 98111 00002',
+            'phone' => '9811100002',
+            'college_name' => 'Private College B',
+            'degree' => 'MCA',
+            'purpose_of_joining' => 'Training',
             'password' => Hash::make('Password@123'),
             'status' => 'active',
         ]);
@@ -92,7 +105,7 @@ class RoleBasedPrivacyAndBatchAccessTest extends TestCase
 
         $batch = Batch::create([
             'course_id' => $course->id,
-            'owner_company_id' => $superAdmin->company_id,
+            'owner_company_id' => $orgAdmin->company_id,
             'batch_code' => 'BCH-PRIV-01',
             'name' => 'Strict Privacy Cohort',
             'batch_type' => 'single_company',
@@ -114,12 +127,12 @@ class RoleBasedPrivacyAndBatchAccessTest extends TestCase
         foreach ([$studentA, $studentB] as $stu) {
             Enrollment::updateOrCreate(
                 ['user_id' => $stu->id, 'course_id' => $course->id],
-                ['company_id' => $superAdmin->company_id, 'batch_id' => $batch->id, 'status' => 'active', 'enrolled_at' => now()]
+                ['company_id' => $orgAdmin->company_id, 'batch_id' => $batch->id, 'status' => 'active', 'enrolled_at' => now()]
             );
         }
 
         $liveClass = LiveClass::create([
-            'company_id' => $superAdmin->company_id,
+            'company_id' => $orgAdmin->company_id,
             'course_id' => $course->id,
             'batch_id' => $batch->id,
             'lesson_id' => $lesson->id,
@@ -136,7 +149,7 @@ class RoleBasedPrivacyAndBatchAccessTest extends TestCase
         ]);
 
         TrainerReplacement::create([
-            'company_id' => $superAdmin->company_id,
+            'company_id' => $orgAdmin->company_id,
             'batch_id' => $batch->id,
             'course_id' => $course->id,
             'live_class_id' => $liveClass->id,
@@ -150,7 +163,7 @@ class RoleBasedPrivacyAndBatchAccessTest extends TestCase
         ]);
 
         $assignment = Assignment::create([
-            'company_id' => $superAdmin->company_id,
+            'company_id' => $orgAdmin->company_id,
             'course_id' => $course->id,
             'trainer_id' => $trainerCo->id,
             'title' => 'Privacy Assignment 1',
@@ -162,15 +175,15 @@ class RoleBasedPrivacyAndBatchAccessTest extends TestCase
         AssignmentSubmission::create([
             'assignment_id' => $assignment->id,
             'student_id' => $studentB->id,
-            'company_id' => $superAdmin->company_id,
-            'student_company_id' => $superAdmin->company_id,
+            'company_id' => $orgAdmin->company_id,
+            'student_company_id' => $orgAdmin->company_id,
             'submission_text' => 'Beta submission',
             'status' => 'submitted',
             'submitted_at' => now(),
         ]);
 
         $discussion = CourseDiscussion::create([
-            'company_id' => $superAdmin->company_id,
+            'company_id' => $orgAdmin->company_id,
             'course_id' => $course->id,
             'batch_id' => $batch->id,
             'title' => "{$course->title} · {$batch->name}",
@@ -183,35 +196,92 @@ class RoleBasedPrivacyAndBatchAccessTest extends TestCase
         $saBatch->assertJsonCount(2, 'batch.trainers')
             ->assertJsonCount(2, 'enrollments')
             ->assertJsonCount(2, 'student_breakdown');
+        $saTrainerEmails = collect($saBatch->json('batch.trainers'))->pluck('email')->all();
+        $this->assertContains($trainerPrimary->email, $saTrainerEmails);
+        $this->assertContains($trainerCo->email, $saTrainerEmails);
         $this->getJson('/api/instructors')->assertOk();
         $this->getJson("/api/discussions/{$discussion->id}/messages")
             ->assertOk()
             ->assertJsonCount(2, 'participants.students')
             ->assertJsonCount(2, 'participants.trainers');
 
-        // 2. STUDENT PRIVACY CHECK (cannot see trainers, peer students, or bypass via API params)
+        // 2. ORGANIZATION PRIVACY CHECK (Trainer Name + ID ONLY; no trainer email/phone/expertise)
+        Sanctum::actingAs($orgAdmin);
+        $orgBatches = $this->getJson('/api/batches')->assertOk();
+        $orgBatchRow = collect($orgBatches->json('batches'))->firstWhere('id', $batch->id);
+        $this->assertCount(2, $orgBatchRow['trainers']);
+        foreach ($orgBatchRow['trainers'] as $tr) {
+            $this->assertArrayHasKey('id', $tr);
+            $this->assertArrayHasKey('user_code', $tr);
+            $this->assertArrayHasKey('name', $tr);
+            $this->assertArrayNotHasKey('email', $tr);
+            $this->assertArrayNotHasKey('phone', $tr);
+            $this->assertArrayNotHasKey('expertise', $tr);
+        }
+
+        $orgDetail = $this->getJson("/api/batches/{$batch->id}")->assertOk();
+        $orgDetail->assertJsonCount(2, 'batch.trainers')
+            ->assertJsonCount(2, 'enrollments');
+        $orgDetailJson = $orgDetail->getContent();
+        $this->assertStringNotContainsString($trainerPrimary->email, $orgDetailJson);
+        $this->assertStringNotContainsString($trainerPrimary->phone, $orgDetailJson);
+        $this->assertStringNotContainsString($trainerCo->email, $orgDetailJson);
+        $this->assertStringNotContainsString($trainerCo->phone, $orgDetailJson);
+        $this->assertStringContainsString($trainerPrimary->user_code, $orgDetailJson);
+        $this->assertStringContainsString($trainerPrimary->name, $orgDetailJson);
+
+        $orgCourseJson = $this->getJson("/api/courses/{$course->id}")->assertOk()->getContent();
+        $this->assertStringNotContainsString($trainerPrimary->email, $orgCourseJson);
+        $this->assertStringNotContainsString($trainerCo->email, $orgCourseJson);
+
+        $orgDashJson = $this->getJson('/api/organization/dashboard')->assertOk()->getContent();
+        $this->assertStringNotContainsString($trainerPrimary->email, $orgDashJson);
+        $this->assertStringNotContainsString($trainerCo->email, $orgDashJson);
+
+        $orgLiveJson = $this->getJson('/api/live-classes')->assertOk()->getContent();
+        $this->assertStringNotContainsString($trainerPrimary->email, $orgLiveJson);
+        $this->assertStringNotContainsString($trainerCo->email, $orgLiveJson);
+
+        $this->getJson('/api/instructors')->assertForbidden();
+        $this->getJson('/api/super-admin/users')->assertForbidden();
+
+        // 3. STUDENT PRIVACY CHECK (Trainer Name + ID ONLY; NO peer students or trainer personal details)
         Sanctum::actingAs($studentA);
         $stuBatches = $this->getJson('/api/batches')->assertOk();
         $stuBatchRow = collect($stuBatches->json('batches'))->firstWhere('id', $batch->id);
-        $this->assertSame([], $stuBatchRow['trainers']);
+        $this->assertCount(2, $stuBatchRow['trainers']);
+        foreach ($stuBatchRow['trainers'] as $tr) {
+            $this->assertArrayHasKey('id', $tr);
+            $this->assertArrayHasKey('user_code', $tr);
+            $this->assertArrayHasKey('name', $tr);
+            $this->assertArrayNotHasKey('email', $tr);
+            $this->assertArrayNotHasKey('phone', $tr);
+            $this->assertArrayNotHasKey('expertise', $tr);
+        }
         $this->assertNull($stuBatchRow['visible_students_count']);
         $this->assertArrayNotHasKey('enrollments_count', $stuBatchRow);
 
         $stuDetail = $this->getJson("/api/batches/{$batch->id}")->assertOk();
-        $stuDetail->assertJsonCount(0, 'batch.trainers')
+        $stuDetail->assertJsonCount(2, 'batch.trainers')
             ->assertJsonCount(0, 'enrollments')
             ->assertJsonCount(0, 'student_breakdown')
             ->assertJsonCount(0, 'trainer_replacements')
             ->assertJsonCount(0, 'trainer_leaves');
         $stuDetailJson = $stuDetail->getContent();
+        $this->assertStringContainsString($trainerPrimary->name, $stuDetailJson);
+        $this->assertStringContainsString($trainerPrimary->user_code, $stuDetailJson);
+        $this->assertStringNotContainsString($trainerPrimary->email, $stuDetailJson);
+        $this->assertStringNotContainsString($trainerPrimary->phone, $stuDetailJson);
+        $this->assertStringNotContainsString($trainerCo->email, $stuDetailJson);
+        $this->assertStringNotContainsString($trainerCo->phone, $stuDetailJson);
         $this->assertStringNotContainsString($studentB->email, $stuDetailJson);
         $this->assertStringNotContainsString($studentB->phone, $stuDetailJson);
         $this->assertStringNotContainsString($studentB->name, $stuDetailJson);
-        $this->assertStringNotContainsString($trainerPrimary->email, $stuDetailJson);
-        $this->assertStringNotContainsString($trainerCo->email, $stuDetailJson);
+        $this->assertStringNotContainsString($studentB->user_code, $stuDetailJson);
 
         $stuDashJson = $this->getJson('/api/student/dashboard')->assertOk()->getContent();
-        $this->assertStringNotContainsString($trainerPrimary->name, $stuDashJson);
+        $this->assertStringNotContainsString($trainerPrimary->email, $stuDashJson);
+        $this->assertStringNotContainsString($trainerCo->email, $stuDashJson);
         $this->assertStringNotContainsString($studentB->name, $stuDashJson);
 
         $stuCourseJson = $this->getJson("/api/courses/{$course->id}")->assertOk()->getContent();
@@ -221,7 +291,7 @@ class RoleBasedPrivacyAndBatchAccessTest extends TestCase
         $this->getJson("/api/discussions/{$discussion->id}/messages")
             ->assertOk()
             ->assertJsonCount(0, 'participants.students')
-            ->assertJsonCount(0, 'participants.trainers');
+            ->assertJsonCount(2, 'participants.trainers');
 
         // Student direct API bypass protections
         $this->getJson('/api/instructors')->assertForbidden();
@@ -234,40 +304,53 @@ class RoleBasedPrivacyAndBatchAccessTest extends TestCase
         Sanctum::actingAs($outsiderStudent);
         $this->getJson("/api/batches/{$batch->id}")->assertForbidden();
 
-        // 3. TRAINER PRIVACY CHECK (cannot see co-trainers or student lists/personal details)
+        // 4. TRAINER PRIVACY CHECK (Student Name + ID + Total Count ONLY; NO student contact info, NO co-trainers)
         Sanctum::actingAs($trainerPrimary);
         $trBatches = $this->getJson('/api/batches')->assertOk();
         $trBatchRow = collect($trBatches->json('batches'))->firstWhere('id', $batch->id);
         $this->assertSame([], $trBatchRow['trainers']);
-        $this->assertNull($trBatchRow['visible_students_count']);
+        $this->assertSame(2, $trBatchRow['visible_students_count']);
 
         $trDetail = $this->getJson("/api/batches/{$batch->id}")->assertOk();
         $trDetail->assertJsonCount(0, 'batch.trainers')
-            ->assertJsonCount(0, 'enrollments')
-            ->assertJsonCount(0, 'student_breakdown')
+            ->assertJsonCount(2, 'enrollments')
+            ->assertJsonCount(2, 'student_breakdown')
             ->assertJsonCount(0, 'trainer_replacements')
             ->assertJsonCount(0, 'student_leaves')
             ->assertJsonCount(0, 'attendance_records');
+        $this->assertSame(2, $trDetail->json('batch.visible_students_count'));
+        foreach ($trDetail->json('enrollments') as $enRow) {
+            $this->assertSame(['id', 'user_code', 'name'], array_keys($enRow['user']));
+        }
         $trDetailJson = $trDetail->getContent();
+        $this->assertStringContainsString($studentA->name, $trDetailJson);
+        $this->assertStringContainsString($studentA->user_code, $trDetailJson);
+        $this->assertStringContainsString($studentB->name, $trDetailJson);
+        $this->assertStringContainsString($studentB->user_code, $trDetailJson);
         $this->assertStringNotContainsString($trainerCo->email, $trDetailJson);
         $this->assertStringNotContainsString($trainerCo->user_code, $trDetailJson);
-        $this->assertStringNotContainsString($studentA->name, $trDetailJson);
         $this->assertStringNotContainsString($studentA->email, $trDetailJson);
-        $this->assertStringNotContainsString($studentB->name, $trDetailJson);
+        $this->assertStringNotContainsString($studentA->phone, $trDetailJson);
+        $this->assertStringNotContainsString($studentA->college_name, $trDetailJson);
+        $this->assertStringNotContainsString($studentB->email, $trDetailJson);
+        $this->assertStringNotContainsString($studentB->phone, $trDetailJson);
+        $this->assertStringNotContainsString($studentB->college_name, $trDetailJson);
 
-        // Trainer Dashboard pending_submissions must not leak student personal details
+        // Trainer Dashboard pending_submissions shows student Name + ID only (no email/phone)
         $trDashJson = $this->getJson('/api/trainer/dashboard')->assertOk()->getContent();
-        $this->assertStringNotContainsString($studentB->name, $trDashJson);
-        $this->assertStringNotContainsString($studentB->user_code, $trDashJson);
+        $this->assertStringContainsString($studentB->name, $trDashJson);
+        $this->assertStringContainsString($studentB->user_code, $trDashJson);
+        $this->assertStringNotContainsString($studentB->email, $trDashJson);
+        $this->assertStringNotContainsString($studentB->phone, $trDashJson);
 
         // Trainer replacements with ?batch_id bypass still hides other trainer personal info
         $trReps = $this->getJson("/api/trainer-replacements?batch_id={$batch->id}")->assertOk();
         $this->assertNull($trReps->json('replacements.0.original_trainer'));
 
-        // Trainer discussions omit student/trainer lists while keeping chat functional
+        // Trainer discussions show assigned students (Name + ID) and hide co-trainers
         $this->getJson("/api/discussions/{$discussion->id}/messages")
             ->assertOk()
-            ->assertJsonCount(0, 'participants.students')
+            ->assertJsonCount(2, 'participants.students')
             ->assertJsonCount(0, 'participants.trainers');
 
         // Trainer direct API bypass protections

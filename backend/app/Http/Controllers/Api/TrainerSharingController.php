@@ -87,14 +87,15 @@ class TrainerSharingController extends Controller
     {
         $user = $request->user()->load('role');
 
+        $trainerSelect = $user->isSuperAdmin() ? 'id,user_code,name,email,expertise' : 'id,user_code,name';
         $query = TrainerRequest::with([
             'company:id,company_name,company_email,organization_number,organization_code,vendor_code',
             'providerCompany:id,company_name,company_email,organization_number,organization_code,vendor_code',
             'requester:id,name,email',
-            'requestedTrainer:id,user_code,name,email,expertise',
+            'requestedTrainer:' . $trainerSelect,
             'course:id,title,course_code,duration',
             'batch:id,name,batch_code,start_date,schedule_summary',
-            'assignment.trainer:id,user_code,name,email,expertise',
+            'assignment.trainer:' . $trainerSelect,
             'assignment.batch:id,name,batch_code,schedule_summary',
         ]);
 
@@ -107,7 +108,18 @@ class TrainerSharingController extends Controller
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
-        return response()->json(['requests' => $query->latest()->get()]);
+        $items = $query->latest()->get()->map(function (TrainerRequest $tr) use ($user) {
+            $arr = $tr->toArray();
+            if (! $user->isSuperAdmin()) {
+                $arr['requested_trainer'] = TenantAccessService::sanitizeTrainerForViewer($tr->requestedTrainer, $user);
+                if (isset($arr['assignment']) && $tr->assignment) {
+                    $arr['assignment']['trainer'] = TenantAccessService::sanitizeTrainerForViewer($tr->assignment->trainer, $user);
+                }
+            }
+            return $arr;
+        });
+
+        return response()->json(['requests' => $items]);
     }
 
     public function storeRequest(Request $request): JsonResponse
@@ -429,10 +441,11 @@ class TrainerSharingController extends Controller
     {
         $user = $request->user()->load('role');
 
+        $trainerSelect = $user->isSuperAdmin() ? 'id,user_code,name,email,expertise' : 'id,user_code,name';
         $query = TrainerAssignment::with([
             'company:id,company_name,company_email',
             'trainerCompany:id,company_name',
-            'trainer:id,user_code,name,email,expertise',
+            'trainer:' . $trainerSelect,
             'course:id,title',
             'batch:id,name,batch_code',
             'trainerRequest:id,skill_area,student_count',
@@ -449,7 +462,15 @@ class TrainerSharingController extends Controller
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
-        return response()->json(['assignments' => $query->latest()->get()]);
+        $items = $query->latest()->get()->map(function (TrainerAssignment $a) use ($user) {
+            $arr = $a->toArray();
+            if (! $user->isSuperAdmin()) {
+                $arr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($a->trainer, $user);
+            }
+            return $arr;
+        });
+
+        return response()->json(['assignments' => $items]);
     }
 
     public function assignTrainer(Request $request): JsonResponse
@@ -618,7 +639,8 @@ class TrainerSharingController extends Controller
     public function availability(Request $request): JsonResponse
     {
         $user = $request->user()->load('role');
-        $query = TrainerAvailability::with('trainer:id,name,email,expertise');
+        $trainerSelect = $user->isSuperAdmin() ? 'id,user_code,name,email,expertise' : 'id,user_code,name';
+        $query = TrainerAvailability::with('trainer:' . $trainerSelect);
 
         if ($user->isTrainer()) {
             $query->where('trainer_id', $user->id);
@@ -628,7 +650,15 @@ class TrainerSharingController extends Controller
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
-        return response()->json(['availability' => $query->orderBy('available_from')->get()]);
+        $items = $query->orderBy('available_from')->get()->map(function (TrainerAvailability $av) use ($user) {
+            $arr = $av->toArray();
+            if (! $user->isSuperAdmin()) {
+                $arr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($av->trainer, $user);
+            }
+            return $arr;
+        });
+
+        return response()->json(['availability' => $items]);
     }
 
     public function storeAvailability(Request $request): JsonResponse

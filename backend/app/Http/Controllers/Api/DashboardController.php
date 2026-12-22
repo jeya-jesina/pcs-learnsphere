@@ -607,12 +607,16 @@ class DashboardController extends Controller
         $totalStudents = $applyDateRange(User::where('company_id', $companyId)->where('role_id', $studentRoleId))->count();
 
         $offeredIds = CompanyCourseOffering::where('company_id', $companyId)->where('is_enabled', true)->pluck('course_id');
-        $availableCourses = Course::with(['category:id,name', 'trainers:id,name'])
+        $availableCourses = Course::with(['category:id,name', 'trainers:id,user_code,name'])
             ->where('status', 'published')
             ->where(fn ($q) => $q->where('is_public', true)->orWhereIn('id', $offeredIds)->orWhere('company_id', $companyId))
             ->latest()
             ->take(8)
-            ->get();
+            ->get()
+            ->map(function (Course $course) use ($user) {
+                $course->setRelation('trainers', collect(TenantAccessService::sanitizeTrainerList($course->trainers, $user)));
+                return $course;
+            });
 
         $activeCoursesCount = Course::where('status', 'published')
             ->where(fn ($q) => $q->where('is_public', true)->orWhereIn('id', $offeredIds)->orWhere('company_id', $companyId))
@@ -654,7 +658,7 @@ class DashboardController extends Controller
         $avgTaskMarks = round((float) ($applyDateRange(DailyTaskSubmission::where('company_id', $companyId)->whereNotNull('marks'))->avg('marks') ?? 0), 1);
 
         $upcomingClasses = $applyDateRange(
-            LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'trainer:id,name'])
+            LiveClass::with(['course:id,title', 'batch:id,name,batch_code', 'trainer:id,user_code,name'])
                 ->whereIn('batch_id', $companyBatchIds)
                 ->whereIn('status', ['scheduled', 'rescheduled', 'live'])
                 ->where('scheduled_at', '>=', now()->subHours(2))
@@ -662,15 +666,27 @@ class DashboardController extends Controller
             'scheduled_at'
         )
             ->take(6)
-            ->get();
+            ->get()
+            ->map(function (LiveClass $lc) use ($user) {
+                $arr = $lc->toArray();
+                $arr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($lc->trainer, $user);
+                return $arr;
+            });
 
         $trainerRequests = $applyDateRange(
-            TrainerRequest::with(['course:id,title', 'batch:id,name,batch_code', 'assignment.trainer:id,name'])
+            TrainerRequest::with(['course:id,title', 'batch:id,name,batch_code', 'assignment.trainer:id,user_code,name'])
                 ->where(fn ($q) => $q->where('company_id', $companyId)->orWhere('provider_company_id', $companyId))
         )
             ->latest()
             ->take(6)
-            ->get();
+            ->get()
+            ->map(function (TrainerRequest $tr) use ($user) {
+                $arr = $tr->toArray();
+                if (isset($arr['assignment']) && $tr->assignment) {
+                    $arr['assignment']['trainer'] = TenantAccessService::sanitizeTrainerForViewer($tr->assignment->trainer, $user);
+                }
+                return $arr;
+            });
 
         $enrollmentChart = $availableCourses->map(function (Course $course) use ($companyId, $applyDateRange) {
             $courseEnrollments = $applyDateRange(Enrollment::where('course_id', $course->id)->where('company_id', $companyId));
@@ -869,13 +885,18 @@ class DashboardController extends Controller
             });
 
         $pendingSubmissions = $applyDateRange(
-            AssignmentSubmission::with(['assignment:id,title,course_id,max_score'])
+            AssignmentSubmission::with(['assignment:id,title,course_id,max_score', 'student:id,user_code,name'])
                 ->whereIn('student_id', Enrollment::whereIn('batch_id', $filteredBatchIds)->pluck('user_id'))
                 ->where('status', 'submitted')
         )
             ->latest()
             ->take(8)
-            ->get();
+            ->get()
+            ->map(function (AssignmentSubmission $sub) use ($trainer) {
+                $arr = $sub->toArray();
+                $arr['student'] = $sub->student ? TenantAccessService::sanitizeStudentForViewer($sub->student, $trainer) : null;
+                return $arr;
+            });
 
         $pendingTaskSubmissions = $applyDateRange(
             DailyTaskSubmission::whereHas('task', fn ($q) => $q->whereIn('batch_id', $filteredBatchIds))
@@ -1042,7 +1063,7 @@ class DashboardController extends Controller
         MeetingScheduleService::reconcileIfDue();
 
         $rawUpcoming = $applyDateRange(
-            LiveClass::with(['course:id,title,category_id', 'course.category:id,name', 'batch:id,name,batch_code', 'lesson:id,title,day_number'])
+            LiveClass::with(['course:id,title,category_id', 'course.category:id,name', 'batch:id,name,batch_code', 'lesson:id,title,day_number', 'trainer:id,user_code,name', 'replacementTrainer:id,user_code,name'])
                 ->whereIn('batch_id', $enrolledBatchIds)
                 ->where('scheduled_at', '>=', now()->subHours(2))
                 ->orderBy('scheduled_at'),
@@ -1057,7 +1078,7 @@ class DashboardController extends Controller
             ->reject(fn (LiveClass $lc) => (bool) ($seqMap[(int) $lc->id]['is_moved_tombstone'] ?? false))
             ->take(6)
             ->values()
-            ->map(function (LiveClass $lc) use ($seqMap) {
+            ->map(function (LiveClass $lc) use ($seqMap, $student) {
                 $arr = $lc->toArray();
                 $access = $lc->accessState();
                 $seq = $seqMap[(int) $lc->id] ?? null;
@@ -1067,6 +1088,8 @@ class DashboardController extends Controller
                 $arr['current_module_number'] = $seq['module_number'] ?? null;
                 $arr['current_module_title'] = $seq['module_title'] ?? $lc->course?->title;
                 $arr['current_topic_title'] = $seq['topic_title'] ?? $lc->topic_title ?? $lc->title;
+                $arr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($lc->trainer, $student);
+                $arr['replacement_trainer'] = TenantAccessService::sanitizeTrainerForViewer($lc->replacementTrainer, $student);
                 if (! $access['can_join']) {
                     $arr['meeting_url'] = null;
                 }

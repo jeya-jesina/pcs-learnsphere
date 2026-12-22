@@ -48,6 +48,10 @@ class BatchController extends Controller
         $user = $request->user()->load('role');
         $courseId = $request->integer('course_id') ?: null;
 
+        $trainerSelect = $user->isSuperAdmin()
+            ? 'trainers:id,user_code,name,email,phone,expertise,company_id'
+            : 'trainers:id,user_code,name';
+
         $query = Batch::with([
             'course:id,title,course_code,category_id,company_id',
             'course.category:id,name',
@@ -55,7 +59,7 @@ class BatchController extends Controller
             'ownerCompany:id,company_name,organization_number,organization_code,vendor_code',
             'institution:id,institution_code,name,institution_type',
             'participatingCompanies:id,company_name,organization_number,organization_code,vendor_code',
-            'trainers:id,user_code,name,email,phone,expertise,company_id',
+            $trainerSelect,
         ])->withCount(['enrollments', 'liveClasses', 'dailyTasks']);
 
         if ($user->isOrganization()) {
@@ -80,8 +84,7 @@ class BatchController extends Controller
             ->map(function (Batch $batch) use ($user) {
                 $totalPlanned = $batch->liveClasses()->count();
                 $completedClasses = $batch->liveClasses()->where('status', 'completed')->count();
-                $isRestrictedCohortRole = $user->isStudent() || $user->isTrainer();
-                $visibleEnrollmentsCount = $isRestrictedCohortRole
+                $visibleEnrollmentsCount = $user->isStudent()
                     ? null
                     : ($user->isOrganization()
                         ? $batch->enrollments()->where('company_id', $user->company_id)->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)->distinct('user_id')->count('user_id')
@@ -95,13 +98,15 @@ class BatchController extends Controller
                     ->filter(fn ($m) => $m->title !== 'Daily Lesson Plan & Curriculum')
                     ->values();
 
-                if ($isRestrictedCohortRole) {
-                    $batch->setRelation('trainers', collect());
-                }
-
                 $batchArray = $batch->toArray();
-                if ($isRestrictedCohortRole) {
+                if ($user->isSuperAdmin()) {
+                    // Super Admin sees full trainer records
+                } elseif ($user->isOrganization() || $user->isStudent()) {
+                    $batchArray['trainers'] = TenantAccessService::sanitizeTrainerList($batch->trainers, $user);
+                } elseif ($user->isTrainer()) {
                     $batchArray['trainers'] = [];
+                }
+                if ($user->isStudent()) {
                     unset($batchArray['enrollments_count']);
                 }
                 if (! $user->isSuperAdmin()) {
@@ -970,22 +975,26 @@ class BatchController extends Controller
             'ownerCompany:id,company_name,organization_number,organization_code,vendor_code',
             'institution:id,institution_code,name,institution_type',
             'participatingCompanies:id,company_name,organization_number,organization_code,vendor_code',
-            'trainers:id,user_code,name,email,phone,expertise,company_id',
+            'trainers:' . ($user->isSuperAdmin() ? 'id,user_code,name,email,phone,expertise,company_id' : 'id,user_code,name'),
         ]);
 
         $isRestrictedCohortRole = $user->isStudent() || $user->isTrainer();
 
         // Strict company data isolation & role-based privacy on student/trainer lists
-        $studentsQuery = Enrollment::with(['user.role:id,name', 'user.company:id,organization_number,organization_code,vendor_code,company_name,company_type', 'user.course:id,title,course_code', 'company:id,company_name,organization_number,organization_code,vendor_code,company_type'])
-            ->where('batch_id', $batch->id)
-            ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES);
+        if ($user->isTrainer()) {
+            $studentsQuery = Enrollment::with(['user:id,user_code,name'])
+                ->where('batch_id', $batch->id)
+                ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES);
+        } else {
+            $studentsQuery = Enrollment::with(['user.role:id,name', 'user.company:id,organization_number,organization_code,vendor_code,company_name,company_type', 'user.course:id,title,course_code', 'company:id,company_name,organization_number,organization_code,vendor_code,company_type'])
+                ->where('batch_id', $batch->id)
+                ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES);
 
-        if ($user->isOrganization()) {
-            $studentsQuery->where('company_id', $user->company_id);
-        } elseif ($user->isStudent()) {
-            $studentsQuery->where('user_id', $user->id);
-        } elseif ($user->isTrainer()) {
-            $studentsQuery->whereRaw('1 = 0');
+            if ($user->isOrganization()) {
+                $studentsQuery->where('company_id', $user->company_id);
+            } elseif ($user->isStudent()) {
+                $studentsQuery->where('user_id', $user->id);
+            }
         }
         $enrollments = $studentsQuery->get()->unique('user_id')->values();
         $visibleStudentIds = $enrollments->pluck('user_id')->all();
@@ -1016,8 +1025,9 @@ class BatchController extends Controller
             if (! $user->isSuperAdmin() && ! $access['can_join']) {
                 $arr['meeting_url'] = null;
             }
-            if ($user->isStudent()) {
-                unset($arr['trainer'], $arr['replacement_trainer'], $arr['trainer_id'], $arr['replacement_trainer_id']);
+            if ($user->isStudent() || $user->isOrganization()) {
+                $arr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($lc->trainer, $user);
+                $arr['replacement_trainer'] = TenantAccessService::sanitizeTrainerForViewer($lc->replacementTrainer, $user);
             } elseif ($user->isTrainer()) {
                 if ((int) $lc->trainer_id !== (int) $user->id) {
                     unset($arr['trainer']);
@@ -1039,7 +1049,7 @@ class BatchController extends Controller
 
         $dailyTasks = DailyTask::with([
             'lesson:id,title,day_number',
-            'trainer:id,name',
+            'trainer:id,user_code,name',
             'submissions' => fn ($q) => $q->whereIn('student_id', $visibleStudentIds ?: [0])->with('student:id,user_code,name'),
         ])
             ->where(fn ($q) => $q->where('batch_id', $batch->id)->orWhere(fn ($sub) => $sub->whereNull('batch_id')->where('course_id', $batch->course_id)))
@@ -1047,8 +1057,8 @@ class BatchController extends Controller
             ->get()
             ->map(function (DailyTask $task) use ($user) {
                 $arr = $task->toArray();
-                if ($user->isStudent()) {
-                    unset($arr['trainer'], $arr['trainer_id']);
+                if ($user->isStudent() || $user->isOrganization()) {
+                    $arr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($task->trainer, $user);
                 } elseif ($user->isTrainer()) {
                     $arr['submissions'] = [];
                     if ((int) $task->trainer_id !== (int) $user->id) {
@@ -1059,7 +1069,7 @@ class BatchController extends Controller
             });
 
         $assignments = Assignment::with([
-            'trainer:id,name',
+            'trainer:id,user_code,name',
             'submissions' => fn ($q) => $q->whereIn('student_id', $visibleStudentIds ?: [0])->with('student:id,user_code,name'),
         ])
             ->where('course_id', $batch->course_id)
@@ -1067,8 +1077,8 @@ class BatchController extends Controller
             ->get()
             ->map(function (Assignment $assignment) use ($user) {
                 $arr = $assignment->toArray();
-                if ($user->isStudent()) {
-                    unset($arr['trainer'], $arr['trainer_id']);
+                if ($user->isStudent() || $user->isOrganization()) {
+                    $arr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($assignment->trainer, $user);
                 } elseif ($user->isTrainer()) {
                     $arr['submissions'] = [];
                     if ((int) $assignment->trainer_id !== (int) $user->id) {
@@ -1078,7 +1088,7 @@ class BatchController extends Controller
                 return $arr;
             });
 
-        $notes = BatchNote::with(['trainer:id,name,user_code', 'lesson:id,title,day_number'])
+        $notes = BatchNote::with(['trainer:id,user_code,name', 'lesson:id,title,day_number'])
             ->where('batch_id', $batch->id)
             ->latest()
             ->get()
@@ -1088,7 +1098,9 @@ class BatchController extends Controller
                     'has_file' => (bool) $note->file_path,
                     'view_url' => $note->file_path ? url('/api/batch-notes/' . $note->id . '/view') : null,
                 ];
-                if ($user->isStudent() || ($user->isTrainer() && (int) $note->trainer_id !== (int) $user->id)) {
+                if ($user->isStudent() || $user->isOrganization()) {
+                    $arr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($note->trainer, $user);
+                } elseif ($user->isTrainer() && (int) $note->trainer_id !== (int) $user->id) {
                     unset($arr['trainer'], $arr['trainer_id']);
                 }
                 return $arr;
@@ -1101,15 +1113,15 @@ class BatchController extends Controller
 
         $studentLeaves = $user->isTrainer()
             ? collect()
-            : StudentLeave::with(['student:id,user_code,name', 'trainer:id,name'])
+            : StudentLeave::with(['student:id,user_code,name', 'trainer:id,user_code,name'])
                 ->where('batch_id', $batch->id)
                 ->whereIn('student_id', $visibleStudentIds ?: [0])
                 ->latest()
                 ->get()
                 ->map(function (StudentLeave $leave) use ($user) {
                     $arr = $leave->toArray();
-                    if ($user->isStudent()) {
-                        unset($arr['trainer'], $arr['trainer_id']);
+                    if ($user->isStudent() || $user->isOrganization()) {
+                        $arr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($leave->trainer, $user);
                     }
                     return $arr;
                 });
@@ -1136,7 +1148,7 @@ class BatchController extends Controller
 
         $feedback = $user->isTrainer()
             ? collect()
-            : CourseFeedback::with(['student:id,user_code,name', 'trainer:id,name'])
+            : CourseFeedback::with(['student:id,user_code,name', 'trainer:id,user_code,name'])
                 ->where('course_id', $batch->course_id)
                 ->whereIn('student_id', $visibleStudentIds ?: [0])
                 ->whereNotNull('submitted_at')
@@ -1144,8 +1156,8 @@ class BatchController extends Controller
                 ->get()
                 ->map(function (CourseFeedback $fb) use ($user) {
                     $arr = $fb->toArray();
-                    if ($user->isStudent()) {
-                        unset($arr['trainer'], $arr['trainer_id']);
+                    if ($user->isStudent() || $user->isOrganization()) {
+                        $arr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($fb->trainer, $user);
                     }
                     return $arr;
                 });
@@ -1164,7 +1176,14 @@ class BatchController extends Controller
                 ->where('batch_id', $batch->id)
                 ->when($user->isTrainer(), fn ($q) => $q->where('trainer_id', $user->id))
                 ->latest('class_date')
-                ->get();
+                ->get()
+                ->map(function (ClassCompletionUpdate $cu) use ($user) {
+                    $arr = $cu->toArray();
+                    if ($user->isOrganization()) {
+                        $arr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($cu->trainer, $user);
+                    }
+                    return $arr;
+                });
 
         $courseModules = $batch->course?->modules ?? collect();
         $hasNamedCourseModules = $courseModules->count() > 1
@@ -1193,9 +1212,34 @@ class BatchController extends Controller
         $cancelledHolidayClasses = $liveClasses->whereIn('status', ['cancelled', 'holiday'])->count();
         $upcomingClasses = $liveClasses->whereIn('status', ['scheduled', 'rescheduled', 'live'])->count();
 
-        $sanitizedEnrollments = $isRestrictedCohortRole
-            ? collect()
-            : $enrollments->map(function (Enrollment $en) use ($user) {
+        if ($user->isStudent()) {
+            $sanitizedEnrollments = collect();
+            $studentBreakdown = collect();
+        } elseif ($user->isTrainer()) {
+            $sanitizedEnrollments = $enrollments->map(function (Enrollment $en) {
+                return [
+                    'id' => $en->id,
+                    'batch_id' => $en->batch_id,
+                    'status' => $en->status,
+                    'user' => $en->user ? [
+                        'id' => $en->user->id,
+                        'user_code' => $en->user->user_code,
+                        'name' => $en->user->name,
+                    ] : null,
+                ];
+            })->values();
+
+            $studentBreakdown = $enrollments->map(function (Enrollment $en) {
+                return [
+                    'enrollment_id' => $en->id,
+                    'student_id' => $en->user_id,
+                    'user_code' => $en->user?->user_code,
+                    'name' => $en->user?->name,
+                    'status' => $en->status,
+                ];
+            })->values();
+        } else {
+            $sanitizedEnrollments = $enrollments->map(function (Enrollment $en) use ($user) {
                 $arr = $en->toArray();
                 if ($en->user) {
                     $arr['user'] = TenantAccessService::sanitizeStudentForViewer($en->user, $user);
@@ -1203,64 +1247,60 @@ class BatchController extends Controller
                 return $arr;
             })->values();
 
-        $studentBreakdown = $isRestrictedCohortRole
-            ? collect()
-            : $enrollments->map(function (Enrollment $en) use ($user, $liveClasses, $attendance, $dailyTasks, $assignments, $studentLeaves, $totalLessons, $categoryCourseIds) {
-            $sid = $en->user_id;
-            $attRows = $attendance->where('student_id', $sid);
-            $presentCount = $attRows->whereIn('status', ['present', 'late'])->count();
-            $absentCount = $attRows->where('status', 'absent')->count();
-            $excusedCount = $attRows->whereIn('status', ['excused', 'on_leave', 'approved_leave'])->count();
-            $completedSessionsCount = max(1, $liveClasses->where('status', 'completed')->count());
-            $attendancePct = $liveClasses->where('status', 'completed')->count() > 0
-                ? (int) round(($presentCount / $completedSessionsCount) * 100)
-                : 0;
+            $studentBreakdown = $enrollments->map(function (Enrollment $en) use ($user, $liveClasses, $attendance, $dailyTasks, $assignments, $studentLeaves, $totalLessons, $categoryCourseIds) {
+                $sid = $en->user_id;
+                $attRows = $attendance->where('student_id', $sid);
+                $presentCount = $attRows->whereIn('status', ['present', 'late'])->count();
+                $absentCount = $attRows->where('status', 'absent')->count();
+                $excusedCount = $attRows->whereIn('status', ['excused', 'on_leave', 'approved_leave'])->count();
+                $completedSessionsCount = max(1, $liveClasses->where('status', 'completed')->count());
+                $attendancePct = $liveClasses->where('status', 'completed')->count() > 0
+                    ? (int) round(($presentCount / $completedSessionsCount) * 100)
+                    : 0;
 
-            $completedTopicsCount = LessonProgress::where('user_id', $sid)
-                ->whereIn('course_id', $categoryCourseIds ?: [$en->course_id])
-                ->where('is_completed', true)
-                ->count();
+                $completedTopicsCount = LessonProgress::where('user_id', $sid)
+                    ->whereIn('course_id', $categoryCourseIds ?: [$en->course_id])
+                    ->where('is_completed', true)
+                    ->count();
 
-            $taskSubs = $dailyTasks->map(fn ($t) => collect(is_array($t) ? ($t['submissions'] ?? []) : $t->submissions)->firstWhere('student_id', $sid))->filter();
-            $tasksCompleted = $taskSubs->whereIn('status', ['submitted', 'completed', 'graded', 'reviewed'])->count();
-            $taskAvgMarks = $taskSubs->whereNotNull('marks')->avg('marks');
-            $assignSubs = $assignments->map(fn ($a) => collect(is_array($a) ? ($a['submissions'] ?? []) : $a->submissions)->firstWhere('student_id', $sid))->filter();
-            $assignAvgScore = $assignSubs->whereNotNull('score')->avg('score');
+                $taskSubs = $dailyTasks->map(fn ($t) => collect(is_array($t) ? ($t['submissions'] ?? []) : $t->submissions)->firstWhere('student_id', $sid))->filter();
+                $tasksCompleted = $taskSubs->whereIn('status', ['submitted', 'completed', 'graded', 'reviewed'])->count();
+                $taskAvgMarks = $taskSubs->whereNotNull('marks')->avg('marks');
+                $assignSubs = $assignments->map(fn ($a) => collect(is_array($a) ? ($a['submissions'] ?? []) : $a->submissions)->firstWhere('student_id', $sid))->filter();
+                $assignAvgScore = $assignSubs->whereNotNull('score')->avg('score');
 
-            $sanitizedUser = $en->user ? TenantAccessService::sanitizeStudentForViewer($en->user, $user) : [];
+                $sanitizedUser = $en->user ? TenantAccessService::sanitizeStudentForViewer($en->user, $user) : [];
 
-            $row = [
-                'enrollment_id' => $en->id,
-                'student_id' => $sid,
-                'user_code' => $en->user?->user_code,
-                'name' => $en->user?->name,
-                'progress_percent' => (int) $en->progress_percent,
-                'status' => $en->status,
-                'classes_attended' => $presentCount,
-                'classes_missed' => $absentCount,
-                'approved_leave_days' => $studentLeaves->where('student_id', $sid)->where('status', 'approved')->count() + $excusedCount,
-                'attendance_percent' => min(100, $attendancePct),
-                'topics_completed' => $completedTopicsCount,
-                'total_topics' => $totalLessons,
-                'tasks_assigned' => $dailyTasks->count(),
-                'tasks_completed' => $tasksCompleted,
-                'tasks_pending' => max(0, $dailyTasks->count() - $tasksCompleted),
-                'average_task_marks' => $taskAvgMarks !== null ? round((float) $taskAvgMarks, 1) : null,
-                'average_assignment_score' => $assignAvgScore !== null ? round((float) $assignAvgScore, 1) : null,
-            ];
-
-            if (! $user->isTrainer()) {
-                $row['company_name'] = $en->company?->company_name;
-                $row['college_name'] = $en->user?->college_name;
-                $row['degree'] = $en->user?->degree;
-                $row['purpose_of_joining'] = $en->user?->purpose_of_joining;
+                $row = [
+                    'enrollment_id' => $en->id,
+                    'student_id' => $sid,
+                    'user_code' => $en->user?->user_code,
+                    'name' => $en->user?->name,
+                    'progress_percent' => (int) $en->progress_percent,
+                    'status' => $en->status,
+                    'classes_attended' => $presentCount,
+                    'classes_missed' => $absentCount,
+                    'approved_leave_days' => $studentLeaves->where('student_id', $sid)->where('status', 'approved')->count() + $excusedCount,
+                    'attendance_percent' => min(100, $attendancePct),
+                    'topics_completed' => $completedTopicsCount,
+                    'total_topics' => $totalLessons,
+                    'tasks_assigned' => $dailyTasks->count(),
+                    'tasks_completed' => $tasksCompleted,
+                    'tasks_pending' => max(0, $dailyTasks->count() - $tasksCompleted),
+                    'average_task_marks' => $taskAvgMarks !== null ? round((float) $taskAvgMarks, 1) : null,
+                    'average_assignment_score' => $assignAvgScore !== null ? round((float) $assignAvgScore, 1) : null,
+                    'company_name' => $en->company?->company_name,
+                    'college_name' => $en->user?->college_name,
+                    'degree' => $en->user?->degree,
+                    'purpose_of_joining' => $en->user?->purpose_of_joining,
+                ];
                 if (array_key_exists('email', $sanitizedUser)) {
                     $row['email'] = $sanitizedUser['email'];
                 }
-            }
 
-            return $row;
-        })->values();
+                return $row;
+            })->values();
+        }
 
         $scheduleChangeLogs = $isRestrictedCohortRole
             ? collect()
@@ -1269,19 +1309,39 @@ class BatchController extends Controller
                 ->latest('modified_at')
                 ->get();
 
-        if ($isRestrictedCohortRole) {
+        $sanitizedTrainers = $user->isSuperAdmin()
+            ? null
+            : ($user->isTrainer() ? [] : TenantAccessService::sanitizeTrainerList($batch->trainers, $user));
+
+        if ($isRestrictedCohortRole && $batch->course) {
+            $batch->course->setRelation('instructor', null);
+            $batch->course->instructor_id = null;
+        } elseif ($user->isOrganization() && $batch->course) {
+            $batch->course->setRelation('instructor', null);
+        }
+
+        if ($user->isTrainer()) {
             $batch->setRelation('trainers', collect());
-            if ($batch->course) {
-                $batch->course->setRelation('instructor', null);
-                $batch->course->instructor_id = null;
-            }
         }
 
         $batchPayload = $batch->toArray();
         $batchPayload['has_meeting_url'] = filled($batch->meeting_url);
-        if ($isRestrictedCohortRole) {
-            $batchPayload['trainers'] = [];
+        if ($user->isStudent()) {
+            $batchPayload['trainers'] = $sanitizedTrainers;
             unset($batchPayload['enrollments_count']);
+            $batchPayload['visible_students_count'] = null;
+        } elseif ($user->isOrganization()) {
+            $batchPayload['trainers'] = $sanitizedTrainers;
+            $batchPayload['visible_students_count'] = $enrollments->count();
+            if (isset($batchPayload['course'])) {
+                $batchPayload['course']['instructor'] = TenantAccessService::sanitizeTrainerForViewer($batch->course?->instructor, $user);
+            }
+        } elseif ($user->isTrainer()) {
+            $batchPayload['trainers'] = [];
+            $batchPayload['enrollments_count'] = $enrollments->count();
+            $batchPayload['visible_students_count'] = $enrollments->count();
+        } else {
+            $batchPayload['visible_students_count'] = $enrollments->count();
         }
         if (! $user->isSuperAdmin()) {
             $hasActiveSession = $liveClasses->contains(fn ($lc) => (bool) ($lc['access_state']['can_join'] ?? false));

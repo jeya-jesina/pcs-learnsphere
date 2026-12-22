@@ -9,6 +9,13 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { useAuth } from '../hooks/useAuth';
 import api from '../services/api';
 import { getApiErrorMessage, getHomePathForUser } from '../utils/formatters';
+import {
+  PHONE_INPUT_ATTRS,
+  extractApiFieldErrors,
+  normalizeStoredIndianPhone,
+  sanitizePhoneInput,
+  validateIndianPhone,
+} from '../utils/validation';
 
 const ALLOWED_AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
@@ -25,59 +32,8 @@ function validateName(value) {
   return '';
 }
 
-function normalizeIndianPhone(value) {
-  const trimmed = String(value ?? '').trim();
-  const withoutCountryCode = trimmed.startsWith('+91') ? trimmed.slice(3) : trimmed;
-  return withoutCountryCode.replace(/[\s-]/g, '');
-}
-
-function limitIndianPhoneDigits(value) {
-  const raw = String(value ?? '');
-  const leadingSpacesMatch = raw.match(/^\s*/);
-  const leadingSpaces = leadingSpacesMatch ? leadingSpacesMatch[0] : '';
-  const rest = raw.slice(leadingSpaces.length);
-
-  const hasCountryCode = rest.startsWith('+91');
-  const prefix = hasCountryCode ? '+91' : '';
-  const mobilePart = hasCountryCode ? rest.slice(3) : rest;
-
-  let digitCount = 0;
-  let limitedMobile = '';
-  for (const ch of mobilePart) {
-    if (/\d/.test(ch)) {
-      if (digitCount >= 10) continue;
-      digitCount += 1;
-    }
-    limitedMobile += ch;
-  }
-
-  return `${leadingSpaces}${prefix}${limitedMobile}`;
-}
-
 function validatePhone(value) {
-  const trimmed = String(value ?? '').trim();
-  if (!trimmed) return '';
-
-  if (/[^0-9+\s-]/.test(trimmed)) {
-    return 'Phone number can only contain digits, spaces, hyphens, and an optional +91 prefix.';
-  }
-
-  if (trimmed.includes('+')) {
-    if (!trimmed.startsWith('+91') || trimmed.slice(3).includes('+')) {
-      return 'Only Indian mobile numbers with an optional +91 prefix are supported.';
-    }
-  }
-
-  const normalized = normalizeIndianPhone(trimmed);
-  if (normalized.length !== 10) {
-    return 'Phone number must contain exactly 10 mobile digits.';
-  }
-
-  if (!/^[6-9]\d{9}$/.test(normalized)) {
-    return 'Indian mobile number must start with 6, 7, 8, or 9.';
-  }
-
-  return '';
+  return validateIndianPhone(value, { required: false });
 }
 
 function validatePasswordFields(values) {
@@ -119,7 +75,7 @@ function ProfileContent({ user, refreshMe }) {
 
   const [profile, setProfile] = useState({
     name: user?.name || '',
-    phone: user?.phone || '',
+    phone: normalizeStoredIndianPhone(user?.phone || ''),
   });
   const [profileErrors, setProfileErrors] = useState({ name: '', phone: '' });
   const [avatarFile, setAvatarFile] = useState(null);
@@ -183,9 +139,9 @@ function ProfileContent({ user, refreshMe }) {
   };
 
   const handlePhoneChange = (e) => {
-    const nextPhone = limitIndianPhoneDigits(e.target.value);
+    const { value: nextPhone, error } = sanitizePhoneInput(e.target.value);
     setProfile((prev) => ({ ...prev, phone: nextPhone }));
-    setProfileErrors((prev) => ({ ...prev, phone: validatePhone(nextPhone) }));
+    setProfileErrors((prev) => ({ ...prev, phone: error }));
   };
 
   const handlePhoneBlur = () => {
@@ -201,7 +157,7 @@ function ProfileContent({ user, refreshMe }) {
     }
     setProfile({
       name: user?.name || '',
-      phone: user?.phone || '',
+      phone: normalizeStoredIndianPhone(user?.phone || ''),
     });
     setProfileErrors({ name: '', phone: '' });
     setAvatarFile(null);
@@ -244,10 +200,14 @@ function ProfileContent({ user, refreshMe }) {
       setAvatarPreview(updatedUser?.avatar_url || null);
       setProfile({
         name: updatedUser?.name || trimmedName,
-        phone: updatedUser?.phone || '',
+        phone: normalizeStoredIndianPhone(updatedUser?.phone || ''),
       });
       toast.success(data.message || 'Profile updated successfully.');
     } catch (err) {
+      const apiErrors = extractApiFieldErrors(err);
+      if (apiErrors.name || apiErrors.phone) {
+        setProfileErrors((prev) => ({ ...prev, ...apiErrors }));
+      }
       toast.error(getApiErrorMessage(err));
     } finally {
       setSavingProfile(false);
@@ -390,10 +350,7 @@ function ProfileContent({ user, refreshMe }) {
                 />
                 <Input
                   label="Phone Number"
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel"
-                  placeholder="+91 98400 12345"
+                  {...PHONE_INPUT_ATTRS}
                   value={profile.phone}
                   onChange={handlePhoneChange}
                   onBlur={handlePhoneBlur}

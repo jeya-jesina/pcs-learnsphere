@@ -62,11 +62,17 @@ class LeaveReplacementFeedbackController extends Controller
             $query->whereIn('batch_id', $batchIds);
         }
 
-        $notes = $query->latest()->get()->map(fn (BatchNote $n) => [
-            ...$n->toArray(),
-            'has_file' => (bool) $n->file_path,
-            'view_url' => $n->file_path ? url('/api/batch-notes/' . $n->id . '/view') : null,
-        ]);
+        $notes = $query->latest()->get()->map(function (BatchNote $n) use ($user) {
+            $arr = [
+                ...$n->toArray(),
+                'has_file' => (bool) $n->file_path,
+                'view_url' => $n->file_path ? url('/api/batch-notes/' . $n->id . '/view') : null,
+            ];
+            if (! $user->isSuperAdmin()) {
+                $arr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($n->trainer, $user);
+            }
+            return $arr;
+        });
 
         return response()->json(['batch_notes' => $notes]);
     }
@@ -176,7 +182,9 @@ class LeaveReplacementFeedbackController extends Controller
             if ($leave->student) {
                 $arr['student'] = TenantAccessService::sanitizeStudentForViewer($leave->student, $user);
             }
-            if ($user->isStudent() || ($user->isTrainer() && (int) $leave->trainer_id !== (int) $user->id)) {
+            if ($user->isStudent() || $user->isOrganization()) {
+                $arr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($leave->trainer, $user);
+            } elseif ($user->isTrainer() && (int) $leave->trainer_id !== (int) $user->id) {
                 unset($arr['trainer']);
             }
             return $arr;
@@ -350,8 +358,9 @@ class LeaveReplacementFeedbackController extends Controller
     public function trainerLeaves(Request $request): JsonResponse
     {
         $user = $request->user()->load('role');
+        $trainerSelect = $user->isSuperAdmin() ? 'id,user_code,name,email,expertise' : 'id,user_code,name';
         $query = TrainerLeave::with([
-            'trainer:id,user_code,name,email,expertise',
+            'trainer:' . $trainerSelect,
             'company:id,company_name',
             'batch:id,name,batch_code',
             'reviewer:id,name',
@@ -365,7 +374,15 @@ class LeaveReplacementFeedbackController extends Controller
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
-        return response()->json(['trainer_leaves' => $query->latest()->get()]);
+        $items = $query->latest()->get()->map(function (TrainerLeave $tl) use ($user) {
+            $arr = $tl->toArray();
+            if (! $user->isSuperAdmin()) {
+                $arr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($tl->trainer, $user);
+            }
+            return $arr;
+        });
+
+        return response()->json(['trainer_leaves' => $items]);
     }
 
     public function storeTrainerLeave(Request $request): JsonResponse
@@ -871,6 +888,9 @@ class LeaveReplacementFeedbackController extends Controller
             if ($fb->student) {
                 $arr['student'] = TenantAccessService::sanitizeStudentForViewer($fb->student, $user);
             }
+            if (! $user->isSuperAdmin()) {
+                $arr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($fb->trainer, $user);
+            }
             return $arr;
         });
 
@@ -943,6 +963,7 @@ class LeaveReplacementFeedbackController extends Controller
     {
         $user = $request->user()->load('role');
 
+        $trainerSelect = $user->isSuperAdmin() ? 'id,user_code,name,expertise' : 'id,user_code,name';
         $query = StudentReallocationRequest::with([
             'student.role:id,name',
             'student.company:id,company_name,company_type',
@@ -950,7 +971,7 @@ class LeaveReplacementFeedbackController extends Controller
             'currentBatch:id,name,batch_code,course_id,start_date',
             'targetBatch:id,name,batch_code',
             'course:id,title,course_code',
-            'assignedTrainer:id,user_code,name,expertise',
+            'assignedTrainer:' . $trainerSelect,
             'reviewer:id,name',
         ]);
 
@@ -968,7 +989,9 @@ class LeaveReplacementFeedbackController extends Controller
             if ($req->student) {
                 $arr['student'] = TenantAccessService::sanitizeStudentForViewer($req->student, $user);
             }
-            if ($user->isStudent() || ($user->isTrainer() && (int) $req->assigned_trainer_id !== (int) $user->id)) {
+            if ($user->isStudent() || $user->isOrganization()) {
+                $arr['assigned_trainer'] = TenantAccessService::sanitizeTrainerForViewer($req->assignedTrainer, $user);
+            } elseif ($user->isTrainer() && (int) $req->assigned_trainer_id !== (int) $user->id) {
                 $arr['assigned_trainer'] = null;
             }
             if ($user->isSuperAdmin()) {

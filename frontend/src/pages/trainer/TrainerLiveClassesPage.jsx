@@ -440,6 +440,7 @@ export function TrainerLiveClassesPage() {
             <div className="sm:col-span-2">
               <Input
                 label="Topic Covered"
+                placeholder="Enter topic covered in class"
                 value={completeForm.topic_covered}
                 onChange={(e) => setCompleteForm({ ...completeForm, topic_covered: e.target.value })}
                 required
@@ -449,6 +450,7 @@ export function TrainerLiveClassesPage() {
               label="Lesson / Day Number"
               type="number"
               min="1"
+              placeholder="e.g. 1"
               value={completeForm.day_number}
               onChange={(e) => setCompleteForm({ ...completeForm, day_number: e.target.value })}
             />
@@ -523,6 +525,7 @@ export function TrainerLiveClassesPage() {
           <Textarea
             label="Class Summary"
             rows={2}
+            placeholder="Summarize key concepts taught and progress"
             value={completeForm.class_summary}
             onChange={(e) => setCompleteForm({ ...completeForm, class_summary: e.target.value })}
             required
@@ -531,6 +534,7 @@ export function TrainerLiveClassesPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label="Class Notes Title (Shared to Batch)"
+              placeholder="Enter notes title"
               value={completeForm.note_title}
               onChange={(e) => setCompleteForm({ ...completeForm, note_title: e.target.value })}
             />
@@ -548,6 +552,7 @@ export function TrainerLiveClassesPage() {
           <Textarea
             label="Notes Summary / Catch-up Material"
             rows={2}
+            placeholder="Add catch-up notes or revision instructions"
             value={completeForm.note_content}
             onChange={(e) => setCompleteForm({ ...completeForm, note_content: e.target.value })}
           />
@@ -555,11 +560,13 @@ export function TrainerLiveClassesPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label="Tasks Assigned"
+              placeholder="Describe practice tasks assigned"
               value={completeForm.tasks_assigned}
               onChange={(e) => setCompleteForm({ ...completeForm, tasks_assigned: e.target.value })}
             />
             <Input
               label="Publish Follow-up Daily Task Title (Optional)"
+              placeholder="Enter follow-up task title"
               value={completeForm.task_title}
               onChange={(e) => setCompleteForm({ ...completeForm, task_title: e.target.value })}
             />
@@ -568,11 +575,13 @@ export function TrainerLiveClassesPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label="Student Participation"
+              placeholder="Describe student engagement"
               value={completeForm.student_participation}
               onChange={(e) => setCompleteForm({ ...completeForm, student_participation: e.target.value })}
             />
             <Input
               label="Additional Remarks"
+              placeholder="Add any extra remarks or follow-ups"
               value={completeForm.additional_remarks}
               onChange={(e) => setCompleteForm({ ...completeForm, additional_remarks: e.target.value })}
             />

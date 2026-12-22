@@ -232,16 +232,16 @@ export function UsersManagementPage() {
             </Select>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Input label="Full Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-            <Input label="Company Email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
+            <Input label="Full Name" placeholder="Enter full name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+            <Input label="Company Email" type="email" placeholder="Enter email address" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Input label="Job Title" value={form.job_title} onChange={(e) => setForm({ ...form, job_title: e.target.value })} />
-            <Input label="Expertise (for trainers)" value={form.expertise} onChange={(e) => setForm({ ...form, expertise: e.target.value })} />
+            <Input label="Job Title" placeholder="Enter job title" value={form.job_title} onChange={(e) => setForm({ ...form, job_title: e.target.value })} />
+            <Input label="Expertise (for trainers)" placeholder="e.g. Python, React, Cloud" value={form.expertise} onChange={(e) => setForm({ ...form, expertise: e.target.value })} />
           </div>
-          <Input label="Temporary Password" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required />
+          <Input label="Temporary Password" type="password" placeholder="Enter temporary password (min 8 chars)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required />
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => setModalOpen(false)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>Cancel</Button>
             <Button type="submit" loading={saving}><Plus className="h-4 w-4" />Create User</Button>
           </div>
         </form>

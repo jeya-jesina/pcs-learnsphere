@@ -19,7 +19,7 @@ const QUICK_EMOJIS = ['👍', '👏', '💡', '🔥'];
 
 export function CourseDiscussionsPage() {
   const { user } = useAuth();
-  const canViewMembers = user?.role === 'super_admin' || user?.role === 'organization';
+  const canViewMembers = true;
   const mountedRef = useRef(true);
   const [rooms, setRooms] = useState([]);
   const [activeRoom, setActiveRoom] = useState(null);
@@ -273,9 +273,14 @@ export function CourseDiscussionsPage() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {canViewMembers && (
+                  {canViewMembers && (participants.students?.length > 0 || participants.trainers?.length > 0) && (
                     <Button size="sm" variant="outline" onClick={() => setShowMembers((v) => !v)}>
-                      <Users className="h-3.5 w-3.5" /> Students ({participants.students?.length || 0})
+                      <Users className="h-3.5 w-3.5" />{' '}
+                      {user?.role === 'student'
+                        ? `Trainer (${participants.trainers?.length || 0})`
+                        : user?.role === 'trainer'
+                        ? `Students (${participants.students?.length || 0})`
+                        : `Members (${(participants.trainers?.length || 0) + (participants.students?.length || 0)})`}
                     </Button>
                   )}
                   <Input
@@ -298,12 +303,16 @@ export function CourseDiscussionsPage() {
               {canViewMembers && showMembers && (participants.students?.length > 0 || participants.trainers?.length > 0) && (
                 <div className="rounded-xl border border-[#E2E7FB] bg-white p-2.5 space-y-1.5">
                   <p className="text-[11px] font-bold text-[#11156B]">
-                    Batch Group Members ({participants.trainers?.length || 0} Trainers · {participants.students?.length || 0} Students)
+                    {user?.role === 'student'
+                      ? `Assigned Trainer (${participants.trainers?.length || 0})`
+                      : user?.role === 'trainer'
+                      ? `Assigned Students (${participants.students?.length || 0})`
+                      : `Batch Group Members (${participants.trainers?.length || 0} Trainers · ${participants.students?.length || 0} Students)`}
                   </p>
                   <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
                     {(participants.trainers || []).map((t) => (
                       <span key={`t-${t.id}`} className="inline-flex items-center gap-1 rounded-full bg-[#11156B] text-white px-2.5 py-0.5 text-[11px] font-semibold">
-                        {t.name} (Trainer)
+                        {t.name} {t.user_code ? `(${t.user_code})` : '(Trainer)'}
                       </span>
                     ))}
                     {(participants.students || []).map((s) => (

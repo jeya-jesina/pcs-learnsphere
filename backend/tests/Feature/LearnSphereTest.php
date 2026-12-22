@@ -111,7 +111,7 @@ class LearnSphereTest extends TestCase
             'company_email' => 'admin@novait.com',
             'contact_person' => 'Ramesh Babu',
             'designation' => 'Manager',
-            'phone' => '+91 98400 77777',
+            'phone' => '9840077777',
             'address' => 'OMR, Chennai',
             'state' => 'Tamil Nadu',
             'district' => 'Chennai',
@@ -233,7 +233,7 @@ class LearnSphereTest extends TestCase
             'name' => 'Priya Nair',
             'college_name' => 'CEG Guindy',
             'email' => 'priya@abc.gmail.com',
-            'phone' => '+91 98400 77123',
+            'phone' => '9840077123',
             'degree' => 'B.E. ECE',
             'course_id' => $course->id,
             'purpose_of_joining' => 'Project',
@@ -342,7 +342,7 @@ class LearnSphereTest extends TestCase
             'company_name' => 'Vetri Technology',
             'company_email' => 'admin@vetritech.com',
             'contact_person' => 'Vetri Selvan',
-            'phone' => '+91 98400 99999',
+            'phone' => '9840099999',
             'address' => 'Guindy, Chennai',
         ])->assertCreated();
 

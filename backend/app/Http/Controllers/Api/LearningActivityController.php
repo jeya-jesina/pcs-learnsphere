@@ -157,11 +157,12 @@ class LearningActivityController extends Controller
                 $rec = $attMap[$lc->id] ?? null;
                 $arr['my_attendance'] = $rec;
                 $arr['join_status'] = $rec?->join_status ?? 'waiting_for_class';
-                unset($arr['trainer'], $arr['replacement_trainer'], $arr['trainer_id'], $arr['replacement_trainer_id']);
-                $arr['batch_notes'] = collect($arr['batch_notes'] ?? [])->map(function ($note) {
-                    unset($note['trainer_name']);
-                    return $note;
-                })->values();
+                $arr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($lc->trainer, $user);
+                $arr['replacement_trainer'] = TenantAccessService::sanitizeTrainerForViewer($lc->replacementTrainer, $user);
+                $arr['batch_notes'] = collect($arr['batch_notes'] ?? [])->values();
+            } elseif ($user->isOrganization()) {
+                $arr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($lc->trainer, $user);
+                $arr['replacement_trainer'] = TenantAccessService::sanitizeTrainerForViewer($lc->replacementTrainer, $user);
             } elseif ($user->isTrainer()) {
                 if ((int) $lc->trainer_id !== (int) $user->id) {
                     unset($arr['trainer']);
@@ -571,7 +572,6 @@ class LearningActivityController extends Controller
             'task_title' => ['nullable', 'string', 'max:255'],
             'task_description' => ['nullable', 'string'],
             'task_due_date' => ['nullable', 'date'],
-            'task_max_marks' => ['nullable', 'integer', 'min:1', 'max:1000'],
         ]);
 
         $enrollments = Enrollment::with('user')
@@ -714,7 +714,6 @@ class LearningActivityController extends Controller
                     'submission_type' => 'text',
                     'start_date' => now()->toDateString(),
                     'due_date' => ! empty($data['task_due_date']) ? Carbon::parse($data['task_due_date']) : now()->addDays(2),
-                    'max_marks' => (int) ($data['task_max_marks'] ?? 100),
                     'status' => 'published',
                 ]);
             }
@@ -1226,7 +1225,7 @@ class LearningActivityController extends Controller
     public function assignments(Request $request): JsonResponse
     {
         $user = $request->user()->load('role');
-        $query = Assignment::with(['course:id,title', 'trainer:id,name', 'submissions.student:id,user_code,name,company_id', 'submissions.student.role:id,name', 'submissions.student.company:id,company_type']);
+        $query = Assignment::with(['course:id,title', 'trainer:id,user_code,name', 'submissions.student:id,user_code,name,company_id', 'submissions.student.role:id,name', 'submissions.student.company:id,company_type']);
 
         if ($user->isOrganization()) {
             $batchCourseIds = Batch::where('owner_company_id', $user->company_id)
@@ -1254,8 +1253,24 @@ class LearningActivityController extends Controller
                 $filteredSubs = $assignment->submissions->filter(fn ($s) => (int) ($s->company_id ?? $s->student?->company_id) === (int) $user->company_id)->values();
                 $assignment->setRelation('submissions', $filteredSubs);
             }
+            $arr = $assignment->toArray();
+            if (! $user->isSuperAdmin()) {
+                $arr['trainer'] = TenantAccessService::sanitizeTrainerForViewer($assignment->trainer, $user);
+            }
+            if ($user->isTrainer() && isset($arr['submissions']) && is_array($arr['submissions'])) {
+                $arr['submissions'] = array_map(function ($sub) {
+                    if (isset($sub['student']) && is_array($sub['student'])) {
+                        $sub['student'] = [
+                            'id' => $sub['student']['id'] ?? null,
+                            'user_code' => $sub['student']['user_code'] ?? null,
+                            'name' => $sub['student']['name'] ?? null,
+                        ];
+                    }
+                    return $sub;
+                }, $arr['submissions']);
+            }
             return [
-                ...$assignment->toArray(),
+                ...$arr,
                 'my_submission' => $mySubmission,
             ];
         });

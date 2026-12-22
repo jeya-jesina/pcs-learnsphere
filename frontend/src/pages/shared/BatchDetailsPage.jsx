@@ -102,8 +102,11 @@ export function BatchDetailsPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const isAdmin = user?.role === 'super_admin';
+  const canViewTrainers = isAdmin || user?.role === 'organization' || user?.role === 'student';
+  const canViewStudents = isAdmin || user?.role === 'organization' || user?.role === 'trainer';
+  const canViewTrainerContacts = isAdmin;
+  const canViewStudentContacts = isAdmin || user?.role === 'organization';
   const canViewUserDetails = isAdmin || user?.role === 'organization';
-  const canViewTrainersAndStudents = isAdmin || user?.role === 'organization';
 
   const basePath =
     user?.role === 'super_admin'
@@ -532,9 +535,11 @@ export function BatchDetailsPage() {
         }
         title="Batch Details"
         subtitle={
-          canViewTrainersAndStudents
-            ? `Review complete batch details, assigned trainers, enrolled students, schedule, and meeting setup for ${batch.name}.`
-            : `View batch information, course curriculum, schedule, and meeting setup for ${batch.name}.`
+          isAdmin || user?.role === 'organization'
+            ? `Review batch details, assigned trainers, enrolled students, schedule, and meeting setup for ${batch.name}.`
+            : user?.role === 'trainer'
+            ? `View batch details, assigned students, curriculum, schedule, and meeting setup for ${batch.name}.`
+            : `View batch information, assigned trainer, course curriculum, schedule, and meeting setup for ${batch.name}.`
         }
         actions={
           isAdmin ? (
@@ -590,17 +595,17 @@ export function BatchDetailsPage() {
                   <BookOpen className="h-3.5 w-3.5 text-[#4F6BED] shrink-0" />
                   <span className="font-medium text-[#171A35]">{courseTitle}</span>
                 </span>
-                {canViewTrainersAndStudents && (
-                  <>
-                    <span className="inline-flex items-center gap-1.5">
-                      <UserCheck className="h-3.5 w-3.5 text-[#4F6BED] shrink-0" />
-                      <span>{trainers.length} {trainers.length === 1 ? 'Trainer' : 'Trainers'}</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <Users className="h-3.5 w-3.5 text-[#4F6BED] shrink-0" />
-                      <span>{enrollments.length} {enrollments.length === 1 ? 'Student' : 'Students'}</span>
-                    </span>
-                  </>
+                {canViewTrainers && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <UserCheck className="h-3.5 w-3.5 text-[#4F6BED] shrink-0" />
+                    <span>{trainers.length} {trainers.length === 1 ? 'Trainer' : 'Trainers'}</span>
+                  </span>
+                )}
+                {canViewStudents && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Users className="h-3.5 w-3.5 text-[#4F6BED] shrink-0" />
+                    <span>{batch.visible_students_count ?? enrollments.length} {(batch.visible_students_count ?? enrollments.length) === 1 ? 'Student' : 'Students'}</span>
+                  </span>
                 )}
               </div>
             </div>
@@ -639,8 +644,8 @@ export function BatchDetailsPage() {
               <div className="rounded-xl bg-[#F8FAFF] border border-[#EEF2FF] px-3.5 py-2.5">
                 <dt className="text-[11px] font-medium text-slate-500">Capacity</dt>
                 <dd className="mt-0.5 text-sm font-semibold text-slate-800">
-                  {canViewTrainersAndStudents
-                    ? `${enrollments.length} / ${batch.max_capacity} Students`
+                  {canViewStudents
+                    ? `${batch.visible_students_count ?? enrollments.length} / ${batch.max_capacity} Students`
                     : `${batch.max_capacity} Seats`}
                 </dd>
               </div>
@@ -849,7 +854,9 @@ export function BatchDetailsPage() {
                         {formatDate(lc.scheduled_at, true, lc.timezone || batch.timezone || 'Asia/Kolkata')}
                         {lc.duration_minutes ? ` · ${lc.duration_minutes} mins` : ''}
                         {lc.platform ? ` · ${formatPlatform(lc.platform)}` : ''}
-                        {lc.trainer?.name ? ` · Trainer: ${lc.trainer.name}` : ''}
+                        {lc.trainer?.name
+                          ? ` · Trainer: ${lc.trainer.name}${lc.trainer.user_code ? ` (${lc.trainer.user_code})` : ''}`
+                          : ''}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -885,10 +892,9 @@ export function BatchDetailsPage() {
         )}
       </Card>
 
-      {/* C. Trainer Information & D. Student Information (Super Admin / Organization only) */}
-      {canViewTrainersAndStudents && (
-        <>
-          <Card className="p-5 sm:p-6 border-[#E2E7FB] shadow-sm space-y-4">
+      {/* C. Trainer Information (Super Admin, Organization & Student) */}
+      {canViewTrainers && (
+        <Card className="p-5 sm:p-6 border-[#E2E7FB] shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#EEF2FF]">
           <div className="flex items-center gap-2.5">
             <div className="h-8 w-8 rounded-lg bg-[#EEF2FF] text-[#2638A8] flex items-center justify-center">
@@ -919,7 +925,7 @@ export function BatchDetailsPage() {
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    {canViewUserDetails ? (
+                    {canViewTrainerContacts ? (
                       <Link
                         to={`${basePath}/trainers/${t.id}`}
                         className="text-sm font-bold text-[#11156B] hover:text-[#2638A8] hover:underline"
@@ -940,23 +946,27 @@ export function BatchDetailsPage() {
                   </Badge>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-slate-600 pt-1 border-t border-[#E8EDFC]">
-                  <span className="inline-flex items-center gap-1.5 min-w-0">
-                    <Mail className="h-3.5 w-3.5 text-[#4F6BED] shrink-0" />
-                    <span className="truncate">{t.email || '—'}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <Phone className="h-3.5 w-3.5 text-[#4F6BED] shrink-0" />
-                    <span>{t.phone || '—'}</span>
-                  </span>
-                </div>
+                {canViewTrainerContacts && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-slate-600 pt-1 border-t border-[#E8EDFC]">
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <Mail className="h-3.5 w-3.5 text-[#4F6BED] shrink-0" />
+                      <span className="truncate">{t.email || '—'}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Phone className="h-3.5 w-3.5 text-[#4F6BED] shrink-0" />
+                      <span>{t.phone || '—'}</span>
+                    </span>
+                  </div>
+                )}
               </div>
             ))}
           </div>
         )}
       </Card>
+      )}
 
-      {/* D. Student Information */}
+      {/* D. Student Information (Super Admin, Organization & Trainer) */}
+      {canViewStudents && (
       <Card className="p-5 sm:p-6 border-[#E2E7FB] shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#EEF2FF]">
           <div className="flex items-center gap-2.5">
@@ -965,7 +975,7 @@ export function BatchDetailsPage() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-bold text-[#11156B]">Student Information</h3>
-              <Badge tone="blue">Total Students: {enrollments.length}</Badge>
+              <Badge tone="blue">Total Students: {batch.visible_students_count ?? enrollments.length}</Badge>
             </div>
           </div>
           {isAdmin && (
@@ -986,9 +996,13 @@ export function BatchDetailsPage() {
                 <tr>
                   <th className="px-4 py-3 font-semibold">Student ID</th>
                   <th className="px-4 py-3 font-semibold">Student Name</th>
-                  <th className="px-4 py-3 font-semibold">Email</th>
-                  <th className="px-4 py-3 font-semibold">Phone Number</th>
-                  <th className="px-4 py-3 font-semibold">Status</th>
+                  {canViewStudentContacts && (
+                    <>
+                      <th className="px-4 py-3 font-semibold">Email</th>
+                      <th className="px-4 py-3 font-semibold">Phone Number</th>
+                      <th className="px-4 py-3 font-semibold">Status</th>
+                    </>
+                  )}
                   {canViewUserDetails && <th className="px-4 py-3 font-semibold text-right">Details</th>}
                 </tr>
               </thead>
@@ -1003,15 +1017,19 @@ export function BatchDetailsPage() {
                       <td className="px-4 py-3 font-bold text-[#11156B] whitespace-nowrap">
                         {student.name || '—'}
                       </td>
-                      <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
-                        {student.email || 'Protected (Org Private)'}
-                      </td>
-                      <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
-                        {student.phone || 'Protected (Org Private)'}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <Badge status={en.status}>{en.status}</Badge>
-                      </td>
+                      {canViewStudentContacts && (
+                        <>
+                          <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
+                            {student.email || 'Protected (Org Private)'}
+                          </td>
+                          <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
+                            {student.phone || 'Protected (Org Private)'}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <Badge status={en.status}>{en.status}</Badge>
+                          </td>
+                        </>
+                      )}
                       {canViewUserDetails && (
                         <td className="px-4 py-3 text-right whitespace-nowrap">
                           {student.id ? (
@@ -1036,7 +1054,6 @@ export function BatchDetailsPage() {
           </div>
         )}
       </Card>
-        </>
       )}
 
       {/* Edit Batch Modal */}
@@ -1051,6 +1068,7 @@ export function BatchDetailsPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label="Batch Name"
+              placeholder="Enter batch name"
               value={editForm.name}
               onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
               required
@@ -1097,6 +1115,7 @@ export function BatchDetailsPage() {
               label="Max Capacity"
               type="number"
               min="1"
+              placeholder="e.g. 50"
               value={editForm.max_capacity}
               onChange={(e) => setEditForm({ ...editForm, max_capacity: e.target.value })}
             />
@@ -1352,7 +1371,7 @@ export function BatchDetailsPage() {
       {/* Schedule Live Class Session Modal */}
       <Modal open={classModalOpen} onClose={() => setClassModalOpen(false)} title="Schedule Live Class Session" maxWidth="max-w-lg">
         <form onSubmit={handleScheduleClass} className="space-y-3.5">
-          <Input label="Session Title" value={classForm.title} onChange={(e) => setClassForm({ ...classForm, title: e.target.value })} required />
+          <Input label="Session Title" placeholder="Enter session title" value={classForm.title} onChange={(e) => setClassForm({ ...classForm, title: e.target.value })} required />
           <div className="grid grid-cols-2 gap-3">
             <Select label="Topic / Lesson" value={classForm.lesson_id} onChange={(e) => setClassForm({ ...classForm, lesson_id: e.target.value })}>
               <option value="">General Session</option>
@@ -1373,8 +1392,8 @@ export function BatchDetailsPage() {
           </div>
           <Input label="Unique Session Meeting Link" placeholder="https://meet.google.com/xxx-yyyy-zzz" value={classForm.meeting_url} onChange={(e) => setClassForm({ ...classForm, meeting_url: e.target.value })} required />
           <div className="grid grid-cols-2 gap-3">
-            <Input label="Duration (Minutes)" type="number" min="15" value={classForm.duration_minutes} onChange={(e) => setClassForm({ ...classForm, duration_minutes: e.target.value })} />
-            <Input label="Reminder Lead (Minutes)" type="number" min="5" value={classForm.reminder_minutes_before} onChange={(e) => setClassForm({ ...classForm, reminder_minutes_before: e.target.value })} />
+            <Input label="Duration (Minutes)" type="number" min="15" placeholder="e.g. 90" value={classForm.duration_minutes} onChange={(e) => setClassForm({ ...classForm, duration_minutes: e.target.value })} />
+            <Input label="Reminder Lead (Minutes)" type="number" min="5" placeholder="e.g. 15" value={classForm.reminder_minutes_before} onChange={(e) => setClassForm({ ...classForm, reminder_minutes_before: e.target.value })} />
           </div>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setClassModalOpen(false)}>Cancel</Button>
@@ -1398,7 +1417,7 @@ export function BatchDetailsPage() {
               <Input label="End Time" type="time" value={adminOverrideForm.end_time} onChange={(e) => setAdminOverrideForm({ ...adminOverrideForm, end_time: e.target.value })} required />
             </div>
           )}
-          <Textarea label="Reason / Notes" rows={2} value={adminOverrideForm.reason} onChange={(e) => setAdminOverrideForm({ ...adminOverrideForm, reason: e.target.value })} />
+          <Textarea label="Reason / Notes" rows={2} placeholder="Enter reason or notes for this override" value={adminOverrideForm.reason} onChange={(e) => setAdminOverrideForm({ ...adminOverrideForm, reason: e.target.value })} />
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setAdminOverrideModal(null)}>Cancel</Button>
             <Button type="submit" loading={saving}>Apply Override</Button>

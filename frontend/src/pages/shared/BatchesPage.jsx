@@ -61,7 +61,8 @@ const formatBatchStatus = (status) => {
 export function BatchesPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'super_admin';
-  const canViewRosterSummary = isAdmin || user?.role === 'organization';
+  const canViewTrainers = isAdmin || user?.role === 'organization' || user?.role === 'student';
+  const canViewStudentCount = isAdmin || user?.role === 'organization' || user?.role === 'trainer';
   const basePath =
     user?.role === 'super_admin'
       ? '/super-admin'
@@ -269,7 +270,7 @@ export function BatchesPage() {
           b.owner_company?.company_name,
           b.institution?.name,
           ...(b.participating_companies || []).map((c) => c.company_name),
-          ...(b.trainers || []).map((t) => t.name),
+          ...(b.trainers || []).flatMap((t) => [t.name, t.user_code]),
         ],
         search
       );
@@ -388,7 +389,9 @@ export function BatchesPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
             {pagedBatches.map((batch) => {
               const studentCount = batch.visible_students_count ?? batch.enrollments_count ?? 0;
-              const trainerNames = batch.trainers?.map((t) => t.name).join(', ') || '';
+              const trainerNames = (batch.trainers || [])
+                .map((t) => (t.user_code ? `${t.name} (${t.user_code})` : t.name))
+                .join(', ');
               const courseName = batch.course?.category?.name || batch.course?.title || '';
               const typeLabel =
                 batch.batch_type === 'cross_company'
@@ -447,56 +450,44 @@ export function BatchesPage() {
                         <Badge tone="blue" className="shrink-0">{typeLabel}</Badge>
                       </div>
 
-                      {/* Trainer, Students (Admin/Org) or Schedule & Platform (Student/Trainer) + Dates */}
+                      {/* Role-based Trainer / Student count summary + Schedule & Dates */}
                       <div className="grid grid-cols-2 gap-2.5 text-xs">
-                        {canViewRosterSummary ? (
-                          <>
-                            <div className="rounded-xl border border-[#EDF1FE] bg-[#FAFBFD] px-3 py-2.5 min-w-0">
-                              <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                                <UserCheck className="h-3 w-3 text-[#4F6BED] shrink-0" />
-                                <span>Trainer(s)</span>
-                              </p>
-                              <p className="mt-0.5 font-semibold text-[#11156B] truncate" title={trainerNames || 'Unassigned'}>
-                                {trainerNames || 'Unassigned'}
-                              </p>
-                            </div>
+                        {canViewTrainers && (
+                          <div className="rounded-xl border border-[#EDF1FE] bg-[#FAFBFD] px-3 py-2.5 min-w-0">
+                            <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                              <UserCheck className="h-3 w-3 text-[#4F6BED] shrink-0" />
+                              <span>Trainer(s)</span>
+                            </p>
+                            <p className="mt-0.5 font-semibold text-[#11156B] truncate" title={trainerNames || 'Unassigned'}>
+                              {trainerNames || 'Unassigned'}
+                            </p>
+                          </div>
+                        )}
 
-                            <div className="rounded-xl border border-[#EDF1FE] bg-[#FAFBFD] px-3 py-2.5 min-w-0">
-                              <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                                <Users className="h-3 w-3 text-[#4F6BED] shrink-0" />
-                                <span>Total Students</span>
-                              </p>
-                              <p className="mt-0.5 font-semibold text-[#11156B]">
-                                {studentCount} {studentCount === 1 ? 'Student' : 'Students'}
-                              </p>
-                            </div>
-                          </>
-                        ) : (
-                          <>
-                            <div className="rounded-xl border border-[#EDF1FE] bg-[#FAFBFD] px-3 py-2.5 min-w-0">
-                              <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                                <Calendar className="h-3 w-3 text-[#4F6BED] shrink-0" />
-                                <span>Class Days</span>
-                              </p>
-                              <p className="mt-0.5 font-semibold text-[#11156B] truncate">
-                                {Array.isArray(batch.class_days) && batch.class_days.length > 0
-                                  ? batch.class_days.join(', ')
-                                  : 'Scheduled'}
-                              </p>
-                            </div>
+                        {canViewStudentCount && (
+                          <div className="rounded-xl border border-[#EDF1FE] bg-[#FAFBFD] px-3 py-2.5 min-w-0">
+                            <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                              <Users className="h-3 w-3 text-[#4F6BED] shrink-0" />
+                              <span>Total Students</span>
+                            </p>
+                            <p className="mt-0.5 font-semibold text-[#11156B]">
+                              {studentCount} {studentCount === 1 ? 'Student' : 'Students'}
+                            </p>
+                          </div>
+                        )}
 
-                            <div className="rounded-xl border border-[#EDF1FE] bg-[#FAFBFD] px-3 py-2.5 min-w-0">
-                              <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                                <BookOpen className="h-3 w-3 text-[#4F6BED] shrink-0" />
-                                <span>Class Time</span>
-                              </p>
-                              <p className="mt-0.5 font-semibold text-[#11156B] truncate">
-                                {batch.start_time && batch.end_time
-                                  ? `${batch.start_time} – ${batch.end_time}`
-                                  : 'See schedule'}
-                              </p>
-                            </div>
-                          </>
+                        {!(canViewTrainers && canViewStudentCount) && (
+                          <div className="rounded-xl border border-[#EDF1FE] bg-[#FAFBFD] px-3 py-2.5 min-w-0">
+                            <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                              <Calendar className="h-3 w-3 text-[#4F6BED] shrink-0" />
+                              <span>Class Days</span>
+                            </p>
+                            <p className="mt-0.5 font-semibold text-[#11156B] truncate">
+                              {Array.isArray(batch.class_days) && batch.class_days.length > 0
+                                ? batch.class_days.join(', ')
+                                : 'Scheduled'}
+                            </p>
+                          </div>
                         )}
 
                         {batch.start_date && (
@@ -576,7 +567,7 @@ export function BatchesPage() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Input label="Start Date" type="date" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })} required />
             <Input label="Planned End Date" type="date" value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })} />
-            <Input label="Max Capacity" type="number" min="1" value={form.max_capacity} onChange={(e) => setForm({ ...form, max_capacity: e.target.value })} />
+            <Input label="Max Capacity" type="number" min="1" placeholder="e.g. 50" value={form.max_capacity} onChange={(e) => setForm({ ...form, max_capacity: e.target.value })} />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

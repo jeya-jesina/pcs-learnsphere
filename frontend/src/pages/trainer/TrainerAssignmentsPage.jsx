@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, ListTodo, Plus } from 'lucide-react';
+import { Download, ListTodo, Plus, RotateCcw, Search } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ErrorState } from '../../components/ui/ErrorState';
-import { FilterBar } from '../../components/ui/FilterBar';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
@@ -21,17 +20,16 @@ export function TrainerAssignmentsPage() {
   const [batches, setBatches] = useState([]);
   const [search, setSearch] = useState('');
   const [courseFilter, setCourseFilter] = useState('');
-  const [typeFilter, setTypeFilter] = useState('');
   const [reviewFilter, setReviewFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   const [createTaskOpen, setCreateTaskOpen] = useState(false);
-  const [gradeModal, setGradeModal] = useState(null); // { sub, max }
+  const [gradeModal, setGradeModal] = useState(null); // { sub }
   const [saving, setSaving] = useState(false);
 
-  const [taskForm, setTaskForm] = useState({ course_id: '', batch_id: '', title: '', description: '', instructions: '', submission_type: 'text', due_date: '', max_marks: '100' });
-  const [gradeForm, setGradeForm] = useState({ score: '90', feedback: '', status: 'graded' });
+  const [taskForm, setTaskForm] = useState({ course_id: '', batch_id: '', title: '', description: '', instructions: '', submission_type: 'text', due_date: '' });
+  const [gradeForm, setGradeForm] = useState({ feedback: '', status: 'reviewed' });
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -70,7 +68,6 @@ export function TrainerAssignmentsPage() {
         ...taskForm,
         course_id: Number(taskForm.course_id),
         batch_id: taskForm.batch_id ? Number(taskForm.batch_id) : null,
-        max_marks: Number(taskForm.max_marks),
       });
       toast.success('Task published.');
       setCreateTaskOpen(false);
@@ -89,11 +86,10 @@ export function TrainerAssignmentsPage() {
     setSaving(true);
     try {
       await api.post(`/daily-task-submissions/${gradeModal.sub.id}/grade`, {
-        marks: Number(gradeForm.score),
         feedback: gradeForm.feedback,
         status: gradeForm.status,
       });
-      toast.success('Submission evaluated!');
+      toast.success('Submission reviewed!');
       setGradeModal(null);
       loadData();
     } catch (err) {
@@ -124,20 +120,15 @@ export function TrainerAssignmentsPage() {
     [tasks]
   );
 
-  const typeOptions = useMemo(
-    () => extractUniqueOptions(tasks, (t) => t.submission_type),
-    [tasks]
-  );
-
   const filteredTasks = useMemo(() => {
     return tasks.filter((t) => {
       if (courseFilter && String(t.course?.id ?? t.course_id ?? '') !== String(courseFilter)) return false;
-      if (typeFilter && t.submission_type !== typeFilter) return false;
       const subs = t.submissions || [];
-      if (reviewFilter === 'pending_review' && !subs.some((s) => s.marks === null || s.marks === undefined)) {
+      const isReviewed = (s) => ['graded', 'reviewed', 'completed'].includes(s.status);
+      if (reviewFilter === 'pending_review' && !subs.some((s) => !isReviewed(s))) {
         return false;
       }
-      if (reviewFilter === 'graded' && (subs.length === 0 || subs.some((s) => s.marks === null || s.marks === undefined))) {
+      if (reviewFilter === 'graded' && (subs.length === 0 || subs.some((s) => !isReviewed(s)))) {
         return false;
       }
       if (reviewFilter === 'no_submissions' && subs.length > 0) return false;
@@ -146,7 +137,9 @@ export function TrainerAssignmentsPage() {
         search
       );
     });
-  }, [tasks, courseFilter, typeFilter, reviewFilter, search]);
+  }, [tasks, courseFilter, reviewFilter, search]);
+
+  const hasActiveFilters = Boolean(search.trim() || courseFilter || reviewFilter);
 
   if (loading) return <PageLoader />;
   if (error) return <ErrorState message={error} onRetry={loadData} />;
@@ -166,46 +159,72 @@ export function TrainerAssignmentsPage() {
       />
 
       {tasks.length > 0 && (
-        <FilterBar
-          search={search}
-          onSearchChange={setSearch}
-          searchPlaceholder="Search task title, description, course, or student..."
-          selects={[
-            {
-              key: 'course',
-              value: courseFilter,
-              onChange: setCourseFilter,
-              allLabel: 'All Courses',
-              options: courseOptions,
-            },
-            {
-              key: 'type',
-              value: typeFilter,
-              onChange: setTypeFilter,
-              allLabel: 'All Types',
-              options: typeOptions,
-            },
-            {
-              key: 'review',
-              value: reviewFilter,
-              onChange: setReviewFilter,
-              allLabel: 'All Submission States',
-              options: [
-                { value: 'pending_review', label: 'Has Pending Grading' },
-                { value: 'graded', label: 'All Graded' },
-                { value: 'no_submissions', label: 'No Submissions' },
-              ],
-            },
-          ]}
-          resultCount={filteredTasks.length}
-          totalCount={tasks.length}
-          onClear={() => {
-            setSearch('');
-            setCourseFilter('');
-            setTypeFilter('');
-            setReviewFilter('');
-          }}
-        />
+        <Card className="p-4 space-y-3">
+          <div className="flex flex-col md:flex-row md:items-center gap-3">
+            <div className="flex flex-col sm:flex-row gap-3 md:shrink-0">
+              <div className="w-full sm:w-48">
+                <Select
+                  value={courseFilter}
+                  onChange={(e) => setCourseFilter(e.target.value)}
+                  aria-label="All Courses"
+                >
+                  <option value="">All Courses</option>
+                  {courseOptions.map((opt) => {
+                    const value = typeof opt === 'string' ? opt : opt.value;
+                    const label = typeof opt === 'string' ? opt : opt.label;
+                    return (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    );
+                  })}
+                </Select>
+              </div>
+              <div className="w-full sm:w-52">
+                <Select
+                  value={reviewFilter}
+                  onChange={(e) => setReviewFilter(e.target.value)}
+                  aria-label="All Submission States"
+                >
+                  <option value="">All Submission States</option>
+                  <option value="pending_review">Has Pending Review</option>
+                  <option value="graded">All Reviewed</option>
+                  <option value="no_submissions">No Submissions</option>
+                </Select>
+              </div>
+            </div>
+
+            <div className="w-full md:flex-1 min-w-0">
+              <Input
+                icon={Search}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search task title, description, course, or student..."
+                aria-label="Search task title, description, course, or student..."
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span>
+              Showing {filteredTasks.length} of {tasks.length} items
+            </span>
+            {hasActiveFilters && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setSearch('');
+                  setCourseFilter('');
+                  setReviewFilter('');
+                }}
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> Clear Filters
+              </Button>
+            )}
+          </div>
+        </Card>
       )}
 
       {filteredTasks.length === 0 ? (
@@ -230,7 +249,7 @@ export function TrainerAssignmentsPage() {
                     <Badge tone="purple">{t.submission_type}</Badge>
                   </div>
                   <h2 className="mt-1.5 font-display text-lg font-extrabold text-[#11156B]">{t.title}</h2>
-                  <p className="mt-1 text-xs text-slate-500">Due: {formatDate(t.due_date)} · Max Marks: {t.max_marks}</p>
+                  <p className="mt-1 text-xs text-slate-500">Due: {formatDate(t.due_date)}</p>
                 </div>
                 <Badge status={t.status}>{t.submissions?.length || 0} submissions</Badge>
               </div>
@@ -243,7 +262,6 @@ export function TrainerAssignmentsPage() {
                         <p className="text-sm font-bold text-[#11156B]">{sub.student?.name} (Attempt #{sub.attempt_number})</p>
                         {sub.submission_text && <p className="mt-1 text-xs text-[#171A35]">{sub.submission_text}</p>}
                         {sub.code_snippet && <pre className="mt-1 rounded bg-slate-900 p-2 text-[11px] text-slate-100">{sub.code_snippet}</pre>}
-                        {sub.marks !== null && <p className="mt-1 text-xs font-semibold text-emerald-700">Marks: {sub.marks}/{t.max_marks}</p>}
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         {sub.file_path && (
@@ -252,8 +270,8 @@ export function TrainerAssignmentsPage() {
                           </Button>
                         )}
                         <Badge status={sub.status}>{sub.status}</Badge>
-                        <Button size="sm" onClick={() => { setGradeModal({ sub, max: t.max_marks }); setGradeForm({ score: String(sub.marks ?? Math.round(t.max_marks * 0.9)), feedback: sub.feedback || '', status: 'graded' }); }}>
-                          Grade
+                        <Button size="sm" onClick={() => { setGradeModal({ sub }); setGradeForm({ feedback: sub.feedback || '', status: sub.status === 'resubmit' ? 'resubmit' : 'reviewed' }); }}>
+                          Review
                         </Button>
                       </div>
                     </div>
@@ -277,9 +295,9 @@ export function TrainerAssignmentsPage() {
               <option key={b.id} value={b.id}>{b.name}</option>
             ))}
           </Select>
-          <Input label="Task Title" value={taskForm.title} onChange={(e) => setTaskForm({ ...taskForm, title: e.target.value })} required />
-          <Textarea label="Task Description" rows={2} value={taskForm.description} onChange={(e) => setTaskForm({ ...taskForm, description: e.target.value })} required />
-          <div className="grid grid-cols-3 gap-2.5">
+          <Input label="Task Title" placeholder="Enter task title" value={taskForm.title} onChange={(e) => setTaskForm({ ...taskForm, title: e.target.value })} required />
+          <Textarea label="Task Description" rows={2} placeholder="Describe the task requirements and instructions" value={taskForm.description} onChange={(e) => setTaskForm({ ...taskForm, description: e.target.value })} required />
+          <div className="grid grid-cols-2 gap-2.5">
             <Select label="Submission Type" value={taskForm.submission_type} onChange={(e) => setTaskForm({ ...taskForm, submission_type: e.target.value })} required>
               <option value="text">Text</option>
               <option value="code">Code</option>
@@ -287,29 +305,25 @@ export function TrainerAssignmentsPage() {
               <option value="link">Link</option>
             </Select>
             <Input label="Due Date" type="date" value={taskForm.due_date} onChange={(e) => setTaskForm({ ...taskForm, due_date: e.target.value })} />
-            <Input label="Max Marks" type="number" value={taskForm.max_marks} onChange={(e) => setTaskForm({ ...taskForm, max_marks: e.target.value })} required />
           </div>
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setCreateTaskOpen(false)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={() => setCreateTaskOpen(false)}>Cancel</Button>
             <Button type="submit" loading={saving}>Publish Task</Button>
           </div>
         </form>
       </Modal>
 
-      {/* Grade Modal */}
-      <Modal open={Boolean(gradeModal)} onClose={() => setGradeModal(null)} title="Evaluate Submission" subtitle={gradeModal?.sub?.student?.name}>
+      {/* Review Modal */}
+      <Modal open={Boolean(gradeModal)} onClose={() => setGradeModal(null)} title="Review Submission" subtitle={gradeModal?.sub?.student?.name}>
         <form onSubmit={submitGrade} className="space-y-3.5">
-          <div className="grid grid-cols-2 gap-3">
-            <Input label={`Score (Max ${gradeModal?.max || 100})`} type="number" min="0" max={gradeModal?.max || 100} value={gradeForm.score} onChange={(e) => setGradeForm({ ...gradeForm, score: e.target.value })} required />
-            <Select label="Status" value={gradeForm.status} onChange={(e) => setGradeForm({ ...gradeForm, status: e.target.value })} required>
-              <option value="graded">Graded</option>
-              <option value="resubmit">Request Resubmission</option>
-            </Select>
-          </div>
-          <Textarea label="Feedback for Student" rows={3} value={gradeForm.feedback} onChange={(e) => setGradeForm({ ...gradeForm, feedback: e.target.value })} />
+          <Select label="Status" value={gradeForm.status} onChange={(e) => setGradeForm({ ...gradeForm, status: e.target.value })} required>
+            <option value="reviewed">Reviewed</option>
+            <option value="resubmit">Request Resubmission</option>
+          </Select>
+          <Textarea label="Feedback for Student" rows={3} placeholder="Enter constructive feedback for the student" value={gradeForm.feedback} onChange={(e) => setGradeForm({ ...gradeForm, feedback: e.target.value })} />
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setGradeModal(null)}>Cancel</Button>
-            <Button type="submit" loading={saving}>Save Evaluation</Button>
+            <Button type="button" variant="outline" onClick={() => setGradeModal(null)}>Cancel</Button>
+            <Button type="submit" loading={saving}>Save Review</Button>
           </div>
         </form>
       </Modal>

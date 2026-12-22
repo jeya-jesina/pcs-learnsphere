@@ -23,7 +23,7 @@ export function OrganizationUsersPage() {
   const [error, setError] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
-  const [bulkCsv, setBulkCsv] = useState('student,Priya Nair,priya@company.com,+91 98400 12345,Software Engineer,');
+  const [bulkCsv, setBulkCsv] = useState('student,Priya Nair,priya@company.com,9840012345,Software Engineer,');
   const [saving, setSaving] = useState(false);
 
   const [form, setForm] = useState({
@@ -210,25 +210,25 @@ export function OrganizationUsersPage() {
             <option value="student">Organization Student</option>
             <option value="trainer">Organization Trainer</option>
           </Select>
-          <Input label="Full Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-          <Input label="Email Address" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
+          <Input label="Full Name" placeholder="Enter full name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+          <Input label="Email Address" type="email" placeholder="Enter email address" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
           <div className="grid grid-cols-2 gap-3">
-            <Input label="Job Title" value={form.job_title} onChange={(e) => setForm({ ...form, job_title: e.target.value })} />
-            <Input label="Expertise (if trainer)" value={form.expertise} onChange={(e) => setForm({ ...form, expertise: e.target.value })} />
+            <Input label="Job Title" placeholder="Enter job title" value={form.job_title} onChange={(e) => setForm({ ...form, job_title: e.target.value })} />
+            <Input label="Expertise (if trainer)" placeholder="e.g. Python, React, Cloud" value={form.expertise} onChange={(e) => setForm({ ...form, expertise: e.target.value })} />
           </div>
-          <Input label="Temporary Password (Optional — auto-generated if blank)" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+          <Input label="Temporary Password (Optional — auto-generated if blank)" type="password" placeholder="Enter temporary password (min 8 chars)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => setModalOpen(false)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>Cancel</Button>
             <Button type="submit" loading={saving}><Plus className="h-4 w-4" />Create & Email</Button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={bulkOpen} onClose={() => setBulkOpen(false)} title="Bulk Import Members (CSV)" subtitle="Format: role,name,email,phone,job_title,expertise">
+      <Modal open={bulkOpen} onClose={() => setBulkOpen(false)} title="Bulk Import Members (CSV)" subtitle="Format: role,name,email,phone (10 digits),job_title,expertise">
         <form onSubmit={handleBulkImport} className="space-y-3.5">
-          <Textarea label="CSV Rows" rows={6} value={bulkCsv} onChange={(e) => setBulkCsv(e.target.value)} className="font-mono text-xs" required />
+          <Textarea label="CSV Rows" rows={6} placeholder="student,Priya Nair,priya@company.com,9840012345,Software Engineer," value={bulkCsv} onChange={(e) => setBulkCsv(e.target.value)} className="font-mono text-xs" required />
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setBulkOpen(false)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={() => setBulkOpen(false)}>Cancel</Button>
             <Button type="submit" loading={saving}>Import Members</Button>
           </div>
         </form>

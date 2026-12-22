@@ -992,6 +992,7 @@ export function CategoryCurriculumPage() {
             <div className="sm:col-span-3">
               <Input
                 label="Lesson Title"
+                placeholder="Enter lesson title"
                 value={lessonForm.title}
                 onChange={(e) => setLessonForm({ ...lessonForm, title: e.target.value })}
                 required
@@ -1013,6 +1014,8 @@ export function CategoryCurriculumPage() {
             <Input
               label="Duration (minutes)"
               type="number"
+              min="1"
+              placeholder="e.g. 60"
               value={lessonForm.duration_minutes}
               onChange={(e) => setLessonForm({ ...lessonForm, duration_minutes: e.target.value })}
             />
@@ -1020,11 +1023,13 @@ export function CategoryCurriculumPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label="Learning Objectives"
+              placeholder="Enter learning objectives"
               value={lessonForm.learning_objectives}
               onChange={(e) => setLessonForm({ ...lessonForm, learning_objectives: e.target.value })}
             />
             <Input
               label="Expected Completion"
+              placeholder="e.g. 1 Day / 60 mins"
               value={lessonForm.expected_completion}
               onChange={(e) => setLessonForm({ ...lessonForm, expected_completion: e.target.value })}
             />
@@ -1032,6 +1037,7 @@ export function CategoryCurriculumPage() {
           <Textarea
             label="Lesson Summary / Notes Content (In-App Viewer)"
             rows={4}
+            placeholder="Enter lesson summary or notes content"
             value={lessonForm.notes_content}
             onChange={(e) =>
               setLessonForm({ ...lessonForm, notes_content: e.target.value, content: e.target.value })
@@ -1129,6 +1135,7 @@ export function CategoryCurriculumPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label="Course Name"
+              placeholder="Enter course name"
               value={courseForm.title}
               onChange={(e) => setCourseForm({ ...courseForm, title: e.target.value })}
               required
@@ -1150,6 +1157,7 @@ export function CategoryCurriculumPage() {
           <Textarea
             label="Course Description"
             rows={2}
+            placeholder="Enter course description"
             value={courseForm.description}
             onChange={(e) => setCourseForm({ ...courseForm, description: e.target.value })}
             required
@@ -1160,6 +1168,7 @@ export function CategoryCurriculumPage() {
               label="Total Course Days"
               type="number"
               min="1"
+              placeholder="e.g. 30"
               value={courseForm.total_days}
               onChange={(e) => setCourseForm({ ...courseForm, total_days: e.target.value })}
               required

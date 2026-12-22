@@ -1201,6 +1201,7 @@ export function CourseDetailPlayerPage() {
                 label="Duration (mins)"
                 type="number"
                 min="1"
+                placeholder="e.g. 60"
                 value={lessonForm.duration_minutes}
                 onChange={(e) => setLessonForm({ ...lessonForm, duration_minutes: e.target.value })}
               />
@@ -1246,12 +1247,14 @@ export function CourseDetailPlayerPage() {
                   </Select>
                   <Input
                     label="Expected Completion"
+                    placeholder="e.g. 1 Day / 60 mins"
                     value={lessonForm.expected_completion}
                     onChange={(e) => setLessonForm({ ...lessonForm, expected_completion: e.target.value })}
                   />
                 </div>
                 <Input
                   label="Learning Objectives"
+                  placeholder="Enter learning objectives"
                   value={lessonForm.learning_objectives}
                   onChange={(e) => setLessonForm({ ...lessonForm, learning_objectives: e.target.value })}
                 />
@@ -1415,6 +1418,7 @@ export function CourseDetailPlayerPage() {
                             label="Mins"
                             type="number"
                             min="1"
+                            placeholder="e.g. 60"
                             value={row.duration_minutes}
                             onChange={(e) => updateModuleDayRow(row.uid, 'duration_minutes', e.target.value)}
                           />

@@ -7,6 +7,7 @@ use App\Mail\PlatformNotificationMail;
 use App\Models\Company;
 use App\Models\Role;
 use App\Models\User;
+use App\Rules\IndianPhoneRule;
 use App\Services\AuditLogService;
 use App\Services\CodeGeneratorService;
 use App\Services\TenantAccessService;
@@ -177,7 +178,7 @@ class AuthController extends Controller
             'contact_person' => ['required', 'string', 'max:255'],
             'designation' => ['required', Rule::in(['Professor', 'HOD', 'Manager', 'Other'])],
             'company_email' => ['required', 'email', 'max:255', 'unique:companies,company_email', 'unique:users,email'],
-            'phone' => ['required', 'string', 'max:40', 'regex:/^(?=(?:.*\d){10,15})[0-9+\-\s()]+$/'],
+            'phone' => ['required', 'string', new IndianPhoneRule()],
             'address' => ['required', 'string', 'max:500'],
             'state' => ['required', 'string', 'max:100'],
             'district' => ['required', 'string', 'max:100'],
@@ -187,7 +188,7 @@ class AuthController extends Controller
             'proof_document' => ['required', 'file', 'mimes:pdf,png,jpg,jpeg,doc,docx', 'max:10240'],
             'additional_info' => ['nullable', 'string', 'max:2000'],
         ], [
-            'phone.regex' => 'Please enter a valid contact number containing 10 to 15 digits.',
+            'phone.required' => 'Phone number is required.',
             'proof_document.required' => 'Please upload a supporting organization proof document (PDF, JPG, PNG, DOC, or DOCX).',
         ]);
 
@@ -434,7 +435,7 @@ class AuthController extends Controller
 
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'phone' => ['nullable', 'string', 'max:40'],
+            'phone' => ['nullable', 'string', new IndianPhoneRule()],
             'job_title' => ['nullable', 'string', 'max:120'],
             'bio' => ['nullable', 'string', 'max:1000'],
             'expertise' => ['nullable', 'string', 'max:255'],

@@ -56,7 +56,7 @@ class EnterpriseLmsEndToEndTest extends TestCase
             'organization_type' => 'Institution',
             'company_email' => 'ops@apexglobal.test',
             'contact_person' => 'Karthik Raj',
-            'phone' => '+91 98400 12345',
+            'phone' => '9840012345',
             'address' => 'Anna Salai, Chennai',
         ])->assertCreated()
             ->assertJsonPath('company.status', 'active')
@@ -168,7 +168,7 @@ class EnterpriseLmsEndToEndTest extends TestCase
             'name' => 'Surya Narayanan',
             'college_name' => 'Anna University, Chennai',
             'email' => 'surya.student@apexglobal.test',
-            'phone' => '+91 98400 55112',
+            'phone' => '9840055112',
             'degree' => 'B.E. Computer Science',
             'course_id' => $course->id,
             'purpose_of_joining' => 'Internship',
@@ -284,7 +284,7 @@ class EnterpriseLmsEndToEndTest extends TestCase
             'name' => 'Unlimited Student 1',
             'college_name' => 'PSG College of Technology',
             'email' => 'us1@abc.gmail.com',
-            'phone' => '+91 98400 66111',
+            'phone' => '9840066111',
             'degree' => 'B.Tech IT',
             'course_id' => $pcsCourse->id,
             'purpose_of_joining' => 'Internship',
@@ -294,7 +294,7 @@ class EnterpriseLmsEndToEndTest extends TestCase
             'name' => 'Unlimited Student 2',
             'college_name' => 'NIT Trichy',
             'email' => 'us2@abc.gmail.com',
-            'phone' => '+91 98400 66222',
+            'phone' => '9840066222',
             'degree' => 'MCA',
             'course_id' => $pcsCourse->id,
             'purpose_of_joining' => 'Project',
@@ -477,12 +477,16 @@ class EnterpriseLmsEndToEndTest extends TestCase
 
         $batchId = $batchRes->json('batch.id');
 
-        // Trainer privacy check: Trainers do NOT receive student lists or co-trainer lists from batch details API
+        // Trainer privacy check: Trainers see assigned Student Name + ID + total count ONLY (no PII or co-trainers)
         Sanctum::actingAs($arunTrainer);
         $trBatchDetail = $this->getJson("/api/batches/{$batchId}")->assertOk();
-        $trBatchDetail->assertJsonCount(0, 'enrollments')
-            ->assertJsonCount(0, 'student_breakdown')
+        $trBatchDetail->assertJsonCount(2, 'enrollments')
+            ->assertJsonCount(2, 'student_breakdown')
             ->assertJsonCount(0, 'batch.trainers');
+        foreach ($trBatchDetail->json('enrollments') as $enRow) {
+            $this->assertSame(['id', 'user_code', 'name'], array_keys($enRow['user']));
+        }
+        $this->assertSame(2, $trBatchDetail->json('batch.visible_students_count'));
 
         // ABC Organization can view Batch details, and sees ABC students (tenant-safe isolation check)
         Sanctum::actingAs($abcOrg);
@@ -1049,7 +1053,7 @@ class EnterpriseLmsEndToEndTest extends TestCase
             'company_name' => 'Acme Tech Academy Pvt Ltd',
             'name' => 'Karthik Rajan',
             'contact_email' => 'karthik@acmetech.in',
-            'phone' => '+91 98400 11223',
+            'phone' => '9840011223',
             'gst_number' => '33AABCU9603R1ZM',
             'logo_image' => UploadedFile::fake()->image('logo.png', 100, 100),
         ], ['Accept' => 'application/json'])
@@ -1082,7 +1086,7 @@ class EnterpriseLmsEndToEndTest extends TestCase
             'college_name' => 'Sri Krishna College of Engineering',
             'contact_person' => 'Dr. Meenakshi',
             'contact_email' => 'hod@skce.edu.in',
-            'phone' => '+91 94430 55667',
+            'phone' => '9443055667',
         ], ['Accept' => 'application/json'])->assertStatus(422);
 
         $collegeRes = $this->post('/api/super-admin/institutions', [
@@ -1090,7 +1094,7 @@ class EnterpriseLmsEndToEndTest extends TestCase
             'college_name' => 'Sri Krishna College of Engineering',
             'contact_person' => 'Dr. Meenakshi',
             'contact_email' => 'hod@skce.edu.in',
-            'phone' => '+91 94430 55667',
+            'phone' => '9443055667',
             'id_proof' => UploadedFile::fake()->create('faculty-id.pdf', 120, 'application/pdf'),
         ], ['Accept' => 'application/json'])
             ->assertCreated()
@@ -1151,7 +1155,7 @@ class EnterpriseLmsEndToEndTest extends TestCase
             'company_name' => 'SkillSpark Academy',
             'name' => 'Divya Bharathi',
             'contact_email' => 'divya@skillspark.in',
-            'phone' => '+91 98400 77889',
+            'phone' => '9840077889',
             'registration_type' => 'pan',
             'pan_number' => 'aabcs1234f',
         ])
@@ -1168,7 +1172,7 @@ class EnterpriseLmsEndToEndTest extends TestCase
             'company_name' => 'Missing Id Org',
             'name' => 'Test User',
             'contact_email' => 'missing@org.in',
-            'phone' => '+91 98400 00001',
+            'phone' => '9840000001',
             'registration_type' => 'license',
             'license_number' => '',
         ])->assertStatus(422)->assertJsonValidationErrors(['license_number']);
@@ -1197,7 +1201,7 @@ class EnterpriseLmsEndToEndTest extends TestCase
             'role' => 'trainer',
             'name' => 'Prakash Raj',
             'email' => 'prakash.trainer@pcs.test',
-            'phone' => '+91 98400 77889',
+            'phone' => '9840077889',
             'employment_type' => 'part_time',
             'expertise' => 'Python, Django, AWS',
             'resume' => UploadedFile::fake()->create('prakash-resume.pdf', 150, 'application/pdf'),
@@ -1611,10 +1615,16 @@ class EnterpriseLmsEndToEndTest extends TestCase
         $this->assertSame(1, $voted['poll']['total_votes']);
         $this->assertSame('opt_1', $voted['poll']['my_vote_option_id']);
 
-        // Students do not receive peer/trainer participant rosters; Super Admin retains full roster visibility
+        // Students see assigned Trainer Name + ID only (no peer students or trainer PII); Super Admin retains full roster visibility
         $studentRoomMessages = $this->getJson("/api/discussions/{$discussion->id}/messages")->assertOk();
         $this->assertCount(0, $studentRoomMessages->json('participants.students'));
-        $this->assertCount(0, $studentRoomMessages->json('participants.trainers'));
+        $studentTrainers = $studentRoomMessages->json('participants.trainers');
+        $this->assertCount(1, $studentTrainers);
+        $this->assertArrayHasKey('id', $studentTrainers[0]);
+        $this->assertArrayHasKey('name', $studentTrainers[0]);
+        $this->assertArrayHasKey('user_code', $studentTrainers[0]);
+        $this->assertArrayNotHasKey('email', $studentTrainers[0]);
+        $this->assertArrayNotHasKey('phone', $studentTrainers[0]);
 
         Sanctum::actingAs($superAdmin);
         $roomMessages = $this->getJson("/api/discussions/{$discussion->id}/messages")->assertOk();

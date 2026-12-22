@@ -8,6 +8,14 @@ import { Input, Select, Textarea } from '../../components/ui/Input';
 import { useAuth } from '../../hooks/useAuth';
 import { getApiErrorMessage } from '../../utils/formatters';
 import { getBrowserTimezone, inferTimezoneFromLocation } from '../../utils/timezone';
+import {
+  PHONE_INPUT_ATTRS,
+  extractApiFieldErrors,
+  sanitizePhoneInput,
+  validateEmail,
+  validateIndianPhone,
+  validateUrl,
+} from '../../utils/validation';
 
 export function OrganizationRegisterPage() {
   const { registerOrganization } = useAuth();
@@ -48,14 +56,15 @@ export function OrganizationRegisterPage() {
     const nextErrors = {};
     if (!form.company_name.trim()) nextErrors.company_name = 'Institution / Company name is required.';
     if (!form.contact_person.trim()) nextErrors.contact_person = 'Contact person name is required.';
-    if (!form.company_email.trim()) nextErrors.company_email = 'Official email is required.';
-    const digits = form.phone.replace(/\D/g, '');
-    if (!form.phone.trim() || digits.length < 10 || digits.length > 15) {
-      nextErrors.phone = 'Valid 10 to 15 digit contact number is required.';
-    }
+    const emailErr = validateEmail(form.company_email, { required: true });
+    if (emailErr) nextErrors.company_email = emailErr;
+    const phoneErr = validateIndianPhone(form.phone, { required: true });
+    if (phoneErr) nextErrors.phone = phoneErr;
     if (!form.address.trim()) nextErrors.address = 'Address is required.';
     if (!form.state.trim()) nextErrors.state = 'State is required.';
     if (!form.district.trim()) nextErrors.district = 'District is required.';
+    const websiteErr = validateUrl(form.website, { required: false, label: 'Website URL' });
+    if (websiteErr) nextErrors.website = websiteErr;
     if (!form.registration_number.trim()) nextErrors.registration_number = 'Registration / Proof ID number is required.';
     if (!proofFile) nextErrors.proof_document = 'Supporting organization proof document is required.';
 
@@ -77,12 +86,8 @@ export function OrganizationRegisterPage() {
       toast.success(res.message);
       setSubmittedApp(res.application);
     } catch (err) {
-      const apiErrors = err?.response?.data?.errors;
-      if (apiErrors && typeof apiErrors === 'object') {
-        const mapped = {};
-        Object.entries(apiErrors).forEach(([k, v]) => {
-          if (Array.isArray(v) && v[0]) mapped[k] = v[0];
-        });
+      const mapped = extractApiFieldErrors(err);
+      if (Object.keys(mapped).length > 0) {
         setErrors((prev) => ({ ...prev, ...mapped }));
       }
       const msg = getApiErrorMessage(err, 'Organization registration failed.');
@@ -215,9 +220,17 @@ export function OrganizationRegisterPage() {
             <Input
               label="Contact Number"
               icon={Phone}
-              placeholder="+91 98400 00000"
+              {...PHONE_INPUT_ATTRS}
               value={form.phone}
-              onChange={(e) => updateField('phone', e.target.value)}
+              onChange={(e) => {
+                const { value, error } = sanitizePhoneInput(e.target.value);
+                setForm((prev) => ({ ...prev, phone: value }));
+                setErrors((prev) => ({ ...prev, phone: error || undefined }));
+              }}
+              onBlur={() => {
+                const err = validateIndianPhone(form.phone, { required: true });
+                setErrors((prev) => ({ ...prev, phone: err || undefined }));
+              }}
               error={errors.phone}
               required
             />
