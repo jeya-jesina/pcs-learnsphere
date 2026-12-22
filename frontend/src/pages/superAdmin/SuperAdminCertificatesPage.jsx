@@ -240,13 +240,13 @@ export function SuperAdminCertificatesPage() {
 
   useEffect(() => {
     api
-      .get('/courses')
+      .get('/categories')
       .then(({ data }) => {
         if (!mountedRef.current) return;
-        const titles = (data.courses || data || [])
-          .map((c) => c.title)
+        const names = (data.categories || data || [])
+          .map((c) => c.name)
           .filter(Boolean);
-        setCourseSuggestions([...new Set(titles)]);
+        setCourseSuggestions([...new Set(names)]);
       })
       .catch(() => {});
   }, []);

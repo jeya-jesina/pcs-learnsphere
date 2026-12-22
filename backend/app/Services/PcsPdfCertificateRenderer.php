@@ -6,22 +6,32 @@ use App\Models\Certificate;
 
 class PcsPdfCertificateRenderer
 {
-    private const PAGE_W = 842.0; // A4 Landscape width in pt
-    private const PAGE_H = 595.0; // A4 Landscape height in pt
+    private const PAGE_W = 842.0; // A4 Landscape width (pt)
+    private const PAGE_H = 595.0; // A4 Landscape height (pt)
 
     /**
-     * Render a crisp, executive A4 landscape PCS Certificate of Completion PDF.
+     * Render a sharp geometric blue & white A4 landscape PCS Certificate of Completion PDF
+     * matching the uploaded reference design, with cursive italic typography, side triangle
+     * clusters, PCS circular emblem watermark, and all preserved PCS content.
      */
     public static function render(Certificate $certificate): string
     {
-        $certificate->loadMissing(['user', 'course', 'company', 'batch']);
+        $certificate->loadMissing(['user', 'course.category:id,name', 'company', 'batch']);
 
         $recipientName = trim((string) ($certificate->recipient_name ?: $certificate->user?->name ?: 'Learner'));
         $rawPurpose = trim((string) ($certificate->purpose_of_joining ?: $certificate->user?->purpose_of_joining ?: 'Course'));
         $purpose = in_array(ucfirst(strtolower($rawPurpose)), Certificate::PURPOSES, true)
             ? ucfirst(strtolower($rawPurpose))
             : 'Course';
-        $courseName = trim((string) ($certificate->course_name ?: $certificate->course?->title ?: 'Training Program'));
+
+        $categoryName = $certificate->course?->category?->name;
+        $storedCourseName = trim((string) ($certificate->course_name ?? ''));
+        $courseName = trim((string) (
+            ($categoryName && ($storedCourseName === '' || $storedCourseName === trim((string) $certificate->course?->title)))
+                ? $categoryName
+                : ($storedCourseName ?: $categoryName ?: $certificate->course?->title ?: 'Training Program')
+        ));
+
         $certDisplayNo = $certificate->display_certificate_no;
         $fromDate = $certificate->start_date?->format('d M Y')
             ?? $certificate->batch?->start_date?->format('d M Y')
@@ -32,317 +42,251 @@ class PcsPdfCertificateRenderer
         $issueDate = ($certificate->issued_at ?? now())->format('d M Y');
         $isRevoked = strtolower((string) $certificate->status) === 'revoked';
 
-        // Load PCS icon logo as embedded JPEG XObject if available
-        $logoJpegData = self::loadLogoJpeg(base_path('resources/assets/pcs-icon.png'), 240);
+        $logoJpegData = self::loadLogoJpeg(base_path('resources/assets/pcs-icon.png'), 240, 1.0);
+        $watermarkJpegData = self::loadLogoJpeg(base_path('resources/assets/pcs-icon.png'), 360, 0.06);
 
+        $cx = self::PAGE_W / 2.0; // 421.0
         $s = [];
 
-        // 1. Background canvas (crisp warm ivory-white)
-        $s[] = '0.992 0.994 1.000 rg';
+        // 1. Low-poly ice-blue geometric faceted background
+        $s[] = '0.953 0.969 0.992 rg'; // #F3F7FD
         $s[] = '0 0 842 595 re f';
 
-        // 2. Top & Bottom deep navy geometric luxury bands
-        $s[] = '0.059 0.090 0.325 rg'; // #0F1753 deep navy
-        $s[] = '0 581 842 14 re f';
-        $s[] = '0 0 842 14 re f';
-
-        // Subtle left & right navy edge trim
-        $s[] = '0 0 14 595 re f';
-        $s[] = '828 0 14 595 re f';
-
-        // Diagonal corner navy triangles (top-left & bottom-right) for unique executive look
-        $s[] = '0.059 0.090 0.325 rg';
-        $s[] = '14 581 m 108 581 l 14 487 l h f';
-        $s[] = '828 14 m 734 14 l 828 108 l h f';
-
-        // Accent royal indigo corner triangles (bottom-left & top-right)
-        $s[] = '0.149 0.220 0.659 rg'; // #2638A8 royal indigo
-        $s[] = '14 14 m 78 14 l 14 78 l h f';
-        $s[] = '828 581 m 764 581 l 828 517 l h f';
-
-        // Gold diagonal accent stripes beside corners
-        $s[] = '0.784 0.608 0.235 RG'; // #C89B3C gold
-        $s[] = '2.4 w';
-        $s[] = '14 475 m 120 581 l S';
-        $s[] = '828 120 m 722 14 l S';
-        $s[] = '1.2 w';
-        $s[] = '14 88 m 88 14 l S';
-        $s[] = '828 507 m 754 581 l S';
-
-        // 3. Double gold & navy inset frames
-        $s[] = '0.784 0.608 0.235 RG';
-        $s[] = '1.8 w';
-        $s[] = '30 30 782 535 re S';
-
-        $s[] = '0.059 0.090 0.325 RG';
-        $s[] = '0.7 w';
-        $s[] = '37 37 768 521 re S';
-
-        // Tiny gold corner diamond ornaments inside frame
-        $s[] = '0.784 0.608 0.235 rg';
-        foreach ([[37, 558], [805, 558], [37, 37], [805, 37]] as [$dx, $dy]) {
-            $s[] = self::diamondPath($dx, $dy, 4.5) . ' f';
+        $facets = [
+            [[0, 595], [240, 595], [130, 475], '0.890 0.929 0.976'],
+            [[240, 595], [480, 595], [370, 465], '0.863 0.910 0.969'],
+            [[480, 595], [680, 595], [590, 485], '0.922 0.949 0.988'],
+            [[680, 595], [842, 595], [842, 435], '0.863 0.914 0.973'],
+            [[660, 475], [842, 435], [760, 305], '0.910 0.945 0.988'],
+            [[0, 475], [130, 475], [0, 255], '0.898 0.937 0.984'],
+            [[0, 255], [160, 135], [0, 0], '0.863 0.910 0.973'],
+            [[0, 0], [160, 135], [280, 0], '0.910 0.945 0.988'],
+            [[280, 0], [450, 105], [560, 0], '0.863 0.910 0.969'],
+            [[560, 0], [720, 135], [842, 0], '0.890 0.929 0.976'],
+            [[720, 135], [842, 295], [842, 0], '0.859 0.906 0.969'],
+        ];
+        foreach ($facets as [$p1, $p2, $p3, $rgb]) {
+            $s[] = $rgb . ' rg';
+            $s[] = sprintf('%.1f %.1f m %.1f %.1f l %.1f %.1f l h f', $p1[0], $p1[1], $p2[0], $p2[1], $p3[0], $p3[1]);
         }
 
-        // 4. Subtle soft cream band behind middle header for depth
-        $s[] = '0.965 0.973 0.996 rg'; // #F6F8FE
-        $s[] = '38 452 766 105 re f';
-        $s[] = '0.886 0.906 0.984 RG';
-        $s[] = '0.6 w';
-        $s[] = '38 452 m 804 452 l S';
+        // 2. Bold Angled Deep Navy Corner L-Blocks (#060E4E)
+        $s[] = '0.024 0.055 0.306 rg';
+        // Top-Left corner block
+        $s[] = '0 595 m 412 595 l 362 548 l 50 548 l 50 396 l 0 338 l h f';
+        // Bottom-Right corner block
+        $s[] = '842 0 m 430 0 l 480 47 l 792 47 l 792 199 l 842 257 l h f';
 
-        // 5. Very soft circular watermark ring in center
-        $s[] = '0.935 0.947 0.988 RG';
-        $s[] = '10 w';
-        $s[] = self::circlePath(421, 278, 112) . ' S';
-        $s[] = '1.5 w';
-        $s[] = self::circlePath(421, 278, 92) . ' S';
-        $s[] = '0.935 0.947 0.988 rg';
-        $s[] = 'BT /F2 72 Tf ' . self::centerTextX('PCS', 72, true) . ' 255 Td (PCS) Tj ET';
+        // 3. Floating Pure White Inner Card Canvas
+        $s[] = '0.992 0.996 1.000 rg';
+        $s[] = '52 44.5 738 506 re f';
 
-        // 6. Header: PCS Logo (top-left)
+        // Subtle floating rounded-square wireframe outlines (reference texture)
+        $s[] = '0.576 0.773 0.992 RG'; // #93C5FD
+        $s[] = '1.6 w';
+        $s[] = self::roundRectPath(354, 384, 66, 66, 11) . ' S';
+        $s[] = self::roundRectPath(590, 350, 82, 82, 13) . ' S';
+        $s[] = self::roundRectPath(204, 174, 58, 58, 10) . ' S';
+        $s[] = self::roundRectPath(286, 102, 66, 66, 11) . ' S';
+        $s[] = self::roundRectPath(488, 146, 78, 78, 13) . ' S';
+
+        // 4. Centered Circular PCS Emblem Watermark
+        if ($watermarkJpegData !== null) {
+            $s[] = sprintf('q 280 0 0 280 %.1f 156 cm /ImWatermark Do Q', $cx - 140);
+        }
+
+        // 5. Left & Right Geometric Triangle Clusters
+        // Left cluster (pointing right)
+        $s[] = '0.024 0.055 0.306 rg'; // deep navy
+        $s[] = '67 328 m 114 297 l 67 266 l h f';
+        $s[] = '0.231 0.541 0.769 rg'; // sky blue #3B8AC4
+        $s[] = '30 293 m 65 312 l 65 274 l h f';
+        $s[] = '0.055 0.173 0.459 rg'; // royal blue #0E2C75
+        $s[] = '85 327 m 121 341 l 114 307 l h f';
+        $s[] = '0.294 0.576 0.776 rg'; // ice-blue #4B93C6
+        $s[] = '79 266 m 113 284 l 111 250 l h f';
+
+        // Right cluster (mirror pointing left)
+        $s[] = '0.024 0.055 0.306 rg';
+        $s[] = '775 328 m 728 297 l 775 266 l h f';
+        $s[] = '0.231 0.541 0.769 rg';
+        $s[] = '812 293 m 777 312 l 777 274 l h f';
+        $s[] = '0.055 0.173 0.459 rg';
+        $s[] = '757 327 m 721 341 l 728 307 l h f';
+        $s[] = '0.294 0.576 0.776 rg';
+        $s[] = '763 266 m 729 284 l 731 250 l h f';
+
+        // 6. Top Row: PCS Logo (top-left) & Certificate No (top-right)
+        $brandTitle = 'PCS SOFTWARE SOLUTIONS';
+        $brandSub = 'Progress. Connect. Succeed.';
+        $logoSize = 31.0;
+        $brandStartX = 76.0;
         if ($logoJpegData !== null) {
-            // Draw subtle white pill backing then logo
-            $s[] = 'q 52 0 0 52 64 479 cm /ImLogo Do Q';
+            $s[] = sprintf('q %.1f 0 0 %.1f %.1f 496 cm /ImLogo Do Q', $logoSize, $logoSize, $brandStartX);
         } else {
-            $s[] = '0.059 0.090 0.325 rg';
-            $s[] = self::circlePath(90, 505, 24) . ' f';
-            $s[] = '1 1 1 rg BT /F2 13 Tf 76 500 Td (PCS) Tj ET';
+            $s[] = '0.024 0.055 0.306 rg';
+            $s[] = self::circlePath($brandStartX + 15.5, 511.5, 14.5) . ' f';
+            $s[] = '1 1 1 rg BT /F2 8.2 Tf ' . self::centerAt($brandStartX + 15.5, 'PCS', 8.2, true) . ' 508.5 Td (PCS) Tj ET';
         }
-        $s[] = '0.059 0.090 0.325 rg';
-        $s[] = 'BT /F2 26 Tf 125 501 Td (PCS) Tj ET';
-        $s[] = '0.149 0.220 0.659 rg';
-        $s[] = 'BT /F2 9.5 Tf 126 485 Td (Progress. Connect. Succeed.) Tj ET';
+        $s[] = '0.024 0.055 0.306 rg';
+        $s[] = 'BT /F2 10.6 Tf 0.7 Tc ' . sprintf('%.2f', $brandStartX + $logoSize + 8) . ' 513 Td (' . $brandTitle . ') Tj 0 Tc ET';
+        $s[] = '0.118 0.337 0.627 rg';
+        $s[] = 'BT /F2 6.5 Tf 0.35 Tc ' . sprintf('%.2f', $brandStartX + $logoSize + 8.5) . ' 502 Td (' . $brandSub . ') Tj 0 Tc ET';
 
-        // 7. Header: Excellence Seal Badge (top-right)
-        $sealX = 724.0;
-        $sealY = 504.0;
-        // Ribbon tails
-        $s[] = '0.149 0.220 0.659 rg';
-        $s[] = sprintf('%.1f %.1f m %.1f %.1f l %.1f %.1f l %.1f %.1f l %.1f %.1f l h f',
-            $sealX - 18, $sealY - 22, $sealX - 24, $sealY - 47, $sealX - 12, $sealY - 41, $sealX - 2, $sealY - 47, $sealX - 4, $sealY - 22);
-        $s[] = sprintf('%.1f %.1f m %.1f %.1f l %.1f %.1f l %.1f %.1f l %.1f %.1f l h f',
-            $sealX + 4, $sealY - 22, $sealX + 2, $sealY - 47, $sealX + 12, $sealY - 41, $sealX + 24, $sealY - 47, $sealX + 18, $sealY - 22);
-        // Starburst outer seal
-        $s[] = '0.784 0.608 0.235 rg';
-        $s[] = self::starburstPath($sealX, $sealY, 33, 28, 20) . ' f';
-        // Navy inner circle
-        $s[] = '0.059 0.090 0.325 rg';
-        $s[] = self::circlePath($sealX, $sealY, 25) . ' f';
-        // Thin gold ring
-        $s[] = '0.898 0.780 0.478 RG';
-        $s[] = '0.9 w';
-        $s[] = self::circlePath($sealX, $sealY, 21.5) . ' S';
-        // Seal text
-        $s[] = '0.898 0.780 0.478 rg';
-        $s[] = 'BT /F2 5.4 Tf ' . self::centerAt($sealX, 'EXCELLENCE IN', 5.4, true) . ' ' . ($sealY + 8) . ' Td (EXCELLENCE IN) Tj ET';
-        $s[] = '1 1 1 rg';
-        $s[] = 'BT /F2 9 Tf ' . self::centerAt($sealX, 'PCS', 9, true) . ' ' . ($sealY - 3) . ' Td (PCS) Tj ET';
-        $s[] = '0.898 0.780 0.478 rg';
-        $s[] = 'BT /F2 5.0 Tf ' . self::centerAt($sealX, 'PROGRAMMING', 5.0, true) . ' ' . ($sealY - 12.5) . ' Td (PROGRAMMING) Tj ET';
-
-        // 8. Title Block (centered)
-        $s[] = '0.059 0.090 0.325 rg';
-        $s[] = 'BT /F3 38 Tf ' . self::centerTextX('CERTIFICATE', 38, true, true) . ' 405 Td (CERTIFICATE) Tj ET';
-        $s[] = '0.784 0.608 0.235 rg';
-        $s[] = 'BT /F2 14 Tf ' . self::centerTextX('O F   C O M P L E T I O N', 14, true) . ' 383 Td (O F   C O M P L E T I O N) Tj ET';
-
-        // Gold divider line with diamond center
-        $s[] = '0.784 0.608 0.235 RG';
-        $s[] = '1.2 w';
-        $s[] = '296 372 m 411 372 l S';
-        $s[] = '431 372 m 546 372 l S';
-        $s[] = '0.784 0.608 0.235 rg';
-        $s[] = self::diamondPath(421, 372, 4.2) . ' f';
-
-        // 9. Certificate Number Pill
+        // Top-Right Certificate No Pill
         $certLine = 'Certificate No: ' . $certDisplayNo;
-        $pillW = max(210.0, self::estimateWidth($certLine, 9.5, true) + 34.0);
-        $pillX = (self::PAGE_W - $pillW) / 2.0;
-        $s[] = '0.933 0.949 1.000 rg';
-        $s[] = self::roundRectPath($pillX, 343, $pillW, 20, 10) . ' f';
-        $s[] = '0.149 0.220 0.659 RG';
-        $s[] = '0.7 w';
-        $s[] = self::roundRectPath($pillX, 343, $pillW, 20, 10) . ' S';
-        $s[] = '0.059 0.090 0.325 rg';
-        $s[] = 'BT /F2 9.5 Tf ' . self::centerTextX($certLine, 9.5, true) . ' 349.5 Td (' . self::esc($certLine) . ') Tj ET';
+        $pillW = max(136.0, self::estimateWidth($certLine, 8.2, true) + 26.0);
+        $pillX = 766.0 - $pillW;
+        $s[] = '0.937 0.965 1.000 rg';
+        $s[] = self::roundRectPath($pillX, 502, $pillW, 18, 9) . ' f';
+        $s[] = '0.749 0.859 0.996 RG';
+        $s[] = '0.8 w';
+        $s[] = self::roundRectPath($pillX, 502, $pillW, 18, 9) . ' S';
+        $s[] = '0.024 0.055 0.306 rg';
+        $s[] = 'BT /F2 8.2 Tf ' . self::centerAt($pillX + ($pillW / 2.0), $certLine, 8.2, true) . ' 508 Td (' . self::esc($certLine) . ') Tj ET';
 
-        // 10. Gold Ribbon Banner: "This Certificate is Proudly Presented to"
-        $ribX = 251.0;
-        $ribW = 340.0;
-        $ribY = 307.0;
-        $ribH = 26.0;
-        // Ribbon tails
-        $s[] = '0.678 0.506 0.165 rg';
-        $s[] = sprintf('%.1f %.1f m %.1f %.1f l %.1f %.1f l %.1f %.1f l %.1f %.1f l h f',
-            $ribX, $ribY + 3, $ribX - 24, $ribY + 3, $ribX - 14, $ribY + 13, $ribX - 24, $ribY + 23, $ribX, $ribY + 23);
-        $s[] = sprintf('%.1f %.1f m %.1f %.1f l %.1f %.1f l %.1f %.1f l %.1f %.1f l h f',
-            $ribX + $ribW, $ribY + 3, $ribX + $ribW + 24, $ribY + 3, $ribX + $ribW + 14, $ribY + 13, $ribX + $ribW + 24, $ribY + 23, $ribX + $ribW, $ribY + 23);
-        // Main ribbon
-        $s[] = '0.784 0.608 0.235 rg';
-        $s[] = self::roundRectPath($ribX, $ribY, $ribW, $ribH, 4) . ' f';
-        $s[] = '1 1 1 rg';
-        $ribText = 'This Certificate is Proudly Presented to';
-        $s[] = 'BT /F2 11.5 Tf ' . self::centerTextX($ribText, 11.5, true) . ' 316 Td (' . self::esc($ribText) . ') Tj ET';
+        // 7. Title Block: bold deep navy CERTIFICATE + royal blue OF COMPLETION
+        $s[] = '0.024 0.055 0.306 rg';
+        $s[] = 'BT /F2 40 Tf 2.6 Tc ' . self::centerAt($cx, 'CERTIFICATE', 40, true, false, 2.6) . ' 440 Td (CERTIFICATE) Tj 0 Tc ET';
+        $s[] = '0.118 0.337 0.627 rg';
+        $s[] = 'BT /F2 12 Tf 3.2 Tc ' . self::centerAt($cx, 'OF COMPLETION', 12, true, false, 3.2) . ' 419 Td (OF COMPLETION) Tj 0 Tc ET';
 
-        // 11. Recipient Name (auto-sized to fit cleanly)
-        $nameFontSize = 30;
-        if (strlen($recipientName) > 26) {
-            $nameFontSize = 24;
+        // Presentation heading
+        $s[] = '0.059 0.090 0.165 rg';
+        $presText = 'THIS CERTIFICATE IS PROUDLY PRESENTED TO';
+        $s[] = 'BT /F2 11.4 Tf 1.5 Tc ' . self::centerAt($cx, $presText, 11.4, true, false, 1.5) . ' 388 Td (' . $presText . ') Tj 0 Tc ET';
+
+        // 8. Large Graceful Cursive Recipient Name (Times-BoldItalic for crisp classic cursive feel in PDF)
+        $nameFontSize = 42;
+        if (strlen($recipientName) > 24) {
+            $nameFontSize = 33;
         }
-        if (strlen($recipientName) > 36) {
-            $nameFontSize = 19;
+        if (strlen($recipientName) > 34) {
+            $nameFontSize = 25;
         }
-        $s[] = '0.059 0.090 0.325 rg';
-        $s[] = 'BT /F4 ' . $nameFontSize . ' Tf ' . self::centerTextX($recipientName, $nameFontSize, true, true) . ' 268 Td (' . self::esc($recipientName) . ') Tj ET';
-        // Gold underline beneath name
-        $s[] = '0.784 0.608 0.235 RG';
-        $s[] = '1.1 w';
-        $s[] = '186 259 m 656 259 l S';
+        $s[] = '0.024 0.055 0.306 rg';
+        $s[] = 'BT /F4 ' . $nameFontSize . ' Tf ' . self::centerAt($cx, $recipientName, $nameFontSize, true, true) . ' 311 Td (' . self::esc($recipientName) . ') Tj ET';
+        // Crisp bold navy underline beneath name
+        $s[] = '0.024 0.055 0.306 RG';
+        $s[] = '1.5 w';
+        $s[] = sprintf('%.1f 301 m %.1f 301 l S', $cx - 235, $cx + 235);
 
-        // 12. "for successfully completing the"
-        $s[] = '0.278 0.333 0.412 rg';
+        // 9. "for successfully completing the"
+        $s[] = '0.200 0.255 0.333 rg';
         $subText = 'for successfully completing the';
-        $s[] = 'BT /F1 11.5 Tf ' . self::centerTextX($subText, 11.5, false) . ' 238 Td (' . self::esc($subText) . ') Tj ET';
+        $s[] = 'BT /F1 10.8 Tf ' . self::centerAt($cx, $subText, 10.8, false) . ' 277 Td (' . self::esc($subText) . ') Tj ET';
 
-        // 13. Purpose Checkbox Pills (INTERNSHIP / COURSE / PROJECT)
+        // 10. Purpose Checkbox Pills (INTERNSHIP / COURSE / PROJECT)
         $purposes = ['Internship', 'Course', 'Project'];
-        $boxW = 118.0;
-        $boxH = 26.0;
-        $gap = 20.0;
+        $boxW = 110.0;
+        $boxH = 23.0;
+        $gap = 16.0;
         $totalW = count($purposes) * $boxW + (count($purposes) - 1) * $gap;
-        $startX = (self::PAGE_W - $totalW) / 2.0;
-        $boxY = 203.0;
+        $startX = $cx - ($totalW / 2.0);
+        $boxY = 244.0;
 
         foreach ($purposes as $idx => $label) {
             $bx = $startX + $idx * ($boxW + $gap);
             $isActive = strcasecmp($purpose, $label) === 0;
 
             if ($isActive) {
-                $s[] = '0.059 0.090 0.325 rg';
+                $s[] = '0.024 0.055 0.306 rg';
                 $s[] = self::roundRectPath($bx, $boxY, $boxW, $boxH, 5) . ' f';
-                $s[] = '0.784 0.608 0.235 RG';
-                $s[] = '1.1 w';
-                $s[] = self::roundRectPath($bx, $boxY, $boxW, $boxH, 5) . ' S';
-                // Filled gold check square
-                $s[] = '0.784 0.608 0.235 rg';
-                $s[] = self::roundRectPath($bx + 10, $boxY + 6.5, 13, 13, 2.5) . ' f';
-                // Navy vector checkmark
-                $s[] = '0.059 0.090 0.325 RG';
-                $s[] = '1.8 w';
-                $s[] = sprintf('%.1f %.1f m %.1f %.1f l %.1f %.1f l S', $bx + 13, $boxY + 13, $bx + 15.6, $boxY + 10.2, $bx + 20.4, $boxY + 16);
-                // White label
+                $s[] = '1 1 1 rg';
+                $s[] = self::roundRectPath($bx + 9, $boxY + 5.5, 12, 12, 2.5) . ' f';
+                $s[] = '0.024 0.055 0.306 RG';
+                $s[] = '1.7 w';
+                $s[] = sprintf('%.1f %.1f m %.1f %.1f l %.1f %.1f l S', $bx + 11.7, $boxY + 11.5, $bx + 14.1, $boxY + 8.8, $bx + 18.4, $boxY + 14.2);
                 $s[] = '1 1 1 rg';
             } else {
                 $s[] = '1 1 1 rg';
                 $s[] = self::roundRectPath($bx, $boxY, $boxW, $boxH, 5) . ' f';
-                $s[] = '0.780 0.824 0.961 RG';
-                $s[] = '0.9 w';
+                $s[] = '0.796 0.835 0.882 RG';
+                $s[] = '0.85 w';
                 $s[] = self::roundRectPath($bx, $boxY, $boxW, $boxH, 5) . ' S';
-                // Empty checkbox square
                 $s[] = '0.580 0.639 0.722 RG';
-                $s[] = '1.0 w';
-                $s[] = self::roundRectPath($bx + 10, $boxY + 6.5, 13, 13, 2.5) . ' S';
-                // Muted navy label
+                $s[] = '0.95 w';
+                $s[] = self::roundRectPath($bx + 9, $boxY + 5.5, 12, 12, 2.5) . ' S';
                 $s[] = '0.278 0.333 0.412 rg';
             }
-
             $upper = strtoupper($label);
-            $s[] = 'BT /F2 10.5 Tf ' . ($bx + 30) . ' ' . ($boxY + 9.2) . ' Td (' . $upper . ') Tj ET';
+            $s[] = 'BT /F2 9 Tf 0.6 Tc ' . ($bx + 27) . ' ' . ($boxY + 8.3) . ' Td (' . $upper . ') Tj 0 Tc ET';
         }
 
-        // 14. Course / Internship Name ("on  <Course Name>")
-        $courseFontSize = 15.5;
+        // 11. Course Name & Dates
+        $courseFontSize = 14.8;
         if (strlen($courseName) > 42) {
-            $courseFontSize = 13.0;
+            $courseFontSize = 12.2;
         }
-        if (strlen($courseName) > 60) {
-            $courseFontSize = 11.0;
-        }
-        $s[] = '0.278 0.333 0.412 rg';
-        $s[] = 'BT /F1 11.5 Tf 138 175 Td (on) Tj ET';
-        $s[] = '0.149 0.220 0.659 rg';
-        $courseCenterX = max(168.0, self::centerTextX($courseName, $courseFontSize, true));
-        $s[] = 'BT /F2 ' . $courseFontSize . ' Tf ' . $courseCenterX . ' 175 Td (' . self::esc($courseName) . ') Tj ET';
-        $s[] = '0.820 0.855 0.965 RG';
-        $s[] = '0.9 w';
-        $s[] = '162 168 m 696 168 l S';
+        $onLine = 'ON  ' . strtoupper($courseName);
+        $s[] = '0.024 0.055 0.306 rg';
+        $s[] = 'BT /F2 ' . $courseFontSize . ' Tf 0.8 Tc ' . self::centerAt($cx, $onLine, $courseFontSize, true, false, 0.8) . ' 216 Td (' . self::esc($onLine) . ') Tj 0 Tc ET';
 
-        // 15. Dates: "from [start] to [end]"
-        $s[] = '0.278 0.333 0.412 rg';
-        $s[] = 'BT /F1 11 Tf 214 143 Td (from) Tj ET';
-        $s[] = '0.059 0.090 0.325 rg';
-        $s[] = 'BT /F2 11.5 Tf ' . self::centerAt(320, $fromDate, 11.5, true) . ' 143 Td (' . self::esc($fromDate) . ') Tj ET';
-        $s[] = '0.820 0.855 0.965 RG';
-        $s[] = '0.9 w';
-        $s[] = '252 137 m 388 137 l S';
+        $dateLine = 'from ' . $fromDate . ' to ' . $toDate;
+        $s[] = '0.200 0.255 0.333 rg';
+        $s[] = 'BT /F2 10.4 Tf ' . self::centerAt($cx, $dateLine, 10.4, true) . ' 195 Td (' . self::esc($dateLine) . ') Tj ET';
 
-        $s[] = '0.278 0.333 0.412 rg';
-        $s[] = 'BT /F1 11 Tf 414 143 Td (to) Tj ET';
-        $s[] = '0.059 0.090 0.325 rg';
-        $s[] = 'BT /F2 11.5 Tf ' . self::centerAt(512, $toDate, 11.5, true) . ' 143 Td (' . self::esc($toDate) . ') Tj ET';
-        $s[] = '0.820 0.855 0.965 RG';
-        $s[] = '0.9 w';
-        $s[] = '444 137 m 580 137 l S';
-
-        // 16. Closing text verbatim from sample image
+        // 12. Verbatim Closing Statement
         $line1 = 'During the session the performance of the candidate was found to be good.';
         $line2 = 'We congratulate them on this accomplishment and wish them continued success in their future endeavors.';
-        $s[] = '0.200 0.255 0.333 rg';
-        $s[] = 'BT /F1 10.2 Tf ' . self::centerTextX($line1, 10.2, false) . ' 111 Td (' . self::esc($line1) . ') Tj ET';
-        $s[] = 'BT /F1 10.2 Tf ' . self::centerTextX($line2, 10.2, false) . ' 96 Td (' . self::esc($line2) . ') Tj ET';
+        $s[] = '0.278 0.333 0.412 rg';
+        $s[] = 'BT /F1 9.2 Tf ' . self::centerAt($cx, $line1, 9.2, false) . ' 171 Td (' . self::esc($line1) . ') Tj ET';
+        $s[] = 'BT /F1 9.2 Tf ' . self::centerAt($cx, $line2, 9.2, false) . ' 157 Td (' . self::esc($line2) . ') Tj ET';
 
-        // 17. Footer Row (Date Of Issue | Contact Strip | Authorized Signatory)
+        // 13. Dual Bottom Signature Row (matching reference layout!)
         // Left: Date Of Issue
-        $s[] = '0.059 0.090 0.325 rg';
-        $s[] = 'BT /F2 10.5 Tf ' . self::centerAt(142, $issueDate, 10.5, true) . ' 63 Td (' . self::esc($issueDate) . ') Tj ET';
-        $s[] = '0.784 0.608 0.235 RG';
-        $s[] = '0.9 w';
-        $s[] = '74 57 m 210 57 l S';
-        $s[] = '0.278 0.333 0.412 rg';
-        $s[] = 'BT /F2 9 Tf ' . self::centerAt(142, 'Date Of Issue', 9, true) . ' 44 Td (Date Of Issue) Tj ET';
+        $s[] = '0.024 0.055 0.306 rg';
+        $s[] = 'BT /F4 16 Tf ' . self::centerAt(242, $issueDate, 16, true, true) . ' 118 Td (' . self::esc($issueDate) . ') Tj ET';
+        $s[] = '0.024 0.055 0.306 RG';
+        $s[] = '1.0 w';
+        $s[] = '150 110 m 334 110 l S';
+        $s[] = '0.024 0.055 0.306 rg';
+        $s[] = 'BT /F2 9.5 Tf ' . self::centerAt(242, 'Date Of Issue', 9.5, true) . ' 95 Td (Date Of Issue) Tj ET';
 
-        // Center: Sample Contact Info
-        $contact1 = 'PLACE: Surandai   |   CONNECT: contact@pcstech.in';
-        $contact2 = 'SEARCH: www.pcstech.in   |   /pcstechsurandai';
-        $s[] = '0.149 0.220 0.659 rg';
-        $s[] = 'BT /F2 7.8 Tf ' . self::centerAt(421, $contact1, 7.8, true) . ' 57 Td (' . self::esc($contact1) . ') Tj ET';
-        $s[] = '0.392 0.455 0.545 rg';
-        $s[] = 'BT /F1 7.6 Tf ' . self::centerAt(421, $contact2, 7.6, false) . ' 45 Td (' . self::esc($contact2) . ') Tj ET';
+        // Right: Authorized Signatory (blank space above line for seal & signature)
+        $s[] = '0.024 0.055 0.306 RG';
+        $s[] = '1.0 w';
+        $s[] = '508 110 m 692 110 l S';
+        $s[] = '0.024 0.055 0.306 rg';
+        $s[] = 'BT /F2 9.5 Tf ' . self::centerAt(600, 'Authorized Signatory', 9.5, true) . ' 95 Td (Authorized Signatory) Tj ET';
 
-        // Right: Authorized Signatory
-        $s[] = '0.059 0.090 0.325 rg';
-        $s[] = 'BT /F4 12 Tf ' . self::centerAt(700, 'PCS Software Solutions', 12, true, true) . ' 63 Td (PCS Software Solutions) Tj ET';
-        $s[] = '0.784 0.608 0.235 RG';
-        $s[] = '0.9 w';
-        $s[] = '624 57 m 776 57 l S';
+        // 14. Subtle Contact Strip at bottom of white card
+        $contactLine = 'Surandai   |   contact@pcstech.in   |   www.pcstech.in   |   /pcstechsurandai';
         $s[] = '0.278 0.333 0.412 rg';
-        $s[] = 'BT /F2 9 Tf ' . self::centerAt(700, 'Authorized Signatory', 9, true) . ' 44 Td (Authorized Signatory) Tj ET';
+        $s[] = 'BT /F1 7.8 Tf 0.2 Tc ' . self::centerAt($cx, $contactLine, 7.8, false, false, 0.2) . ' 60 Td (' . self::esc($contactLine) . ') Tj 0 Tc ET';
 
         // Optional Revoked Stamp
         if ($isRevoked) {
             $s[] = '0.882 0.114 0.282 RG';
             $s[] = '3 w';
-            $s[] = '318 248 206 54 re S';
+            $s[] = sprintf('%.1f 268 206 54 re S', $cx - 103);
             $s[] = '0.882 0.114 0.282 rg';
-            $s[] = 'BT /F2 30 Tf ' . self::centerTextX('REVOKED', 30, true) . ' 264 Td (REVOKED) Tj ET';
+            $s[] = 'BT /F2 30 Tf ' . self::centerAt($cx, 'REVOKED', 30, true) . ' 284 Td (REVOKED) Tj ET';
         }
 
         $contentStream = implode("\n", $s);
 
-        return self::assemblePdf($contentStream, $logoJpegData);
+        return self::assemblePdf($contentStream, $logoJpegData, $watermarkJpegData);
     }
 
     /**
      * @param  array{data: string, width: int, height: int}|null  $logoJpeg
+     * @param  array{data: string, width: int, height: int}|null  $watermarkJpeg
      */
-    private static function assemblePdf(string $contentStream, ?array $logoJpeg): string
+    private static function assemblePdf(string $contentStream, ?array $logoJpeg, ?array $watermarkJpeg = null): string
     {
         $objects = [];
         $objects[1] = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
         $objects[2] = "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n";
 
-        $xObjects = $logoJpeg ? ' /XObject << /ImLogo 8 0 R >>' : '';
+        $xObjEntries = [];
+        if ($logoJpeg) {
+            $xObjEntries[] = '/ImLogo 8 0 R';
+        }
+        if ($watermarkJpeg) {
+            $xObjEntries[] = '/ImWatermark 10 0 R';
+        }
+        $xObjects = ! empty($xObjEntries) ? ' /XObject << ' . implode(' ', $xObjEntries) . ' >>' : '';
         $objects[3] = "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R /F4 7 0 R >>{$xObjects} >> /Contents 9 0 R >>\nendobj\n";
         $objects[4] = "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n";
         $objects[5] = "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n";
@@ -356,6 +300,10 @@ class PcsPdfCertificateRenderer
         }
 
         $objects[9] = "9 0 obj\n<< /Length " . strlen($contentStream) . " >>\nstream\n" . $contentStream . "\nendstream\nendobj\n";
+
+        if ($watermarkJpeg) {
+            $objects[10] = "10 0 obj\n<< /Type /XObject /Subtype /Image /Width {$watermarkJpeg['width']} /Height {$watermarkJpeg['height']} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length " . strlen($watermarkJpeg['data']) . " >>\nstream\n" . $watermarkJpeg['data'] . "\nendstream\nendobj\n";
+        }
 
         $pdf = "%PDF-1.4\n";
         $offsets = [0];
@@ -375,11 +323,9 @@ class PcsPdfCertificateRenderer
     }
 
     /**
-     * Load PNG logo and flatten cleanly onto the header background tint as JPEG for PDF embedding.
-     *
      * @return array{data: string, width: int, height: int}|null
      */
-    private static function loadLogoJpeg(string $path, int $targetSize = 240): ?array
+    private static function loadLogoJpeg(string $path, int $targetSize = 240, float $opacity = 1.0): ?array
     {
         if (! is_file($path) || ! function_exists('imagecreatefrompng') || ! function_exists('imagejpeg')) {
             return null;
@@ -394,12 +340,10 @@ class PcsPdfCertificateRenderer
             $srcH = imagesy($src);
 
             $canvas = imagecreatetruecolor($targetSize, $targetSize);
-            // Match header tint #F6F8FE
-            $bg = imagecolorallocate($canvas, 246, 248, 254);
-            imagefill($canvas, 0, 0, $bg);
+            $white = imagecolorallocate($canvas, 255, 255, 255);
+            imagefill($canvas, 0, 0, $white);
             imagealphablending($canvas, true);
 
-            // Preserve aspect ratio centered inside square canvas
             $scale = min($targetSize / max(1, $srcW), $targetSize / max(1, $srcH));
             $dstW = (int) round($srcW * $scale);
             $dstH = (int) round($srcH * $scale);
@@ -407,6 +351,16 @@ class PcsPdfCertificateRenderer
             $dstY = (int) round(($targetSize - $dstH) / 2);
 
             imagecopyresampled($canvas, $src, $dstX, $dstY, 0, 0, $dstW, $dstH, $srcW, $srcH);
+
+            if ($opacity < 0.999) {
+                $clamped = max(0.01, min(1.0, $opacity));
+                $whiteOverlay = imagecreatetruecolor($targetSize, $targetSize);
+                $ow = imagecolorallocate($whiteOverlay, 255, 255, 255);
+                imagefill($whiteOverlay, 0, 0, $ow);
+                $pct = (int) round((1.0 - $clamped) * 100);
+                imagecopymerge($canvas, $whiteOverlay, 0, 0, 0, 0, $targetSize, $targetSize, $pct);
+                imagedestroy($whiteOverlay);
+            }
 
             ob_start();
             imagejpeg($canvas, null, 92);
@@ -436,7 +390,7 @@ class PcsPdfCertificateRenderer
         return str_replace(['\\', '(', ')'], ['\\\\', '\\(', '\\)'], $ascii);
     }
 
-    private static function estimateWidth(string $text, float $fontSize, bool $bold = false, bool $serif = false): float
+    private static function estimateWidth(string $text, float $fontSize, bool $bold = false, bool $serif = false, float $charSpace = 0.0): float
     {
         $sum = 0.0;
         $len = strlen($text);
@@ -457,19 +411,12 @@ class PcsPdfCertificateRenderer
             }
         }
 
-        return $sum * $fontSize;
+        return ($sum * $fontSize) + ($charSpace * max(0, $len - 1));
     }
 
-    private static function centerTextX(string $text, float $fontSize, bool $bold = false, bool $serif = false): string
+    private static function centerAt(float $centerX, string $text, float $fontSize, bool $bold = false, bool $serif = false, float $charSpace = 0.0): string
     {
-        $w = self::estimateWidth($text, $fontSize, $bold, $serif);
-
-        return number_format((self::PAGE_W - $w) / 2.0, 2, '.', '');
-    }
-
-    private static function centerAt(float $centerX, string $text, float $fontSize, bool $bold = false, bool $serif = false): string
-    {
-        $w = self::estimateWidth($text, $fontSize, $bold, $serif);
+        $w = self::estimateWidth($text, $fontSize, $bold, $serif, $charSpace);
 
         return number_format($centerX - ($w / 2.0), 2, '.', '');
     }
@@ -505,32 +452,5 @@ class PcsPdfCertificateRenderer
             $cx - $r, $cy - $k, $cx - $k, $cy - $r, $cx, $cy - $r,
             $cx + $k, $cy - $r, $cx + $r, $cy - $k, $cx + $r, $cy
         );
-    }
-
-    private static function diamondPath(float $cx, float $cy, float $r): string
-    {
-        return sprintf(
-            '%.2f %.2f m %.2f %.2f l %.2f %.2f l %.2f %.2f l h',
-            $cx, $cy + $r,
-            $cx + $r, $cy,
-            $cx, $cy - $r,
-            $cx - $r, $cy
-        );
-    }
-
-    private static function starburstPath(float $cx, float $cy, float $outerR, float $innerR, int $points): string
-    {
-        $cmds = [];
-        $total = $points * 2;
-        for ($i = 0; $i < $total; $i++) {
-            $angle = (M_PI * 2 * $i) / $total;
-            $rad = ($i % 2 === 0) ? $outerR : $innerR;
-            $px = $cx + cos($angle) * $rad;
-            $py = $cy + sin($angle) * $rad;
-            $cmds[] = sprintf('%.2f %.2f %s', $px, $py, $i === 0 ? 'm' : 'l');
-        }
-        $cmds[] = 'h';
-
-        return implode(' ', $cmds);
     }
 }

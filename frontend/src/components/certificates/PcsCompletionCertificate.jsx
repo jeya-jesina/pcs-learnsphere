@@ -16,72 +16,81 @@ function formatDisplayDate(dateVal) {
   });
 }
 
-function buildDisplayCertNo(certificateNumber, issuedAt) {
+function buildDisplayCertNo(certificateNumber) {
   const code = (certificateNumber || 'PCS001').trim();
-  if (code.includes('/')) return code;
-  const dt = issuedAt ? new Date(issuedAt) : new Date();
-  const validDt = Number.isNaN(dt.getTime()) ? new Date() : dt;
-  const year = validDt.getFullYear();
-  const month = validDt.getMonth() + 1;
-  const startFy = month >= 4 ? year : year - 1;
-  const fyLabel = `${String(startFy).slice(-2)}-${String(startFy + 1).slice(-2)}`;
-  return `PCS-COC-${fyLabel}/${code}`;
+  return code;
 }
 
-function ExcellenceSeal({ className = 'h-20 w-20' }) {
+/**
+ * Low-poly ice-blue geometric faceted background matching reference image.
+ */
+function LowPolyBackdrop() {
   return (
-    <svg viewBox="0 0 110 124" className={className} aria-label="Excellence in Programming Seal">
-      {/* Ribbon tails */}
-      <polygon points="35,76 26,118 41,109 50,118 52,76" fill="#2638A8" />
-      <polygon points="58,76 60,118 69,109 84,118 75,76" fill="#1E2E96" />
-      {/* Gold starburst outer rim */}
-      <polygon
-        points={Array.from({ length: 40 })
-          .map((_, i) => {
-            const angle = (Math.PI * 2 * i) / 40;
-            const r = i % 2 === 0 ? 43 : 37;
-            return `${(55 + Math.cos(angle) * r).toFixed(1)},${(49 + Math.sin(angle) * r).toFixed(1)}`;
-          })
-          .join(' ')}
-        fill="#C89B3C"
-      />
-      {/* Deep navy inner medal */}
-      <circle cx="55" cy="49" r="33" fill="#0F1753" />
-      <circle cx="55" cy="49" r="28" fill="none" stroke="#E5C77A" strokeWidth="1.2" strokeDasharray="2 1.8" />
-      <defs>
-        <path id="sealTopArc" d="M 30,49 A 25,25 0 0,1 80,49" />
-        <path id="sealBottomArc" d="M 27,50 A 28,28 0 0,0 83,50" />
-      </defs>
-      <text fill="#E5C77A" fontSize="6.7" fontWeight="800" letterSpacing="0.8">
-        <textPath href="#sealTopArc" startOffset="50%" textAnchor="middle">
-          EXCELLENCE IN
-        </textPath>
-      </text>
-      <text fill="#E5C77A" fontSize="6.2" fontWeight="800" letterSpacing="0.7">
-        <textPath href="#sealBottomArc" startOffset="50%" textAnchor="middle">
-          PROGRAMMING
-        </textPath>
-      </text>
-      {/* Center stars & PCS monogram */}
-      <text x="55" y="54" textAnchor="middle" fill="#FFFFFF" fontSize="14" fontWeight="900" fontFamily="serif">
-        PCS
-      </text>
-      <circle cx="34" cy="49" r="1.8" fill="#E5C77A" />
-      <circle cx="76" cy="49" r="1.8" fill="#E5C77A" />
+    <svg
+      viewBox="0 0 842 595"
+      preserveAspectRatio="none"
+      className="pointer-events-none absolute inset-0 h-full w-full"
+      aria-hidden="true"
+    >
+      <rect width="842" height="595" fill="#F3F7FD" />
+      <polygon points="0,0 240,0 130,120" fill="#E3EDF9" />
+      <polygon points="240,0 480,0 370,130" fill="#DCE8F7" />
+      <polygon points="480,0 680,0 590,110" fill="#EBF2FC" />
+      <polygon points="680,0 842,0 842,160 660,120" fill="#DCE9F8" />
+      <polygon points="660,120 842,160 760,290" fill="#E8F1FC" />
+      <polygon points="0,120 130,120 0,340" fill="#E5EFFB" />
+      <polygon points="0,340 160,460 0,595" fill="#DCE8F8" />
+      <polygon points="0,595 160,460 280,595" fill="#E8F1FC" />
+      <polygon points="280,595 450,490 560,595" fill="#DCE8F7" />
+      <polygon points="560,595 720,460 842,595" fill="#E3EDF9" />
+      <polygon points="720,460 842,300 842,595" fill="#DBE7F7" />
     </svg>
   );
 }
 
 /**
- * Executive landscape A4 PCS Certificate of Completion preview component.
- * Unique navy-and-gold design containing every element from the official PCS sample certificate.
+ * Floating 3-triangle geometric cluster matching reference image side accents.
+ */
+function SideTriangleCluster({ side = 'left' }) {
+  const isLeft = side === 'left';
+  return (
+    <svg
+      viewBox="0 0 110 120"
+      className={`pointer-events-none absolute top-1/2 -translate-y-1/2 w-[10.8%] ${
+        isLeft ? 'left-[3.6%]' : 'right-[3.6%] -scale-x-100'
+      }`}
+      aria-hidden="true"
+    >
+      {/* Large central deep navy triangle */}
+      <polygon points="46,24 98,60 46,96" fill="#060E4E" />
+      {/* Left sky-blue triangle */}
+      <polygon points="4,64 44,44 44,86" fill="#3B8AC4" />
+      {/* Top royal-blue mini triangle */}
+      <polygon points="66,26 106,10 98,48" fill="#0E2C75" />
+      {/* Bottom ice-blue triangle */}
+      <polygon points="60,94 98,74 96,112" fill="#4B93C6" />
+    </svg>
+  );
+}
+
+/**
+ * PCS Certificate of Completion matching the uploaded geometric blue & white reference design,
+ * with graceful cursive script font, PCS circular emblem watermark, and 100% preserved content.
  */
 export function PcsCompletionCertificate({ certificate, compact = false, className = '' }) {
   const recipientName = certificate?.recipient_name || certificate?.user?.name || 'Student Name';
   const rawPurpose = String(certificate?.purpose_of_joining || certificate?.user?.purpose_of_joining || 'Course').trim();
   const activePurpose =
     PURPOSES.find((p) => p.toLowerCase() === rawPurpose.toLowerCase()) || 'Course';
-  const courseName = certificate?.course_name || certificate?.course?.title || 'Course / Program Name';
+
+  const categoryName = certificate?.course?.category?.name;
+  const storedCourseName = String(certificate?.course_name || '').trim();
+  const moduleTitle = String(certificate?.course?.title || '').trim();
+  const courseName =
+    categoryName && (!storedCourseName || storedCourseName === moduleTitle)
+      ? categoryName
+      : storedCourseName || categoryName || moduleTitle || 'Course / Program Name';
+
   const certDisplayNo =
     certificate?.display_certificate_no ||
     buildDisplayCertNo(certificate?.certificate_number, certificate?.issued_at);
@@ -96,174 +105,166 @@ export function PcsCompletionCertificate({ certificate, compact = false, classNa
 
   return (
     <div
-      className={`relative w-full overflow-hidden rounded-xl border-2 border-[#0F1753] bg-[#FDFEFF] text-[#0F1753] shadow-lg select-none aspect-[842/595] ${className}`}
+      className={`relative w-full overflow-hidden rounded-xl border border-[#CBD5E1]/70 bg-[#F3F7FD] text-[#060E4E] shadow-lg select-none aspect-[842/595] ${className}`}
       style={{ containerType: 'inline-size' }}
     >
-      {/* Outer solid navy frame trim */}
-      <div className="pointer-events-none absolute inset-0 border-[6px] sm:border-[10px] border-[#0F1753]" />
+      {/* Low-Poly Ice-Blue Background */}
+      <LowPolyBackdrop />
 
-      {/* Unique diagonal executive corner triangles */}
+      {/* Top-Left Bold Angled Deep Navy Corner Block */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute top-0 left-0 h-[16%] w-[12%] bg-[#0F1753]"
-        style={{ clipPath: 'polygon(0 0, 100% 0, 0 100%)' }}
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute bottom-0 right-0 h-[16%] w-[12%] bg-[#0F1753]"
-        style={{ clipPath: 'polygon(100% 0, 100% 100%, 0 100%)' }}
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute bottom-0 left-0 h-[11%] w-[8%] bg-[#2638A8]"
-        style={{ clipPath: 'polygon(0 0, 0 100%, 100% 100%)' }}
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute top-0 right-0 h-[11%] w-[8%] bg-[#2638A8]"
-        style={{ clipPath: 'polygon(0 0, 100% 0, 100% 100%)' }}
+        className="pointer-events-none absolute top-0 left-0 h-[44%] w-[49%] bg-[#060E4E]"
+        style={{ clipPath: 'polygon(0 0, 100% 0, 88% 18%, 12% 18%, 12% 76%, 0 98%)' }}
       />
 
-      {/* Gold accent lines along corners */}
+      {/* Bottom-Right Bold Angled Deep Navy Corner Block */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute top-0 left-[2%] h-[19%] w-[14%] border-r-[2.5px] border-[#C89B3C]"
-        style={{ transform: 'rotate(45deg)', transformOrigin: 'top right', display: 'none' }}
+        className="pointer-events-none absolute bottom-0 right-0 h-[44%] w-[49%] bg-[#060E4E]"
+        style={{ clipPath: 'polygon(100% 100%, 0 100%, 12% 82%, 88% 82%, 88% 24%, 100% 2%)' }}
       />
 
-      {/* Double inset gold + navy hairline borders */}
-      <div className="pointer-events-none absolute inset-[3.4%] border-[1.8px] border-[#C89B3C]" />
-      <div className="pointer-events-none absolute inset-[4.5%] border border-[#0F1753]/80" />
+      {/* Floating Pure White Inner Card Canvas */}
+      <div className="absolute inset-[7.5%_6.2%] rounded-[4px] bg-white/95 shadow-[0_6px_28px_rgba(6,14,78,0.06)] overflow-hidden">
+        {/* Subtle floating blue rounded-square outlines (matching reference texture) */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-[21%] left-[41%] h-[13%] aspect-square rounded-[14px] border-[2.5px] border-[#93C5FD]/35"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-[24%] right-[19%] h-[17%] aspect-square rounded-[18px] border-[2.5px] border-[#93C5FD]/30"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-[26%] left-[21%] h-[12%] aspect-square rounded-[12px] border-[2.5px] border-[#93C5FD]/30"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-[12%] left-[31%] h-[13%] aspect-square rounded-[14px] border-[2.5px] border-[#93C5FD]/35"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-[22%] right-[33%] h-[16%] aspect-square rounded-[16px] border-[2.5px] border-[#93C5FD]/25"
+        />
 
-      {/* Subtle corner gold diamonds */}
-      <span aria-hidden="true" className="pointer-events-none absolute top-[4.1%] left-[4.1%] h-2 w-2 -translate-x-1/2 -translate-y-1/2 rotate-45 bg-[#C89B3C]" />
-      <span aria-hidden="true" className="pointer-events-none absolute top-[4.1%] right-[4.1%] h-2 w-2 translate-x-1/2 -translate-y-1/2 rotate-45 bg-[#C89B3C]" />
-      <span aria-hidden="true" className="pointer-events-none absolute bottom-[4.1%] left-[4.1%] h-2 w-2 -translate-x-1/2 translate-y-1/2 rotate-45 bg-[#C89B3C]" />
-      <span aria-hidden="true" className="pointer-events-none absolute bottom-[4.1%] right-[4.1%] h-2 w-2 translate-x-1/2 translate-y-1/2 rotate-45 bg-[#C89B3C]" />
-
-      {/* Center watermark emblem */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.045]"
-      >
-        <div className="flex h-[46%] aspect-square items-center justify-center rounded-full border-[14px] border-[#0F1753]">
-          <span className="font-display font-black tracking-tight text-[#0F1753]" style={{ fontSize: '10cqw' }}>
-            PCS
-          </span>
+        {/* Centered Circular PCS Logo Watermark */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.06]"
+        >
+          <img src={pcsIconImg} alt="" className="h-[58%] aspect-square object-contain" />
         </div>
       </div>
 
-      {/* Main Content Layout */}
-      <div className="relative z-10 flex h-full flex-col justify-between px-[7%] py-[5.2%]">
-        {/* Header Band */}
-        <div className="flex items-center justify-between border-b border-[#E2E7FB] bg-[#F6F8FE]/90 px-[3%] py-[1.6%] rounded-t-md">
-          <div className="flex items-center gap-[1.8cqw] min-w-0">
-            <img
-              src={pcsIconImg}
-              alt="PCS Logo"
-              className="h-[6.2cqw] w-[6.2cqw] object-contain shrink-0"
-            />
-            <div className="min-w-0 leading-none">
-              <p className="font-display font-black tracking-tight text-[#0F1753]" style={{ fontSize: '3.2cqw' }}>
-                PCS
-              </p>
-              <p className="mt-[0.3cqw] font-semibold text-[#2638A8] tracking-wide" style={{ fontSize: '1.1cqw' }}>
-                Progress. Connect. Succeed.
-              </p>
+      {/* Left & Right Geometric Triangle Clusters */}
+      <SideTriangleCluster side="left" />
+      <SideTriangleCluster side="right" />
+
+      {/* Main Content */}
+      <div className="relative z-10 flex h-full flex-col justify-between px-[10%] pt-[9.5%] pb-[9.2%]">
+        {/* Top Row: PCS Logo (left) & Certificate No (right) */}
+        <div className="flex flex-col items-center text-center">
+          <div className="flex w-full items-center justify-between gap-2">
+            {/* Top-Left: PCS Logo */}
+            <div className="inline-flex items-center gap-[0.9cqw] shrink-0">
+              <img
+                src={pcsIconImg}
+                alt="PCS Logo"
+                className="h-[3.8cqw] w-[3.8cqw] object-contain shrink-0"
+              />
+              <div className="text-left leading-none">
+                <p
+                  className="font-extrabold tracking-[0.07em] text-[#060E4E]"
+                  style={{ fontSize: '1.35cqw', fontFamily: "'Plus Jakarta Sans', Inter, sans-serif" }}
+                >
+                  PCS SOFTWARE SOLUTIONS
+                </p>
+                <p
+                  className="mt-[0.16cqw] font-semibold tracking-[0.05em] text-[#1E56A0]"
+                  style={{ fontSize: '0.72cqw', fontFamily: "'Inter', sans-serif" }}
+                >
+                  Progress. Connect. Succeed.
+                </p>
+              </div>
+            </div>
+
+            {/* Top-Right: Certificate No */}
+            <div
+              className="inline-flex items-center rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-[1.5cqw] py-[0.32cqw] font-semibold text-[#060E4E] shrink-0"
+              style={{ fontSize: '0.88cqw', fontFamily: "'Inter', monospace" }}
+            >
+              Certificate No:&nbsp;<span className="font-bold text-[#1E56A0]">{certDisplayNo}</span>
             </div>
           </div>
 
-          <ExcellenceSeal className="h-[8.8cqw] w-[7.8cqw] shrink-0" />
-        </div>
-
-        {/* Center Body */}
-        <div className="flex flex-1 flex-col items-center justify-center text-center py-[1.4cqw]">
-          {/* Title */}
           <h2
-            className="font-serif font-bold tracking-[0.08em] text-[#0F1753] leading-none"
-            style={{ fontSize: '4.7cqw' }}
+            className="mt-[1.6cqw] font-extrabold tracking-[0.1em] text-[#060E4E] leading-none"
+            style={{ fontSize: '4.7cqw', fontFamily: "'Plus Jakarta Sans', Inter, sans-serif" }}
           >
             CERTIFICATE
           </h2>
           <p
-            className="mt-[0.55cqw] font-display font-bold tracking-[0.38em] text-[#C89B3C] leading-none"
-            style={{ fontSize: '1.55cqw' }}
+            className="mt-[0.45cqw] font-bold tracking-[0.26em] text-[#1E56A0] leading-none"
+            style={{ fontSize: '1.32cqw', fontFamily: "'Plus Jakarta Sans', Inter, sans-serif" }}
           >
             OF COMPLETION
           </p>
 
-          {/* Gold divider with center diamond */}
-          <div className="my-[1.05cqw] flex w-[34%] items-center gap-2">
-            <div className="h-[1.5px] flex-1 bg-[#C89B3C]" />
-            <span className="h-[0.9cqw] w-[0.9cqw] rotate-45 bg-[#C89B3C]" />
-            <div className="h-[1.5px] flex-1 bg-[#C89B3C]" />
-          </div>
-
-          {/* Certificate No Pill */}
-          <div
-            className="inline-flex items-center rounded-full border border-[#2638A8]/60 bg-[#EEF2FF] px-[2.1cqw] py-[0.45cqw] font-mono font-bold text-[#0F1753]"
-            style={{ fontSize: '1.12cqw' }}
+          <p
+            className="mt-[1.05cqw] font-bold uppercase tracking-[0.14em] text-[#0F172A]"
+            style={{ fontSize: '1.32cqw', fontFamily: "'Plus Jakarta Sans', Inter, sans-serif" }}
           >
-            Certificate No: {certDisplayNo}
-          </div>
+            This Certificate is Proudly Presented to
+          </p>
+        </div>
 
-          {/* Gold Ribbon Banner */}
-          <div className="relative mt-[1.35cqw] inline-flex items-center justify-center">
-            <span
-              aria-hidden="true"
-              className="absolute -left-[2.2cqw] top-[0.3cqw] h-full w-[2.6cqw] bg-[#A87D23]"
-              style={{ clipPath: 'polygon(0 0, 100% 0, 100% 100%, 0 100%, 42% 50%)' }}
-            />
-            <span
-              aria-hidden="true"
-              className="absolute -right-[2.2cqw] top-[0.3cqw] h-full w-[2.6cqw] bg-[#A87D23]"
-              style={{ clipPath: 'polygon(0 0, 100% 0, 58% 50%, 100% 100%, 0 100%)' }}
-            />
-            <div
-              className="relative z-10 rounded-[3px] bg-gradient-to-r from-[#B98B2B] via-[#D4A94A] to-[#B98B2B] px-[3.6cqw] py-[0.55cqw] font-display font-bold text-white shadow-sm"
-              style={{ fontSize: '1.35cqw' }}
-            >
-              This Certificate is Proudly Presented to
-            </div>
-          </div>
-
-          {/* Recipient Name */}
-          <div className="mt-[1.45cqw] w-[62%] border-b-[1.5px] border-[#C89B3C] pb-[0.35cqw]">
+        {/* Center Body: Cursive Recipient Name + Purpose + Course + Dates + Statement */}
+        <div className="flex flex-1 flex-col items-center justify-center text-center py-[0.4cqw]">
+          {/* Large Graceful Cursive Recipient Name */}
+          <div className="w-[74%] border-b-[2px] border-[#060E4E] pb-[0.12cqw]">
             <p
-              className="truncate font-serif font-bold italic text-[#0F1753] leading-tight"
-              style={{ fontSize: recipientName.length > 30 ? '2.4cqw' : '3.35cqw' }}
+              className="truncate text-[#060E4E] leading-[1.16]"
+              style={{
+                fontSize: recipientName.length > 24 ? '4.5cqw' : '5.9cqw',
+                fontFamily: "'Great Vibes', 'Cormorant Garamond', Georgia, cursive",
+              }}
             >
               {recipientName}
             </p>
           </div>
 
-          {/* For successfully completing */}
-          <p className="mt-[1.1cqw] font-medium text-slate-600" style={{ fontSize: '1.28cqw' }}>
+          {/* for successfully completing the */}
+          <p
+            className="mt-[0.95cqw] font-medium text-[#334155]"
+            style={{ fontSize: '1.14cqw', fontFamily: "'Inter', sans-serif" }}
+          >
             for successfully completing the
           </p>
 
           {/* Purpose Checkboxes: INTERNSHIP / COURSE / PROJECT */}
-          <div className="mt-[0.95cqw] flex items-center justify-center gap-[2.2cqw]">
+          <div className="mt-[0.65cqw] flex items-center justify-center gap-[1.8cqw]">
             {PURPOSES.map((purpose) => {
               const isSelected = activePurpose === purpose;
               return (
                 <div
                   key={purpose}
-                  className={`inline-flex items-center gap-[0.8cqw] rounded-md border px-[1.55cqw] py-[0.45cqw] font-display font-extrabold tracking-wider transition ${
+                  className={`inline-flex items-center gap-[0.65cqw] rounded-md border px-[1.35cqw] py-[0.34cqw] font-bold tracking-[0.08em] ${
                     isSelected
-                      ? 'border-[#C89B3C] bg-[#0F1753] text-white shadow-sm'
-                      : 'border-[#C7D2FE] bg-white text-slate-500'
+                      ? 'border-[#060E4E] bg-[#060E4E] text-white shadow-sm'
+                      : 'border-[#CBD5E1] bg-white text-[#475569]'
                   }`}
-                  style={{ fontSize: '1.18cqw' }}
+                  style={{ fontSize: '1.0cqw', fontFamily: "'Plus Jakarta Sans', Inter, sans-serif" }}
                 >
                   <span
-                    className={`flex h-[1.5cqw] w-[1.5cqw] items-center justify-center rounded-[3px] border ${
+                    className={`flex h-[1.28cqw] w-[1.28cqw] items-center justify-center rounded-[3px] border ${
                       isSelected
-                        ? 'border-[#C89B3C] bg-[#C89B3C] text-[#0F1753]'
-                        : 'border-slate-400 bg-white'
+                        ? 'border-white bg-white text-[#060E4E]'
+                        : 'border-[#94A3B8] bg-white'
                     }`}
                   >
-                    {isSelected && <Check className="h-[1.1cqw] w-[1.1cqw] stroke-[3.5]" />}
+                    {isSelected && <Check className="h-[0.95cqw] w-[0.95cqw] stroke-[3.5]" />}
                   </span>
                   {purpose.toUpperCase()}
                 </div>
@@ -271,45 +272,30 @@ export function PcsCompletionCertificate({ certificate, compact = false, classNa
             })}
           </div>
 
-          {/* Course / Internship Name */}
-          <div className="mt-[1.25cqw] flex w-[76%] items-baseline gap-[1.1cqw]">
-            <span className="shrink-0 font-medium text-slate-600" style={{ fontSize: '1.3cqw' }}>
-              on
-            </span>
-            <p
-              className="flex-1 truncate border-b border-[#C7D2FE] pb-[0.25cqw] text-center font-display font-extrabold text-[#2638A8]"
-              style={{ fontSize: courseName.length > 44 ? '1.4cqw' : '1.8cqw' }}
-            >
-              {courseName}
-            </p>
-          </div>
-
-          {/* From / To Dates */}
-          <div className="mt-[0.95cqw] flex w-[62%] items-baseline justify-center gap-[1.2cqw]">
-            <span className="font-medium text-slate-600" style={{ fontSize: '1.22cqw' }}>
-              from
-            </span>
-            <span
-              className="min-w-[14cqw] border-b border-[#C7D2FE] pb-[0.2cqw] text-center font-display font-bold text-[#0F1753]"
-              style={{ fontSize: '1.3cqw' }}
-            >
-              {fromDate}
-            </span>
-            <span className="font-medium text-slate-600" style={{ fontSize: '1.22cqw' }}>
-              to
-            </span>
-            <span
-              className="min-w-[14cqw] border-b border-[#C7D2FE] pb-[0.2cqw] text-center font-display font-bold text-[#0F1753]"
-              style={{ fontSize: '1.3cqw' }}
-            >
-              {toDate}
-            </span>
-          </div>
-
-          {/* Sample Closing Paragraph */}
+          {/* Course Name */}
           <p
-            className="mt-[1.25cqw] max-w-[78%] text-center font-medium leading-[1.45] text-slate-700"
-            style={{ fontSize: '1.12cqw' }}
+            className="mt-[0.88cqw] font-extrabold uppercase tracking-[0.05em] text-[#060E4E]"
+            style={{
+              fontSize: courseName.length > 42 ? '1.3cqw' : '1.68cqw',
+              fontFamily: "'Plus Jakarta Sans', Inter, sans-serif",
+            }}
+          >
+            on {courseName}
+          </p>
+
+          {/* From - To Dates */}
+          <p
+            className="mt-[0.35cqw] font-medium text-[#334155]"
+            style={{ fontSize: '1.14cqw', fontFamily: "'Inter', sans-serif" }}
+          >
+            from <span className="font-bold text-[#060E4E]">{fromDate}</span> to{' '}
+            <span className="font-bold text-[#060E4E]">{toDate}</span>
+          </p>
+
+          {/* Verbatim Closing Paragraph */}
+          <p
+            className="mt-[0.75cqw] max-w-[82%] text-center font-normal leading-[1.45] text-[#475569]"
+            style={{ fontSize: '0.98cqw', fontFamily: "'Inter', sans-serif" }}
           >
             During the session the performance of the candidate was found to be good.
             <br />
@@ -317,61 +303,68 @@ export function PcsCompletionCertificate({ certificate, compact = false, classNa
           </p>
         </div>
 
-        {/* Footer Band */}
-        <div className="grid grid-cols-12 items-end gap-2 pt-[0.5cqw]">
-          {/* Date Of Issue */}
-          <div className="col-span-3 text-center">
-            <p className="font-display font-bold text-[#0F1753]" style={{ fontSize: '1.22cqw' }}>
-              {issueDate}
-            </p>
-            <div className="mx-auto my-[0.3cqw] h-[1.2px] w-[82%] bg-[#C89B3C]" />
-            <p className="font-semibold text-slate-600" style={{ fontSize: '1.0cqw' }}>
-              Date Of Issue
-            </p>
+        {/* Bottom Dual Signature Row (matching reference symmetry!) */}
+        <div className="space-y-[0.9cqw]">
+          <div className="grid grid-cols-2 items-end gap-[12%] px-[4%]">
+            {/* Left: Date Of Issue */}
+            <div className="text-center">
+              <p
+                className="text-[#060E4E] leading-tight"
+                style={{
+                  fontSize: '2.5cqw',
+                  fontFamily: "'Great Vibes', 'Cormorant Garamond', Georgia, cursive",
+                }}
+              >
+                {issueDate}
+              </p>
+              <div className="mx-auto my-[0.28cqw] h-[1.2px] w-[82%] bg-[#060E4E]" />
+              <p
+                className="font-bold text-[#060E4E]"
+                style={{ fontSize: '1.05cqw', fontFamily: "'Plus Jakarta Sans', Inter, sans-serif" }}
+              >
+                Date Of Issue
+              </p>
+            </div>
+
+            {/* Right: Authorized Signatory (blank space above line for seal & signature) */}
+            <div className="text-center">
+              <div className="h-[3.2cqw]" aria-hidden="true" />
+              <div className="mx-auto my-[0.28cqw] h-[1.2px] w-[82%] bg-[#060E4E]" />
+              <p
+                className="font-bold text-[#060E4E]"
+                style={{ fontSize: '1.05cqw', fontFamily: "'Plus Jakarta Sans', Inter, sans-serif" }}
+              >
+                Authorized Signatory
+              </p>
+            </div>
           </div>
 
-          {/* Sample Contact Details */}
-          {!compact ? (
-            <div className="col-span-6 flex flex-col items-center justify-center gap-[0.3cqw] text-center">
-              <div className="flex flex-wrap items-center justify-center gap-x-[1.6cqw] gap-y-[0.2cqw] text-[#2638A8]" style={{ fontSize: '0.88cqw' }}>
-                <span className="inline-flex items-center gap-[0.4cqw] font-bold">
-                  <MapPin className="h-[1.0cqw] w-[1.0cqw] text-[#C89B3C]" /> Surandai
-                </span>
-                <span className="inline-flex items-center gap-[0.4cqw] font-bold">
-                  <Mail className="h-[1.0cqw] w-[1.0cqw] text-[#C89B3C]" /> contact@pcstech.in
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center justify-center gap-x-[1.6cqw] text-slate-500" style={{ fontSize: '0.84cqw' }}>
-                <span className="inline-flex items-center gap-[0.4cqw]">
-                  <Globe className="h-[0.95cqw] w-[0.95cqw] text-[#C89B3C]" /> www.pcstech.in
-                </span>
-                <span className="inline-flex items-center gap-[0.4cqw]">
-                  <Share2 className="h-[0.95cqw] w-[0.95cqw] text-[#C89B3C]" /> /pcstechsurandai
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div className="col-span-6 text-center text-slate-500" style={{ fontSize: '0.85cqw' }}>
-              Surandai · contact@pcstech.in · www.pcstech.in
-            </div>
-          )}
-
-          {/* Authorized Signatory */}
-          <div className="col-span-3 text-center">
-            <p className="font-serif font-bold italic text-[#0F1753]" style={{ fontSize: '1.22cqw' }}>
-              PCS Software Solutions
-            </p>
-            <div className="mx-auto my-[0.3cqw] h-[1.2px] w-[85%] bg-[#C89B3C]" />
-            <p className="font-semibold text-slate-600" style={{ fontSize: '1.0cqw' }}>
-              Authorized Signatory
-            </p>
+          {/* Subtle Contact Strip */}
+          <div
+            className="flex flex-wrap items-center justify-center gap-x-[1.6cqw] text-[#475569]"
+            style={{ fontSize: compact ? '0.76cqw' : '0.82cqw', fontFamily: "'Inter', sans-serif" }}
+          >
+            <span className="inline-flex items-center gap-[0.3cqw]">
+              <MapPin className="h-[0.9cqw] w-[0.9cqw] text-[#1E56A0]" /> Surandai
+            </span>
+            <span className="inline-flex items-center gap-[0.3cqw]">
+              <Mail className="h-[0.9cqw] w-[0.9cqw] text-[#1E56A0]" /> contact@pcstech.in
+            </span>
+            <span className="inline-flex items-center gap-[0.3cqw]">
+              <Globe className="h-[0.9cqw] w-[0.9cqw] text-[#1E56A0]" /> www.pcstech.in
+            </span>
+            {!compact && (
+              <span className="inline-flex items-center gap-[0.3cqw]">
+                <Share2 className="h-[0.9cqw] w-[0.9cqw] text-[#1E56A0]" /> /pcstechsurandai
+              </span>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Optional Revoked Stamp */}
+      {/* Revoked Stamp */}
       {isRevoked && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-white/30">
+        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-white/30">
           <div
             className="rotate-[-12deg] rounded-lg border-[4px] border-rose-600 bg-white/90 px-[4cqw] py-[1cqw] font-display font-black tracking-[0.2em] text-rose-600 shadow-lg"
             style={{ fontSize: '4.2cqw' }}

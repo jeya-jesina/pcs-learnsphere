@@ -167,6 +167,9 @@ class CertificateService
                         ? ucfirst(strtolower($rawPurpose))
                         : 'Course';
 
+                    $course->loadMissing('category:id,name');
+                    $displayCourseName = $course->category?->name ?: $course->title;
+
                     $certificate = Certificate::create([
                         'company_id' => $enrollment->company_id,
                         'user_id' => $student->id,
@@ -178,7 +181,7 @@ class CertificateService
                         'recipient_name' => $student->name,
                         'recipient_email' => $student->email,
                         'purpose_of_joining' => $purpose,
-                        'course_name' => $course->title,
+                        'course_name' => $displayCourseName,
                         'generation_source' => 'auto',
                         'verification_hash' => $verificationHash,
                         'status' => 'valid',
@@ -265,7 +268,7 @@ class CertificateService
     public static function generateAndStorePdf(Certificate $certificate): string
     {
         $pdfBytes = PcsPdfCertificateRenderer::render($certificate);
-        $path = 'certificates/v2-' . $certificate->certificate_number . '.pdf';
+        $path = 'certificates/v11-' . $certificate->certificate_number . '.pdf';
         Storage::disk('local')->put($path, $pdfBytes);
         $certificate->update(['pdf_path' => $path]);
 

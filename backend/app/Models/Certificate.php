@@ -62,13 +62,7 @@ class Certificate extends Model
 
     public function getDisplayCertificateNoAttribute(): string
     {
-        $issued = $this->issued_at ?? now();
-        $year = (int) $issued->format('Y');
-        $month = (int) $issued->format('n');
-        $startFy = $month >= 4 ? $year : ($year - 1);
-        $fyLabel = substr((string) $startFy, -2) . '-' . substr((string) ($startFy + 1), -2);
-
-        return "PCS-COC-{$fyLabel}/{$this->certificate_number}";
+        return (string) $this->certificate_number;
     }
 
     public function sharedByOrganization(): BelongsTo
