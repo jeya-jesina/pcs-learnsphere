@@ -1,5 +1,6 @@
 import { Check, Globe, Mail, MapPin, Share2 } from 'lucide-react';
 import pcsIconImg from '../../assets/pcs-icon.png';
+import pcsCertLogoImg from '../../assets/pcs-cert-logo.png';
 
 const PURPOSES = ['Internship', 'Course', 'Project'];
 
@@ -17,14 +18,13 @@ function formatDisplayDate(dateVal) {
 }
 
 function buildDisplayCertNo(certificateNumber) {
-  const code = (certificateNumber || 'PCS001').trim();
-  return code;
+  return (certificateNumber || 'PCS001').trim();
 }
 
 /**
- * Low-poly ice-blue geometric faceted background matching reference image.
+ * Refined geometric faceted outer backdrop strictly in soft PCS Navy tints & white.
  */
-function LowPolyBackdrop() {
+function OuterBackdrop() {
   return (
     <svg
       viewBox="0 0 842 595"
@@ -32,54 +32,158 @@ function LowPolyBackdrop() {
       className="pointer-events-none absolute inset-0 h-full w-full"
       aria-hidden="true"
     >
-      <rect width="842" height="595" fill="#F3F7FD" />
-      <polygon points="0,0 240,0 130,120" fill="#E3EDF9" />
-      <polygon points="240,0 480,0 370,130" fill="#DCE8F7" />
-      <polygon points="480,0 680,0 590,110" fill="#EBF2FC" />
-      <polygon points="680,0 842,0 842,160 660,120" fill="#DCE9F8" />
-      <polygon points="660,120 842,160 760,290" fill="#E8F1FC" />
-      <polygon points="0,120 130,120 0,340" fill="#E5EFFB" />
-      <polygon points="0,340 160,460 0,595" fill="#DCE8F8" />
-      <polygon points="0,595 160,460 280,595" fill="#E8F1FC" />
-      <polygon points="280,595 450,490 560,595" fill="#DCE8F7" />
-      <polygon points="560,595 720,460 842,595" fill="#E3EDF9" />
-      <polygon points="720,460 842,300 842,595" fill="#DBE7F7" />
+      {/* Clean cool navy-alabaster base */}
+      <rect width="842" height="595" fill="#F4F6FB" />
+
+      {/* Soft geometric facets */}
+      <polygon points="0,0 260,0 140,120" fill="#E9ECF5" />
+      <polygon points="260,0 520,0 410,120" fill="#E1E5F2" />
+      <polygon points="520,0 710,0 620,105" fill="#EEF0F8" />
+      <polygon points="710,0 842,0 842,175 680,115" fill="#E3E7F3" />
+      <polygon points="680,115 842,175 765,305" fill="#ECEFF7" />
+      <polygon points="0,120 140,120 0,340" fill="#ECEFF7" />
+      <polygon points="0,340 155,470 0,595" fill="#E1E5F2" />
+      <polygon points="0,595 155,470 295,595" fill="#EEF0F8" />
+      <polygon points="295,595 455,490 570,595" fill="#E3E7F3" />
+      <polygon points="570,595 725,465 842,595" fill="#E9ECF5" />
+      <polygon points="725,465 842,300 842,595" fill="#DDE2F0" />
+
+      {/* Secondary soft-navy diagonal accent ribbons tucked alongside outer blocks */}
+      <polygon points="380,0 422,0 378,40 336,40" fill="#C4C9E0" />
+      <polygon points="0,268 44,218 44,260 0,310" fill="#C4C9E0" />
+      <polygon points="462,595 420,595 464,555 506,555" fill="#C4C9E0" />
+      <polygon points="842,327 798,377 798,335 842,285" fill="#C4C9E0" />
+
+      {/* Top-left bold angled deep navy corner L-block (flush with white card x=44..798, y=40..555) */}
+      <polygon points="0,0 380,0 336,40 44,40 44,218 0,268" fill="#0B1152" />
+
+      {/* Bottom-right bold angled deep navy corner L-block (exact 180° symmetry) */}
+      <polygon points="842,595 462,595 506,555 798,555 798,377 842,327" fill="#0B1152" />
     </svg>
   );
 }
 
 /**
- * Floating 3-triangle geometric cluster matching reference image side accents.
+ * Rich symmetrical Navy side flank ornaments filling the left & right whitespace inside the white card,
+ * strictly outside the center content rail so text stays crisp and uncluttered.
  */
-function SideTriangleCluster({ side = 'left' }) {
+function InnerFlankOrnaments() {
+  return (
+    <svg
+      viewBox="0 0 754 515"
+      preserveAspectRatio="none"
+      className="pointer-events-none absolute inset-0 h-full w-full"
+      aria-hidden="true"
+    >
+      {/* Delicate corner geometric echo triangles at top-right & bottom-left inner corners */}
+      <polygon points="754,0 648,0 754,106" fill="#0B1152" fillOpacity="0.035" />
+      <polygon points="754,0 688,0 754,66" fill="#0B1152" fillOpacity="0.04" />
+      <polygon points="0,515 106,515 0,409" fill="#0B1152" fillOpacity="0.035" />
+      <polygon points="0,515 66,515 0,449" fill="#0B1152" fillOpacity="0.04" />
+
+      {/* Soft diagonal lattice lines framing top-left / bottom-right corners */}
+      <line x1="12" y1="92" x2="92" y2="12" stroke="#0B1152" strokeOpacity="0.06" strokeWidth="1" />
+      <line x1="12" y1="114" x2="114" y2="12" stroke="#0B1152" strokeOpacity="0.045" strokeWidth="0.8" />
+      <line x1="640" y1="503" x2="742" y2="401" stroke="#0B1152" strokeOpacity="0.045" strokeWidth="0.8" />
+      <line x1="662" y1="503" x2="742" y2="423" stroke="#0B1152" strokeOpacity="0.06" strokeWidth="1" />
+
+      {/* LEFT SIDE DECORATIVE PILLAR (x=38 center, completely left of content rail) */}
+      {/* Upper vertical tapering stem & diamond */}
+      <line x1="38" y1="108" x2="38" y2="196" stroke="#0B1152" strokeOpacity="0.22" strokeWidth="1.1" />
+      <line x1="43" y1="128" x2="43" y2="188" stroke="#0B1152" strokeOpacity="0.11" strokeWidth="0.7" />
+      <polygon points="38,94 44,102 38,110 32,102" fill="#0B1152" fillOpacity="0.28" />
+      <polygon points="38,196 42.5,202 38,208 33.5,202" fill="#0B1152" fillOpacity="0.65" />
+      {/* Subtle diamond outline framing the middle flank chevron */}
+      <polygon points="38,214 66,257.5 38,301 10,257.5" fill="none" stroke="#0B1152" strokeOpacity="0.14" strokeWidth="1" />
+      <polygon points="38,223 58,257.5 38,292 18,257.5" fill="#0B1152" fillOpacity="0.03" />
+      {/* Lower vertical tapering stem & diamond */}
+      <polygon points="38,307 42.5,313 38,319 33.5,313" fill="#0B1152" fillOpacity="0.65" />
+      <line x1="38" y1="319" x2="38" y2="407" stroke="#0B1152" strokeOpacity="0.22" strokeWidth="1.1" />
+      <line x1="43" y1="327" x2="43" y2="387" stroke="#0B1152" strokeOpacity="0.11" strokeWidth="0.7" />
+      <polygon points="38,405 44,413 38,421 32,413" fill="#0B1152" fillOpacity="0.28" />
+      {/* Delicate horizontal micro-wings on left flank */}
+      <line x1="19" y1="152" x2="32" y2="152" stroke="#0B1152" strokeOpacity="0.18" strokeWidth="0.8" />
+      <line x1="19" y1="363" x2="32" y2="363" stroke="#0B1152" strokeOpacity="0.18" strokeWidth="0.8" />
+      <circle cx="38" cy="152" r="2.2" fill="#0B1152" fillOpacity="0.32" />
+      <circle cx="38" cy="363" r="2.2" fill="#0B1152" fillOpacity="0.32" />
+
+      {/* Subtle layered side arcs on left empty margin */}
+      <path d="M 12 186 Q 74 257.5 12 329" fill="none" stroke="#0B1152" strokeOpacity="0.075" strokeWidth="1.1" />
+      <path d="M 12 162 Q 92 257.5 12 353" fill="none" stroke="#0B1152" strokeOpacity="0.045" strokeWidth="0.9" />
+
+      {/* RIGHT SIDE DECORATIVE PILLAR (exact mirror at x=716 center) */}
+      <line x1="716" y1="108" x2="716" y2="196" stroke="#0B1152" strokeOpacity="0.22" strokeWidth="1.1" />
+      <line x1="711" y1="128" x2="711" y2="188" stroke="#0B1152" strokeOpacity="0.11" strokeWidth="0.7" />
+      <polygon points="716,94 722,102 716,110 710,102" fill="#0B1152" fillOpacity="0.28" />
+      <polygon points="716,196 720.5,202 716,208 711.5,202" fill="#0B1152" fillOpacity="0.65" />
+      <polygon points="716,214 744,257.5 716,301 688,257.5" fill="none" stroke="#0B1152" strokeOpacity="0.14" strokeWidth="1" />
+      <polygon points="716,223 736,257.5 716,292 696,257.5" fill="#0B1152" fillOpacity="0.03" />
+      <polygon points="716,307 720.5,313 716,319 711.5,313" fill="#0B1152" fillOpacity="0.65" />
+      <line x1="716" y1="319" x2="716" y2="407" stroke="#0B1152" strokeOpacity="0.22" strokeWidth="1.1" />
+      <line x1="711" y1="327" x2="711" y2="387" stroke="#0B1152" strokeOpacity="0.11" strokeWidth="0.7" />
+      <polygon points="716,405 722,413 716,421 710,413" fill="#0B1152" fillOpacity="0.28" />
+      <line x1="722" y1="152" x2="735" y2="152" stroke="#0B1152" strokeOpacity="0.18" strokeWidth="0.8" />
+      <line x1="722" y1="363" x2="735" y2="363" stroke="#0B1152" strokeOpacity="0.18" strokeWidth="0.8" />
+      <circle cx="716" cy="152" r="2.2" fill="#0B1152" fillOpacity="0.32" />
+      <circle cx="716" cy="363" r="2.2" fill="#0B1152" fillOpacity="0.32" />
+
+      {/* Subtle layered side arcs on right empty margin */}
+      <path d="M 742 186 Q 680 257.5 742 329" fill="none" stroke="#0B1152" strokeOpacity="0.075" strokeWidth="1.1" />
+      <path d="M 742 162 Q 662 257.5 742 353" fill="none" stroke="#0B1152" strokeOpacity="0.045" strokeWidth="0.9" />
+    </svg>
+  );
+}
+
+/**
+ * Symmetrical outer-seam Navy chevron crest anchoring the left & right decorative pillars.
+ */
+function SideChevron({ side = 'left' }) {
   const isLeft = side === 'left';
   return (
     <svg
-      viewBox="0 0 110 120"
-      className={`pointer-events-none absolute top-1/2 -translate-y-1/2 w-[10.8%] ${
-        isLeft ? 'left-[3.6%]' : 'right-[3.6%] -scale-x-100'
+      viewBox="0 0 88 104"
+      className={`pointer-events-none absolute top-1/2 -translate-y-1/2 w-[8.0%] z-20 ${
+        isLeft ? 'left-[1.5%]' : 'right-[1.5%] -scale-x-100'
       }`}
       aria-hidden="true"
     >
-      {/* Large central deep navy triangle */}
-      <polygon points="46,24 98,60 46,96" fill="#060E4E" />
-      {/* Left sky-blue triangle */}
-      <polygon points="4,64 44,44 44,86" fill="#3B8AC4" />
-      {/* Top royal-blue mini triangle */}
-      <polygon points="66,26 106,10 98,48" fill="#0E2C75" />
-      {/* Bottom ice-blue triangle */}
-      <polygon points="60,94 98,74 96,112" fill="#4B93C6" />
+      {/* Primary deep navy chevron triangle */}
+      <polygon points="36,22 76,52 36,82" fill="#0B1152" />
+      {/* Trailing mid-navy triangle */}
+      <polygon points="6,52 33,33 33,71" fill="#0B1152" fillOpacity="0.54" />
+      {/* Upper dark navy accent */}
+      <polygon points="48,20 71,7 64,37" fill="#151B6B" />
+      {/* Lower soft navy accent */}
+      <polygon points="48,84 71,97 64,67" fill="#0B1152" fillOpacity="0.28" />
     </svg>
   );
 }
 
 /**
- * PCS Certificate of Completion matching the uploaded geometric blue & white reference design,
- * with graceful cursive script font, PCS circular emblem watermark, and 100% preserved content.
+ * Precision ornamental navy diamond divider centered between title and presentation text.
+ */
+function OrnamentalRule() {
+  return (
+    <div className="flex items-center justify-center gap-[1.1cqw]" aria-hidden="true">
+      <span className="h-[1px] w-[10.5cqw] bg-gradient-to-r from-transparent to-[#0B1152]/60" />
+      <span className="h-[0.42cqw] w-[0.42cqw] rotate-45 border border-[#0B1152]/55 bg-white" />
+      <span className="h-[0.6cqw] w-[0.6cqw] rotate-45 bg-[#0B1152]" />
+      <span className="h-[0.42cqw] w-[0.42cqw] rotate-45 border border-[#0B1152]/55 bg-white" />
+      <span className="h-[1px] w-[10.5cqw] bg-gradient-to-l from-transparent to-[#0B1152]/60" />
+    </div>
+  );
+}
+
+/**
+ * Executive PCS Certificate of Completion strictly in PCS Navy Blue & Pure White.
+ * Rich symmetrical side flank ornaments, enlarged crisp typography, double hairline
+ * architectural frame, single-rail alignment matching PcsPdfCertificateRenderer.php 1:1.
  */
 export function PcsCompletionCertificate({ certificate, compact = false, className = '' }) {
   const recipientName = certificate?.recipient_name || certificate?.user?.name || 'Student Name';
-  const rawPurpose = String(certificate?.purpose_of_joining || certificate?.user?.purpose_of_joining || 'Course').trim();
+  const rawPurpose = String(
+    certificate?.purpose_of_joining || certificate?.user?.purpose_of_joining || 'Course'
+  ).trim();
   const activePurpose =
     PURPOSES.find((p) => p.toLowerCase() === rawPurpose.toLowerCase()) || 'Course';
 
@@ -93,7 +197,7 @@ export function PcsCompletionCertificate({ certificate, compact = false, classNa
 
   const certDisplayNo =
     certificate?.display_certificate_no ||
-    buildDisplayCertNo(certificate?.certificate_number, certificate?.issued_at);
+    buildDisplayCertNo(certificate?.certificate_number);
   const fromDate = certificate?.start_date ? formatDisplayDate(certificate.start_date) : 'DD MMM YYYY';
   const toDate = certificate?.end_date
     ? formatDisplayDate(certificate.end_date)
@@ -105,197 +209,194 @@ export function PcsCompletionCertificate({ certificate, compact = false, classNa
 
   return (
     <div
-      className={`relative w-full overflow-hidden rounded-xl border border-[#CBD5E1]/70 bg-[#F3F7FD] text-[#060E4E] shadow-lg select-none aspect-[842/595] ${className}`}
+      className={`relative w-full overflow-hidden rounded-lg border border-[#CFD5E8] bg-[#F4F6FB] text-[#0B1152] shadow-[0_14px_38px_rgba(11,17,82,0.12)] select-none aspect-[842/595] ${className}`}
       style={{ containerType: 'inline-size' }}
     >
-      {/* Low-Poly Ice-Blue Background */}
-      <LowPolyBackdrop />
+      {/* Outer Geometric Navy & White Backdrop + Flush Corner Frames */}
+      <OuterBackdrop />
 
-      {/* Top-Left Bold Angled Deep Navy Corner Block */}
+      {/* Single Flush Pure White Inner Card (exact x=44..798, y=40..555) */}
       <div
-        aria-hidden="true"
-        className="pointer-events-none absolute top-0 left-0 h-[44%] w-[49%] bg-[#060E4E]"
-        style={{ clipPath: 'polygon(0 0, 100% 0, 88% 18%, 12% 18%, 12% 76%, 0 98%)' }}
-      />
+        className="absolute bg-white overflow-hidden"
+        style={{ top: '6.72%', bottom: '6.72%', left: '5.23%', right: '5.23%' }}
+      >
+        {/* Symmetrical side flank pillars, arcs, diamonds & corner echoes */}
+        <InnerFlankOrnaments />
 
-      {/* Bottom-Right Bold Angled Deep Navy Corner Block */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute bottom-0 right-0 h-[44%] w-[49%] bg-[#060E4E]"
-        style={{ clipPath: 'polygon(100% 100%, 0 100%, 12% 82%, 88% 82%, 88% 24%, 100% 2%)' }}
-      />
-
-      {/* Floating Pure White Inner Card Canvas */}
-      <div className="absolute inset-[7.5%_6.2%] rounded-[4px] bg-white/95 shadow-[0_6px_28px_rgba(6,14,78,0.06)] overflow-hidden">
-        {/* Subtle floating blue rounded-square outlines (matching reference texture) */}
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute top-[21%] left-[41%] h-[13%] aspect-square rounded-[14px] border-[2.5px] border-[#93C5FD]/35"
-        />
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute top-[24%] right-[19%] h-[17%] aspect-square rounded-[18px] border-[2.5px] border-[#93C5FD]/30"
-        />
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute bottom-[26%] left-[21%] h-[12%] aspect-square rounded-[12px] border-[2.5px] border-[#93C5FD]/30"
-        />
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute bottom-[12%] left-[31%] h-[13%] aspect-square rounded-[14px] border-[2.5px] border-[#93C5FD]/35"
-        />
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute bottom-[22%] right-[33%] h-[16%] aspect-square rounded-[16px] border-[2.5px] border-[#93C5FD]/25"
-        />
-
-        {/* Centered Circular PCS Logo Watermark */}
+        {/* Crisp Double Hairline Inner Frame */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.06]"
+          className="pointer-events-none absolute border border-[#0B1152]/22"
+          style={{ top: '2.33%', bottom: '2.33%', left: '1.59%', right: '1.59%' }}
         >
-          <img src={pcsIconImg} alt="" className="h-[58%] aspect-square object-contain" />
+          <div
+            className="absolute border border-[#0B1152]/10"
+            style={{ inset: '0.6cqw' }}
+          />
+          {/* Crisp Navy L-corner ticks */}
+          <span className="absolute -top-[1px] -left-[1px] h-[2.4cqw] w-[2.4cqw] border-t-[2.2px] border-l-[2.2px] border-[#0B1152]" />
+          <span className="absolute -top-[1px] -right-[1px] h-[2.4cqw] w-[2.4cqw] border-t-[2.2px] border-r-[2.2px] border-[#0B1152]" />
+          <span className="absolute -bottom-[1px] -left-[1px] h-[2.4cqw] w-[2.4cqw] border-b-[2.2px] border-l-[2.2px] border-[#0B1152]" />
+          <span className="absolute -bottom-[1px] -right-[1px] h-[2.4cqw] w-[2.4cqw] border-b-[2.2px] border-r-[2.2px] border-[#0B1152]" />
+        </div>
+
+        {/* Centered Subtle Circular PCS Emblem Watermark */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.055]"
+        >
+          <img src={pcsIconImg} alt="" className="h-[60%] aspect-square object-contain" />
         </div>
       </div>
 
-      {/* Left & Right Geometric Triangle Clusters */}
-      <SideTriangleCluster side="left" />
-      <SideTriangleCluster side="right" />
+      {/* Symmetrical Outer-Seam Navy Chevrons */}
+      <SideChevron side="left" />
+      <SideChevron side="right" />
 
-      {/* Main Content */}
-      <div className="relative z-10 flex h-full flex-col justify-between px-[10%] pt-[9.5%] pb-[9.2%]">
-        {/* Top Row: PCS Logo (left) & Certificate No (right) */}
-        <div className="flex flex-col items-center text-center">
-          <div className="flex w-full items-center justify-between gap-2">
-            {/* Top-Left: PCS Logo */}
-            <div className="inline-flex items-center gap-[0.9cqw] shrink-0">
-              <img
-                src={pcsIconImg}
-                alt="PCS Logo"
-                className="h-[3.8cqw] w-[3.8cqw] object-contain shrink-0"
-              />
-              <div className="text-left leading-none">
-                <p
-                  className="font-extrabold tracking-[0.07em] text-[#060E4E]"
-                  style={{ fontSize: '1.35cqw', fontFamily: "'Plus Jakarta Sans', Inter, sans-serif" }}
-                >
-                  PCS SOFTWARE SOLUTIONS
-                </p>
-                <p
-                  className="mt-[0.16cqw] font-semibold tracking-[0.05em] text-[#1E56A0]"
-                  style={{ fontSize: '0.72cqw', fontFamily: "'Inter', sans-serif" }}
-                >
-                  Progress. Connect. Succeed.
-                </p>
-              </div>
-            </div>
+      {/* Main Content Grid — strict safe column (left/right 11.4%) */}
+      <div
+        className="relative z-10 flex h-full flex-col justify-between"
+        style={{ padding: '10.1% 11.4% 9.6%' }}
+      >
+        {/* TOP HEADER BAR: Horizontal Logo (left) & Certificate No Pill (right) */}
+        <div className="flex w-full items-center justify-between gap-3">
+          <img
+            src={pcsCertLogoImg}
+            alt="PCS Software Solutions"
+            className="h-[4.05cqw] w-auto object-contain shrink-0"
+          />
 
-            {/* Top-Right: Certificate No */}
-            <div
-              className="inline-flex items-center rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-[1.5cqw] py-[0.32cqw] font-semibold text-[#060E4E] shrink-0"
-              style={{ fontSize: '0.88cqw', fontFamily: "'Inter', monospace" }}
-            >
-              Certificate No:&nbsp;<span className="font-bold text-[#1E56A0]">{certDisplayNo}</span>
-            </div>
+          <div
+            className="inline-flex items-center rounded-full border border-[#0B1152]/28 bg-[#F4F6FB] px-[1.55cqw] py-[0.38cqw] font-medium text-[#0B1152]/80 shrink-0"
+            style={{ fontSize: '0.96cqw', fontFamily: "'Inter', sans-serif" }}
+          >
+            Certificate No:&nbsp;
+            <span className="font-bold tracking-[0.04em] text-[#0B1152]">{certDisplayNo}</span>
           </div>
+        </div>
 
+        {/* CENTER CERTIFICATE BODY */}
+        <div className="flex flex-1 flex-col items-center justify-center text-center">
+          {/* Enlarged Title Hierarchy */}
           <h2
-            className="mt-[1.6cqw] font-extrabold tracking-[0.1em] text-[#060E4E] leading-none"
-            style={{ fontSize: '4.7cqw', fontFamily: "'Plus Jakarta Sans', Inter, sans-serif" }}
+            className="font-bold tracking-[0.17em] text-[#0B1152] leading-none"
+            style={{ fontSize: '4.65cqw', fontFamily: "'Cinzel', Georgia, serif" }}
           >
             CERTIFICATE
           </h2>
           <p
-            className="mt-[0.45cqw] font-bold tracking-[0.26em] text-[#1E56A0] leading-none"
-            style={{ fontSize: '1.32cqw', fontFamily: "'Plus Jakarta Sans', Inter, sans-serif" }}
+            className="mt-[0.5cqw] font-bold tracking-[0.36em] text-[#0B1152]/75 leading-none"
+            style={{ fontSize: '1.56cqw', fontFamily: "'Cormorant Garamond', Georgia, serif" }}
           >
             OF COMPLETION
           </p>
 
+          <div className="mt-[0.78cqw]">
+            <OrnamentalRule />
+          </div>
+
           <p
-            className="mt-[1.05cqw] font-bold uppercase tracking-[0.14em] text-[#0F172A]"
-            style={{ fontSize: '1.32cqw', fontFamily: "'Plus Jakarta Sans', Inter, sans-serif" }}
+            className="mt-[0.78cqw] font-semibold italic tracking-[0.05em] text-[#0B1152]/85 leading-none"
+            style={{ fontSize: '1.72cqw', fontFamily: "'Cormorant Garamond', Georgia, serif" }}
           >
             This Certificate is Proudly Presented to
           </p>
-        </div>
 
-        {/* Center Body: Cursive Recipient Name + Purpose + Course + Dates + Statement */}
-        <div className="flex flex-1 flex-col items-center justify-center text-center py-[0.4cqw]">
-          {/* Large Graceful Cursive Recipient Name */}
-          <div className="w-[74%] border-b-[2px] border-[#060E4E] pb-[0.12cqw]">
+          {/* Single-Rail Inner Alignment Block (80% width of safe column = exact PDF x=162..680) */}
+          <div className="mt-[0.9cqw] flex w-[80%] flex-col items-center">
+            {/* Recipient Cursive Name */}
+            <div className="w-full border-b-[1.5px] border-[#0B1152] pb-[0.2cqw]">
+              <p
+                className="truncate text-[#0B1152] leading-[1.16]"
+                style={{
+                  fontSize:
+                    recipientName.length > 26
+                      ? '3.65cqw'
+                      : recipientName.length > 18
+                      ? '4.3cqw'
+                      : '4.9cqw',
+                  fontFamily: "'Great Vibes', 'Cormorant Garamond', Georgia, cursive",
+                }}
+              >
+                {recipientName}
+              </p>
+            </div>
+
+            {/* for successfully completing the */}
             <p
-              className="truncate text-[#060E4E] leading-[1.16]"
-              style={{
-                fontSize: recipientName.length > 24 ? '4.5cqw' : '5.9cqw',
-                fontFamily: "'Great Vibes', 'Cormorant Garamond', Georgia, cursive",
-              }}
+              className="mt-[0.88cqw] font-medium text-[#0B1152]/75"
+              style={{ fontSize: '1.22cqw', fontFamily: "'Inter', sans-serif" }}
             >
-              {recipientName}
+              for successfully completing the
+            </p>
+
+            {/* Purpose Pills — equal widths, larger legible typography */}
+            <div className="mt-[0.62cqw] grid w-full max-w-[84%] grid-cols-3 gap-[1.4cqw]">
+              {PURPOSES.map((purpose) => {
+                const isSelected = activePurpose === purpose;
+                return (
+                  <div
+                    key={purpose}
+                    className={`inline-flex items-center justify-center gap-[0.6cqw] rounded-[5px] border py-[0.42cqw] font-bold tracking-[0.07em] ${
+                      isSelected
+                        ? 'border-[#0B1152] bg-[#0B1152] text-white shadow-xs'
+                        : 'border-[#0B1152]/25 bg-white text-[#0B1152]/62'
+                    }`}
+                    style={{
+                      fontSize: '1.05cqw',
+                      fontFamily: "'Plus Jakarta Sans', Inter, sans-serif",
+                    }}
+                  >
+                    <span
+                      className={`flex h-[1.28cqw] w-[1.28cqw] shrink-0 items-center justify-center rounded-[2.5px] border ${
+                        isSelected
+                          ? 'border-white bg-white text-[#0B1152]'
+                          : 'border-[#0B1152]/38 bg-white'
+                      }`}
+                    >
+                      {isSelected && <Check className="h-[0.95cqw] w-[0.95cqw] stroke-[3.5]" />}
+                    </span>
+                    <span className="truncate">{purpose.toUpperCase()}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Course Name Row: lowercase "on" left + centered underlined Course Name on exact rail */}
+            <div className="mt-[1.0cqw] flex w-full items-baseline gap-[0.8cqw]">
+              <span
+                className="w-[2.6cqw] shrink-0 text-left font-medium text-[#0B1152]/75"
+                style={{ fontSize: '1.26cqw', fontFamily: "'Inter', sans-serif" }}
+              >
+                on
+              </span>
+              <p
+                className="flex-1 truncate border-b border-[#0B1152]/38 pb-[0.26cqw] text-center font-extrabold tracking-[0.015em] text-[#0B1152]"
+                style={{
+                  fontSize: courseName.length > 42 ? '1.4cqw' : '1.76cqw',
+                  fontFamily: "'Plus Jakarta Sans', Inter, sans-serif",
+                }}
+              >
+                {courseName}
+              </p>
+              {/* Symmetric invisible spacer keeps course name optically dead-center */}
+              <span className="w-[2.6cqw] shrink-0" aria-hidden="true" />
+            </div>
+
+            {/* From - To Dates */}
+            <p
+              className="mt-[0.52cqw] font-medium text-[#0B1152]/78"
+              style={{ fontSize: '1.22cqw', fontFamily: "'Inter', sans-serif" }}
+            >
+              from <span className="font-bold text-[#0B1152]">{fromDate}</span> to{' '}
+              <span className="font-bold text-[#0B1152]">{toDate}</span>
             </p>
           </div>
 
-          {/* for successfully completing the */}
-          <p
-            className="mt-[0.95cqw] font-medium text-[#334155]"
-            style={{ fontSize: '1.14cqw', fontFamily: "'Inter', sans-serif" }}
-          >
-            for successfully completing the
-          </p>
-
-          {/* Purpose Checkboxes: INTERNSHIP / COURSE / PROJECT */}
-          <div className="mt-[0.65cqw] flex items-center justify-center gap-[1.8cqw]">
-            {PURPOSES.map((purpose) => {
-              const isSelected = activePurpose === purpose;
-              return (
-                <div
-                  key={purpose}
-                  className={`inline-flex items-center gap-[0.65cqw] rounded-md border px-[1.35cqw] py-[0.34cqw] font-bold tracking-[0.08em] ${
-                    isSelected
-                      ? 'border-[#060E4E] bg-[#060E4E] text-white shadow-sm'
-                      : 'border-[#CBD5E1] bg-white text-[#475569]'
-                  }`}
-                  style={{ fontSize: '1.0cqw', fontFamily: "'Plus Jakarta Sans', Inter, sans-serif" }}
-                >
-                  <span
-                    className={`flex h-[1.28cqw] w-[1.28cqw] items-center justify-center rounded-[3px] border ${
-                      isSelected
-                        ? 'border-white bg-white text-[#060E4E]'
-                        : 'border-[#94A3B8] bg-white'
-                    }`}
-                  >
-                    {isSelected && <Check className="h-[0.95cqw] w-[0.95cqw] stroke-[3.5]" />}
-                  </span>
-                  {purpose.toUpperCase()}
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Course Name */}
-          <p
-            className="mt-[0.88cqw] font-extrabold uppercase tracking-[0.05em] text-[#060E4E]"
-            style={{
-              fontSize: courseName.length > 42 ? '1.3cqw' : '1.68cqw',
-              fontFamily: "'Plus Jakarta Sans', Inter, sans-serif",
-            }}
-          >
-            on {courseName}
-          </p>
-
-          {/* From - To Dates */}
-          <p
-            className="mt-[0.35cqw] font-medium text-[#334155]"
-            style={{ fontSize: '1.14cqw', fontFamily: "'Inter', sans-serif" }}
-          >
-            from <span className="font-bold text-[#060E4E]">{fromDate}</span> to{' '}
-            <span className="font-bold text-[#060E4E]">{toDate}</span>
-          </p>
-
           {/* Verbatim Closing Paragraph */}
           <p
-            className="mt-[0.75cqw] max-w-[82%] text-center font-normal leading-[1.45] text-[#475569]"
-            style={{ fontSize: '0.98cqw', fontFamily: "'Inter', sans-serif" }}
+            className="mt-[0.78cqw] max-w-[90%] text-center font-normal leading-[1.45] text-[#2C3559]"
+            style={{ fontSize: '1.05cqw', fontFamily: "'Inter', sans-serif" }}
           >
             During the session the performance of the candidate was found to be good.
             <br />
@@ -303,59 +404,60 @@ export function PcsCompletionCertificate({ certificate, compact = false, classNa
           </p>
         </div>
 
-        {/* Bottom Dual Signature Row (matching reference symmetry!) */}
-        <div className="space-y-[0.9cqw]">
-          <div className="grid grid-cols-2 items-end gap-[12%] px-[4%]">
+        {/* BOTTOM SIGNATURE & FOOTER BLOCK */}
+        <div className="w-full space-y-[0.78cqw]">
+          {/* Dual Equal Signature Columns flush to same 80% rail */}
+          <div className="mx-auto grid w-[80%] grid-cols-2 items-end gap-[26%]">
             {/* Left: Date Of Issue */}
             <div className="text-center">
               <p
-                className="text-[#060E4E] leading-tight"
+                className="text-[#0B1152] leading-[1.12] pb-[0.18cqw]"
                 style={{
-                  fontSize: '2.5cqw',
+                  fontSize: '2.65cqw',
                   fontFamily: "'Great Vibes', 'Cormorant Garamond', Georgia, cursive",
                 }}
               >
                 {issueDate}
               </p>
-              <div className="mx-auto my-[0.28cqw] h-[1.2px] w-[82%] bg-[#060E4E]" />
+              <div className="h-[1.25px] w-full bg-[#0B1152]" />
               <p
-                className="font-bold text-[#060E4E]"
-                style={{ fontSize: '1.05cqw', fontFamily: "'Plus Jakarta Sans', Inter, sans-serif" }}
+                className="mt-[0.38cqw] font-bold tracking-[0.02em] text-[#0B1152]"
+                style={{ fontSize: '1.08cqw', fontFamily: "'Plus Jakarta Sans', Inter, sans-serif" }}
               >
                 Date Of Issue
               </p>
             </div>
 
-            {/* Right: Authorized Signatory (blank space above line for seal & signature) */}
+            {/* Right: Authorized Signatory (clean blank space above line for seal & signature) */}
             <div className="text-center">
               <div className="h-[3.2cqw]" aria-hidden="true" />
-              <div className="mx-auto my-[0.28cqw] h-[1.2px] w-[82%] bg-[#060E4E]" />
+              <div className="h-[1.25px] w-full bg-[#0B1152]" />
               <p
-                className="font-bold text-[#060E4E]"
-                style={{ fontSize: '1.05cqw', fontFamily: "'Plus Jakarta Sans', Inter, sans-serif" }}
+                className="mt-[0.38cqw] font-bold tracking-[0.02em] text-[#0B1152]"
+                style={{ fontSize: '1.08cqw', fontFamily: "'Plus Jakarta Sans', Inter, sans-serif" }}
               >
                 Authorized Signatory
               </p>
             </div>
           </div>
 
-          {/* Subtle Contact Strip */}
+          {/* Subtle Contact Strip with clean top separator rule */}
           <div
-            className="flex flex-wrap items-center justify-center gap-x-[1.6cqw] text-[#475569]"
-            style={{ fontSize: compact ? '0.76cqw' : '0.82cqw', fontFamily: "'Inter', sans-serif" }}
+            className="flex flex-wrap items-center justify-center gap-x-[1.65cqw] border-t border-[#0B1152]/14 pt-[0.58cqw] text-[#3E476C]"
+            style={{ fontSize: compact ? '0.8cqw' : '0.86cqw', fontFamily: "'Inter', sans-serif" }}
           >
-            <span className="inline-flex items-center gap-[0.3cqw]">
-              <MapPin className="h-[0.9cqw] w-[0.9cqw] text-[#1E56A0]" /> Surandai
+            <span className="inline-flex items-center gap-[0.34cqw]">
+              <MapPin className="h-[0.94cqw] w-[0.94cqw] text-[#0B1152]" /> Surandai
             </span>
-            <span className="inline-flex items-center gap-[0.3cqw]">
-              <Mail className="h-[0.9cqw] w-[0.9cqw] text-[#1E56A0]" /> contact@pcstech.in
+            <span className="inline-flex items-center gap-[0.34cqw]">
+              <Mail className="h-[0.94cqw] w-[0.94cqw] text-[#0B1152]" /> contact@pcstech.in
             </span>
-            <span className="inline-flex items-center gap-[0.3cqw]">
-              <Globe className="h-[0.9cqw] w-[0.9cqw] text-[#1E56A0]" /> www.pcstech.in
+            <span className="inline-flex items-center gap-[0.34cqw]">
+              <Globe className="h-[0.94cqw] w-[0.94cqw] text-[#0B1152]" /> www.pcstech.in
             </span>
             {!compact && (
-              <span className="inline-flex items-center gap-[0.3cqw]">
-                <Share2 className="h-[0.9cqw] w-[0.9cqw] text-[#1E56A0]" /> /pcstechsurandai
+              <span className="inline-flex items-center gap-[0.34cqw]">
+                <Share2 className="h-[0.94cqw] w-[0.94cqw] text-[#0B1152]" /> /pcstechsurandai
               </span>
             )}
           </div>

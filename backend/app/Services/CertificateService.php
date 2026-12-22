@@ -268,7 +268,7 @@ class CertificateService
     public static function generateAndStorePdf(Certificate $certificate): string
     {
         $pdfBytes = PcsPdfCertificateRenderer::render($certificate);
-        $path = 'certificates/v11-' . $certificate->certificate_number . '.pdf';
+        $path = 'certificates/v18-' . $certificate->certificate_number . '.pdf';
         Storage::disk('local')->put($path, $pdfBytes);
         $certificate->update(['pdf_path' => $path]);
 

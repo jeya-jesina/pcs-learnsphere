@@ -229,7 +229,9 @@ export function StudentCertificatesPage() {
       >
         {viewCert && (
           <div className="space-y-4">
-            <PcsCompletionCertificate certificate={viewCert} />
+            <div className="mx-auto w-full max-w-[min(100%,calc((90vh-200px)*1.415))]">
+              <PcsCompletionCertificate certificate={viewCert} />
+            </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
               <Button size="sm" onClick={() => downloadPdf(viewCert)}>
                 <Download className="h-3.5 w-3.5" />

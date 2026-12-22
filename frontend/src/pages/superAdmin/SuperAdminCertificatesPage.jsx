@@ -1198,7 +1198,9 @@ export function SuperAdminCertificatesPage() {
       >
         {viewCert && (
           <div className="space-y-4">
-            <PcsCompletionCertificate certificate={viewCert} />
+            <div className="mx-auto w-full max-w-[min(100%,calc((90vh-215px)*1.415))]">
+              <PcsCompletionCertificate certificate={viewCert} />
+            </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] px-4 py-3 text-xs">
               <div className="space-y-0.5">
