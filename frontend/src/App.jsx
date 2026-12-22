@@ -23,6 +23,7 @@ const InstitutionsPage = lazyPage('InstitutionsPage');
 const InstitutionFormPage = lazyPage('InstitutionFormPage');
 const ClassUpdatesPage = lazyPage('ClassUpdatesPage');
 const ReallocationRequestsPage = lazyPage('ReallocationRequestsPage');
+const SuperAdminCertificatesPage = lazyPage('SuperAdminCertificatesPage');
 const PaymentsReportsPage = lazyPage('PaymentsReportsPage');
 const EmailLogsPage = lazyPage('EmailLogsPage');
 const AuditLogsPage = lazyPage('AuditLogsPage');
@@ -153,6 +154,7 @@ export default function App() {
                   <Route path="students/:userId/edit" element={<StudentFormPage />} />
                   <Route path="class-updates" element={<ClassUpdatesPage />} />
                   <Route path="reallocation-requests" element={<ReallocationRequestsPage />} />
+                  <Route path="certificates" element={<SuperAdminCertificatesPage />} />
                   <Route path="courses" element={<CourseManagementPage />} />
                   <Route path="courses/new" element={<CourseCreatePage />} />
                   <Route path="courses/:courseId" element={<CourseDetailPlayerPage />} />
