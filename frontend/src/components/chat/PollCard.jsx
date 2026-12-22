@@ -82,12 +82,13 @@ export function PollComposer({ onSubmit, onCancel, sending = false }) {
     e.preventDefault();
     const cleanedOptions = options.map((o) => o.trim()).filter(Boolean);
     if (!question.trim() || cleanedOptions.length < 2) return;
-    await onSubmit({
+    const result = await onSubmit({
       poll_question: question.trim(),
       poll_options: cleanedOptions,
       day_number: dayNumber ? Number(dayNumber) : undefined,
       topic: topic.trim() || undefined,
     });
+    if (result === false) return;
     setQuestion('');
     setDayNumber('');
     setTopic('');

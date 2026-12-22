@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, BarChart3, MessageSquare, Pin, Reply, Search, Send, Smile, Trash2, Users } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, BarChart3, MessageSquare, Pin, Reply, Search, Send, Smile, Trash2, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { PollComposer, PollMessageCard } from '../../components/chat/PollCard';
 import { Badge } from '../../components/ui/Badge';
@@ -13,6 +13,11 @@ import { PageHeader } from '../../components/ui/PageHeader';
 import { PageLoader } from '../../components/ui/Skeleton';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
+import {
+  CHAT_PII_RESTRICTION_MESSAGE,
+  containsAnyPersonalInformation,
+  isChatPiiRestrictedRole,
+} from '../../utils/chatPiiProtection';
 import { formatDate, getApiErrorMessage, getHomePathForUser, showApiErrorToast } from '../../utils/formatters';
 
 const QUICK_EMOJIS = ['👍', '👏', '💡', '🔥'];
@@ -24,6 +29,8 @@ export function CourseDiscussionsPage() {
   const [rooms, setRooms] = useState([]);
   const [activeRoom, setActiveRoom] = useState(null);
   const [messages, setMessages] = useState([]);
+  const [availableLessons, setAvailableLessons] = useState([]);
+  const [selectedLessonId, setSelectedLessonId] = useState('');
   const [participants, setParticipants] = useState({ students: [], trainers: [], courses: [], category_name: null });
   const [showMembers, setShowMembers] = useState(true);
   const [showPollComposer, setShowPollComposer] = useState(false);
@@ -36,14 +43,48 @@ export function CourseDiscussionsPage() {
   const [attachmentFile, setAttachmentFile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [piiWarning, setPiiWarning] = useState('');
   const [error, setError] = useState(null);
   const [docViewer, setDocViewer] = useState(null);
 
   const canCreatePoll = user?.role === 'trainer' || user?.role === 'super_admin';
+  const piiRestricted = isChatPiiRestrictedRole(user?.role);
+
+  const notifyPiiBlocked = (message = CHAT_PII_RESTRICTION_MESSAGE) => {
+    setPiiWarning(message);
+    toast(message, {
+      id: 'chat-pii-warning',
+      icon: '⚠️',
+      duration: 5000,
+      style: {
+        background: '#FFFBEB',
+        color: '#92400E',
+        border: '1px solid #FCD34D',
+      },
+    });
+  };
+
+  const handleMaterialCompletionNotice = (meta = {}) => {
+    if (!meta?.lessonCompleted) return;
+    const dayPrefix = meta.dayNumber ? `Day ${meta.dayNumber} lesson` : 'Missed lesson';
+    const progressSuffix = meta.progressPct !== undefined && meta.progressPct !== null && meta.progressPct !== ''
+      ? ` (${meta.progressPct}% course progress)`
+      : '';
+    toast.success(`${dayPrefix} marked Completed through Study Materials${progressSuffix}. Attendance remains unchanged.`);
+  };
 
   const openViewOnlyAttachment = async (msg) => {
     try {
       const res = await api.get(`/discussion-messages/${msg.id}/attachment`, { responseType: 'blob' });
+      const completedViaMaterials = res.headers?.['x-lesson-completed'] === '1';
+      if (completedViaMaterials) {
+        handleMaterialCompletionNotice({
+          lessonCompleted: true,
+          dayNumber: res.headers?.['x-lesson-day'] || msg.lesson?.day_number || msg.material_metadata?.day_number,
+          progressPct: res.headers?.['x-course-progress'],
+        });
+        if (activeRoom?.id) loadMessages(activeRoom.id);
+      }
       const mime = res.headers?.['content-type'] || res.data?.type || 'text/plain';
       if (mime.startsWith('text/')) {
         const textContent = await res.data.text();
@@ -54,6 +95,32 @@ export function CourseDiscussionsPage() {
       setDocViewer({ title: msg.attachment_name || 'Shared Document', mime, url, textContent: null });
     } catch (err) {
       toast.error(getApiErrorMessage(err, 'Unable to open document in view-only mode.'));
+    }
+  };
+
+  const openViewOnlyMaterialNote = async (msg) => {
+    try {
+      if (user?.role === 'student') {
+        const { data } = await api.post(`/discussion-messages/${msg.id}/view`);
+        if (data?.lesson_completed) {
+          handleMaterialCompletionNotice({
+            lessonCompleted: true,
+            dayNumber: data.day_number,
+            progressPct: data.progress_percent,
+          });
+        }
+        if (activeRoom?.id) loadMessages(activeRoom.id);
+      }
+      if (!msg.resource_url) {
+        const title = msg.lesson?.day_number
+          ? `Day ${msg.lesson.day_number} Notes — ${msg.lesson.title}`
+          : msg.material_metadata?.day_number
+          ? `Day ${msg.material_metadata.day_number} Study Notes`
+          : 'Trainer Shared Study Notes';
+        setDocViewer({ title, mime: 'text/plain', textContent: msg.body || '', url: null });
+      }
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to open study notes.'));
     }
   };
 
@@ -98,6 +165,9 @@ export function CourseDiscussionsPage() {
         },
       });
       setMessages(data.messages || []);
+      if (Array.isArray(data.available_lessons)) {
+        setAvailableLessons(data.available_lessons);
+      }
       if (data.participants) {
         setParticipants(data.participants);
       }
@@ -121,9 +191,21 @@ export function CourseDiscussionsPage() {
     return () => clearInterval(interval);
   }, [activeRoom?.id, loadMessages]);
 
+  const checkPiiBeforeSend = (values) => {
+    if (piiRestricted && containsAnyPersonalInformation(values)) {
+      notifyPiiBlocked();
+      return true;
+    }
+    return false;
+  };
+
   const handleSend = async (e) => {
-    e.preventDefault();
+    e?.preventDefault?.();
     if (!activeRoom || (!body.trim() && !attachmentFile)) return;
+    if (checkPiiBeforeSend([body, resourceUrl])) {
+      return;
+    }
+    setPiiWarning('');
     setSending(true);
     try {
       const fd = new FormData();
@@ -131,6 +213,9 @@ export function CourseDiscussionsPage() {
       fd.append('message_type', messageType);
       if (replyTo?.id) fd.append('parent_id', replyTo.id);
       if (resourceUrl) fd.append('resource_url', resourceUrl);
+      if (selectedLessonId && (attachmentFile || messageType === 'resource')) {
+        fd.append('lesson_id', selectedLessonId);
+      }
       if (attachmentFile) fd.append('attachment', attachmentFile);
       const { data } = await api.post(`/discussions/${activeRoom.id}/messages`, fd);
       if (data.schedule_updated) {
@@ -139,17 +224,40 @@ export function CourseDiscussionsPage() {
       setBody('');
       setResourceUrl('');
       setAttachmentFile(null);
+      setSelectedLessonId('');
       setReplyTo(null);
+      setPiiWarning('');
       await loadMessages(activeRoom.id);
     } catch (err) {
-      toast.error(getApiErrorMessage(err));
+      if (err?.response?.data?.code === 'PII_BLOCKED') {
+        notifyPiiBlocked(err.response.data.message || CHAT_PII_RESTRICTION_MESSAGE);
+      } else {
+        toast.error(getApiErrorMessage(err));
+      }
     } finally {
       setSending(false);
     }
   };
 
+  const handleComposerKeyDown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      if (checkPiiBeforeSend([body, resourceUrl])) {
+        e.preventDefault();
+      }
+    }
+  };
+
   const handleCreatePoll = async (pollPayload) => {
-    if (!activeRoom) return;
+    if (!activeRoom) return false;
+    const pollTexts = [
+      pollPayload?.poll_question,
+      pollPayload?.topic,
+      ...(Array.isArray(pollPayload?.poll_options) ? pollPayload.poll_options : []),
+    ];
+    if (checkPiiBeforeSend(pollTexts)) {
+      return false;
+    }
+    setPiiWarning('');
     setSending(true);
     try {
       await api.post(`/discussions/${activeRoom.id}/messages`, {
@@ -159,8 +267,14 @@ export function CourseDiscussionsPage() {
       toast.success('Poll posted to batch group chat.');
       setShowPollComposer(false);
       await loadMessages(activeRoom.id);
+      return true;
     } catch (err) {
-      toast.error(getApiErrorMessage(err));
+      if (err?.response?.data?.code === 'PII_BLOCKED') {
+        notifyPiiBlocked(err.response.data.message || CHAT_PII_RESTRICTION_MESSAGE);
+      } else {
+        toast.error(getApiErrorMessage(err));
+      }
+      return false;
     } finally {
       setSending(false);
     }
@@ -398,11 +512,24 @@ export function CourseDiscussionsPage() {
                         </div>
                       )}
 
+                      {!msg.has_attachment && msg.is_study_material && !msg.resource_url && (
+                        <div>
+                          <Button size="sm" variant="outline" onClick={() => openViewOnlyMaterialNote(msg)}>
+                            <ArrowUpRight className="h-3.5 w-3.5" /> View Study Notes
+                          </Button>
+                        </div>
+                      )}
+
                       {msg.resource_url && (
                         <a
                           href={msg.resource_url}
                           target="_blank"
                           rel="noreferrer"
+                          onClick={() => {
+                            if (msg.is_study_material && user?.role === 'student') {
+                              openViewOnlyMaterialNote(msg);
+                            }
+                          }}
                           className="inline-block text-xs font-semibold text-[#2638A8] underline"
                         >
                           {msg.resource_url}
@@ -468,11 +595,25 @@ export function CourseDiscussionsPage() {
 
             <div className="border-t border-[#EDF1FE] bg-[#F8FAFF] p-4 space-y-2.5">
               {canCreatePoll && showPollComposer ? (
-                <PollComposer
-                  onSubmit={handleCreatePoll}
-                  onCancel={() => setShowPollComposer(false)}
-                  sending={sending}
-                />
+                <div className="space-y-2.5">
+                  {piiWarning && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+                    >
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                      <span>{piiWarning}</span>
+                    </div>
+                  )}
+                  <PollComposer
+                    onSubmit={handleCreatePoll}
+                    onCancel={() => {
+                      setShowPollComposer(false);
+                      setPiiWarning('');
+                    }}
+                    sending={sending}
+                  />
+                </div>
               ) : (
                 <form onSubmit={handleSend} className="space-y-2.5">
                   {replyTo && (
@@ -481,6 +622,16 @@ export function CourseDiscussionsPage() {
                       <button type="button" onClick={() => setReplyTo(null)} className="font-bold text-rose-600 cursor-pointer">
                         Cancel
                       </button>
+                    </div>
+                  )}
+
+                  {piiWarning && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+                    >
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                      <span>{piiWarning}</span>
                     </div>
                   )}
 
@@ -497,9 +648,28 @@ export function CourseDiscussionsPage() {
                           type="url"
                           placeholder="https://..."
                           value={resourceUrl}
-                          onChange={(e) => setResourceUrl(e.target.value)}
+                          onChange={(e) => {
+                            setResourceUrl(e.target.value);
+                            if (piiWarning) setPiiWarning('');
+                          }}
+                          onKeyDown={handleComposerKeyDown}
                           className="w-56"
                         />
+                      )}
+                      {canCreatePoll && availableLessons.length > 0 && (messageType === 'resource' || attachmentFile) && (
+                        <Select
+                          value={selectedLessonId}
+                          onChange={(e) => setSelectedLessonId(e.target.value)}
+                          className="text-xs w-56"
+                          aria-label="Select matching Day and Topic lesson"
+                        >
+                          <option value="">Map to Day / Topic (Auto)</option>
+                          {availableLessons.map((lesson) => (
+                            <option key={lesson.id} value={lesson.id}>
+                              {lesson.day_number ? `Day ${lesson.day_number}: ` : ''}{lesson.title}
+                            </option>
+                          ))}
+                        </Select>
                       )}
                     </div>
                     {canCreatePoll && (
@@ -513,7 +683,11 @@ export function CourseDiscussionsPage() {
                     <Input
                       placeholder={user?.role === 'trainer' ? 'Write a message or schedule update (e.g. "Today my class is at 1 PM instead of 10 AM")...' : 'Write a message to your batch cohort...'}
                       value={body}
-                      onChange={(e) => setBody(e.target.value)}
+                      onChange={(e) => {
+                        setBody(e.target.value);
+                        if (piiWarning) setPiiWarning('');
+                      }}
+                      onKeyDown={handleComposerKeyDown}
                       className="flex-1"
                     />
                     {user?.role !== 'student' && (

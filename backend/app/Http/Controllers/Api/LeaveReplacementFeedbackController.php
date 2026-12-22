@@ -141,11 +141,25 @@ class LeaveReplacementFeedbackController extends Controller
             return response()->json(['message' => 'Note resource not found.'], 404);
         }
 
-        return response()->file(Storage::disk('local')->path($batchNote->file_path), [
+        $headers = [
             'Content-Disposition' => 'inline; filename="' . ($batchNote->file_name ?: basename($batchNote->file_path)) . '"',
             'Cache-Control' => 'private, no-store, max-age=0',
             'X-Content-Type-Options' => 'nosniff',
-        ]);
+        ];
+
+        if ($user->isStudent()) {
+            $completion = \App\Services\StudyMaterialCompletionService::recordBatchNoteViewAndMaybeComplete($user, $batchNote);
+            $headers['X-Lesson-Completed'] = ! empty($completion['lesson_completed']) ? '1' : '0';
+            if (! empty($completion['lesson_id'])) {
+                $headers['X-Lesson-Id'] = (string) $completion['lesson_id'];
+            }
+            if (isset($completion['progress_percent'])) {
+                $headers['X-Course-Progress'] = (string) $completion['progress_percent'];
+            }
+            $headers['Access-Control-Expose-Headers'] = 'X-Lesson-Completed, X-Lesson-Id, X-Course-Progress';
+        }
+
+        return response()->file(Storage::disk('local')->path($batchNote->file_path), $headers);
     }
 
     // --- Student Leave Requests ---

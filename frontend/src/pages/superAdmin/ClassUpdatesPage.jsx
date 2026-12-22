@@ -121,13 +121,14 @@ export function ClassUpdatesPage() {
       <PageHeader
         breadcrumbs={[{ label: 'Dashboard', to: '/super-admin/dashboard' }, { label: 'Trainer Class Updates' }]}
         title="Trainer Daily Class Completion Updates"
-        subtitle="Review post-class reports from Trainers and confirm session completion to update lesson progress and unlock the next lesson."
+        subtitle="Monitor post-class updates submitted by Trainers. Lesson progress updates automatically for present students upon submission; absent students remain pending until they view trainer-shared notes."
         actions={
           <div className="w-56">
             <Select value={filter} onChange={(e) => setFilter(e.target.value)}>
               <option value="">All Reports</option>
-              <option value="submitted">Awaiting Confirmation</option>
+              <option value="processed">Processed (Auto)</option>
               <option value="confirmed">Confirmed</option>
+              <option value="submitted">Legacy Pending</option>
               <option value="revision_requested">Revision Requested</option>
             </Select>
           </div>
@@ -172,7 +173,7 @@ export function ClassUpdatesPage() {
           title={updates.length === 0 ? 'No class completion updates yet' : 'No matching class updates'}
           description={
             updates.length === 0
-              ? 'Trainer reports submitted after weekend classes appear here for authorization.'
+              ? 'Trainer class updates are automatically processed upon submission and appear here for monitoring and review.'
               : 'Try adjusting your search or filter criteria.'
           }
         />
@@ -206,15 +207,22 @@ export function ClassUpdatesPage() {
                   {upd.tasks_assigned && <p><strong>Tasks Assigned:</strong> {upd.tasks_assigned}</p>}
                   {upd.student_participation && <p className="mt-1"><strong>Student Participation:</strong> {upd.student_participation}</p>}
                   {upd.additional_remarks && <p className="mt-1"><strong>Remarks:</strong> {upd.additional_remarks}</p>}
-                  {upd.confirmer && <p className="mt-1 text-emerald-700 font-semibold">Confirmed by {upd.confirmer.name} on {formatDate(upd.confirmed_at, true)}</p>}
+                  {upd.confirmer ? (
+                    <p className="mt-1 text-emerald-700 font-semibold">Confirmed by {upd.confirmer.name} on {formatDate(upd.confirmed_at, true)}</p>
+                  ) : upd.review_status === 'processed' ? (
+                    <p className="mt-1 text-emerald-700 font-semibold">Automatically processed{upd.confirmed_at ? ` on ${formatDate(upd.confirmed_at, true)}` : ''} · Present students completed; absent students pending notes view</p>
+                  ) : null}
+                  {upd.review_notes && <p className="mt-1 text-amber-700"><strong>Revision Note:</strong> {upd.review_notes}</p>}
                 </div>
               </div>
 
-              {upd.review_status !== 'confirmed' && (
-                <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2">
+                {upd.review_status === 'submitted' && (
                   <Button size="sm" loading={saving} onClick={() => handleConfirmDirect(upd)}>
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Confirm Completion & Update Lesson Progress
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Process Legacy Report
                   </Button>
+                )}
+                {upd.review_status !== 'revision_requested' && (
                   <Button
                     size="sm"
                     variant="outline"
@@ -226,8 +234,8 @@ export function ClassUpdatesPage() {
                   >
                     <RotateCcw className="h-3.5 w-3.5" /> Request Revision
                   </Button>
-                </div>
-              )}
+                )}
+              </div>
             </Card>
           ))}
         </div>

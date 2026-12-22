@@ -234,6 +234,10 @@ class CourseController extends Controller
                     'is_preview' => $lesson->is_preview,
                     'is_mandatory' => $lesson->is_mandatory,
                     'is_completed' => $isCompleted,
+                    'completion_source' => $isCompleted ? ($prog?->completion_source ?: 'class_session') : null,
+                    'completion_source_label' => ($isCompleted && $prog?->completion_source === 'study_materials')
+                        ? 'Completed through Study Materials'
+                        : null,
                     'lesson_status' => $lessonStatus,
                     'progress_status' => $lessonStatus,
                     'completed_topics' => $canViewLesson ? ($prog?->completed_topics ?? []) : [],
@@ -584,6 +588,10 @@ class CourseController extends Controller
                     'is_preview' => $lesson->is_preview,
                     'is_mandatory' => $lesson->is_mandatory,
                     'is_completed' => $isCompleted,
+                    'completion_source' => $isCompleted ? ($progress?->completion_source ?: 'class_session') : null,
+                    'completion_source_label' => ($isCompleted && $progress?->completion_source === 'study_materials')
+                        ? 'Completed through Study Materials'
+                        : null,
                     'lesson_status' => $lessonStatus,
                     'progress_status' => $lessonStatus,
                     'completed_topics' => $canViewLesson ? ($progress?->completed_topics ?? []) : [],

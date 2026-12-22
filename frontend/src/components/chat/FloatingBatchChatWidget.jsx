@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
+  AlertTriangle,
   ArrowUpRight,
   BarChart3,
   ChevronLeft,
@@ -25,6 +26,11 @@ import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
+import {
+  CHAT_PII_RESTRICTION_MESSAGE,
+  containsAnyPersonalInformation,
+  isChatPiiRestrictedRole,
+} from '../../utils/chatPiiProtection';
 import { formatDate, getApiErrorMessage, requiresPasswordSetup } from '../../utils/formatters';
 
 const QUICK_EMOJIS = ['👍', '👏', '💡', '🔥'];
@@ -115,6 +121,8 @@ export function FloatingBatchChatWidget() {
   const [roomSearch, setRoomSearch] = useState('');
   const [activeRoom, setActiveRoom] = useState(null);
   const [messages, setMessages] = useState([]);
+  const [availableLessons, setAvailableLessons] = useState([]);
+  const [selectedLessonId, setSelectedLessonId] = useState('');
   const [participants, setParticipants] = useState({ students: [], trainers: [], courses: [], category_name: null });
   const [loadingRooms, setLoadingRooms] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -131,7 +139,23 @@ export function FloatingBatchChatWidget() {
   const [resourceUrl, setResourceUrl] = useState('');
   const [attachmentFile, setAttachmentFile] = useState(null);
   const [sending, setSending] = useState(false);
+  const [piiWarning, setPiiWarning] = useState('');
   const [docViewer, setDocViewer] = useState(null);
+  const piiRestricted = isChatPiiRestrictedRole(user?.role);
+
+  const notifyPiiBlocked = (message = CHAT_PII_RESTRICTION_MESSAGE) => {
+    setPiiWarning(message);
+    toast(message, {
+      id: 'chat-pii-warning',
+      icon: '⚠️',
+      duration: 5000,
+      style: {
+        background: '#FFFBEB',
+        color: '#92400E',
+        border: '1px solid #FCD34D',
+      },
+    });
+  };
 
   const totalUnread = useMemo(
     () => rooms.reduce((sum, room) => sum + (Number(room.unread_count) || 0), 0),
@@ -208,6 +232,9 @@ export function FloatingBatchChatWidget() {
       });
       if (!mountedRef.current) return;
       setMessages(data.messages || []);
+      if (Array.isArray(data.available_lessons)) {
+        setAvailableLessons(data.available_lessons);
+      }
       if (data.participants) {
         setParticipants(data.participants);
       }
@@ -293,6 +320,7 @@ export function FloatingBatchChatWidget() {
     setShowMembers(false);
     setShowSearch(false);
     setShowPollComposer(false);
+    setPiiWarning('');
     setSearch('');
     setTypeFilter('');
     setReplyTo(null);
@@ -301,9 +329,27 @@ export function FloatingBatchChatWidget() {
     setActiveRoom(room);
   };
 
+  const handleMaterialCompletionNotice = (meta = {}) => {
+    if (!meta?.lessonCompleted) return;
+    const dayPrefix = meta.dayNumber ? `Day ${meta.dayNumber} lesson` : 'Missed lesson';
+    const progressSuffix = meta.progressPct !== undefined && meta.progressPct !== null && meta.progressPct !== ''
+      ? ` (${meta.progressPct}% course progress)`
+      : '';
+    toast.success(`${dayPrefix} marked Completed through Study Materials${progressSuffix}. Attendance remains unchanged.`);
+  };
+
   const openViewOnlyAttachment = async (msg) => {
     try {
       const res = await api.get(`/discussion-messages/${msg.id}/attachment`, { responseType: 'blob' });
+      const completedViaMaterials = res.headers?.['x-lesson-completed'] === '1';
+      if (completedViaMaterials) {
+        handleMaterialCompletionNotice({
+          lessonCompleted: true,
+          dayNumber: res.headers?.['x-lesson-day'] || msg.lesson?.day_number || msg.material_metadata?.day_number,
+          progressPct: res.headers?.['x-course-progress'],
+        });
+        if (activeRoom?.id) loadMessages(activeRoom.id);
+      }
       const mime = res.headers?.['content-type'] || res.data?.type || 'text/plain';
       if (mime.startsWith('text/')) {
         const textContent = await res.data.text();
@@ -317,9 +363,47 @@ export function FloatingBatchChatWidget() {
     }
   };
 
+  const openViewOnlyMaterialNote = async (msg) => {
+    try {
+      if (user?.role === 'student') {
+        const { data } = await api.post(`/discussion-messages/${msg.id}/view`);
+        if (data?.lesson_completed) {
+          handleMaterialCompletionNotice({
+            lessonCompleted: true,
+            dayNumber: data.day_number,
+            progressPct: data.progress_percent,
+          });
+        }
+        if (activeRoom?.id) loadMessages(activeRoom.id);
+      }
+      if (!msg.resource_url) {
+        const title = msg.lesson?.day_number
+          ? `Day ${msg.lesson.day_number} Notes — ${msg.lesson.title}`
+          : msg.material_metadata?.day_number
+          ? `Day ${msg.material_metadata.day_number} Study Notes`
+          : 'Trainer Shared Study Notes';
+        setDocViewer({ title, mime: 'text/plain', textContent: msg.body || '', url: null });
+      }
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to open study notes.'));
+    }
+  };
+
+  const checkPiiBeforeSend = (values) => {
+    if (piiRestricted && containsAnyPersonalInformation(values)) {
+      notifyPiiBlocked();
+      return true;
+    }
+    return false;
+  };
+
   const handleSend = async (e) => {
-    e.preventDefault();
+    e?.preventDefault?.();
     if (!activeRoom || (!body.trim() && !attachmentFile)) return;
+    if (checkPiiBeforeSend([body, resourceUrl])) {
+      return;
+    }
+    setPiiWarning('');
     setSending(true);
     try {
       const fd = new FormData();
@@ -327,6 +411,9 @@ export function FloatingBatchChatWidget() {
       fd.append('message_type', messageType);
       if (replyTo?.id) fd.append('parent_id', replyTo.id);
       if (resourceUrl) fd.append('resource_url', resourceUrl);
+      if (selectedLessonId && (attachmentFile || messageType === 'resource')) {
+        fd.append('lesson_id', selectedLessonId);
+      }
       if (attachmentFile) fd.append('attachment', attachmentFile);
       const { data } = await api.post(`/discussions/${activeRoom.id}/messages`, fd);
       if (data.schedule_updated) {
@@ -335,19 +422,42 @@ export function FloatingBatchChatWidget() {
       setBody('');
       setResourceUrl('');
       setAttachmentFile(null);
+      setSelectedLessonId('');
       if (fileInputRef.current) fileInputRef.current.value = '';
       setReplyTo(null);
+      setPiiWarning('');
       shouldScrollBottomRef.current = true;
       await loadMessages(activeRoom.id);
     } catch (err) {
-      toast.error(getApiErrorMessage(err));
+      if (err?.response?.data?.code === 'PII_BLOCKED') {
+        notifyPiiBlocked(err.response.data.message || CHAT_PII_RESTRICTION_MESSAGE);
+      } else {
+        toast.error(getApiErrorMessage(err));
+      }
     } finally {
       setSending(false);
     }
   };
 
+  const handleComposerKeyDown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      if (checkPiiBeforeSend([body, resourceUrl])) {
+        e.preventDefault();
+      }
+    }
+  };
+
   const handleCreatePoll = async (pollPayload) => {
-    if (!activeRoom) return;
+    if (!activeRoom) return false;
+    const pollTexts = [
+      pollPayload?.poll_question,
+      pollPayload?.topic,
+      ...(Array.isArray(pollPayload?.poll_options) ? pollPayload.poll_options : []),
+    ];
+    if (checkPiiBeforeSend(pollTexts)) {
+      return false;
+    }
+    setPiiWarning('');
     setSending(true);
     try {
       await api.post(`/discussions/${activeRoom.id}/messages`, {
@@ -358,8 +468,14 @@ export function FloatingBatchChatWidget() {
       setShowPollComposer(false);
       shouldScrollBottomRef.current = true;
       await loadMessages(activeRoom.id);
+      return true;
     } catch (err) {
-      toast.error(getApiErrorMessage(err));
+      if (err?.response?.data?.code === 'PII_BLOCKED') {
+        notifyPiiBlocked(err.response.data.message || CHAT_PII_RESTRICTION_MESSAGE);
+      } else {
+        toast.error(getApiErrorMessage(err));
+      }
+      return false;
     } finally {
       setSending(false);
     }
@@ -820,12 +936,32 @@ export function FloatingBatchChatWidget() {
                               </button>
                             )}
 
+                            {!msg.has_attachment && msg.is_study_material && !msg.resource_url && (
+                              <button
+                                type="button"
+                                onClick={() => openViewOnlyMaterialNote(msg)}
+                                className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[10.5px] font-semibold cursor-pointer transition ${
+                                  useDarkText
+                                    ? 'border border-[#D8E1FB] bg-[#F8FAFF] text-[#2638A8] hover:bg-[#EEF2FF]'
+                                    : 'bg-white/15 text-white hover:bg-white/25'
+                                }`}
+                              >
+                                <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+                                <span>View Study Notes</span>
+                              </button>
+                            )}
+
                             {/* Resource URL */}
                             {msg.resource_url && (
                               <a
                                 href={msg.resource_url}
                                 target="_blank"
                                 rel="noreferrer"
+                                onClick={() => {
+                                  if (msg.is_study_material && user?.role === 'student') {
+                                    openViewOnlyMaterialNote(msg);
+                                  }
+                                }}
                                 className={`block break-all text-[11px] font-semibold underline ${
                                   useDarkText ? 'text-[#2638A8]' : 'text-blue-200'
                                 }`}
@@ -922,11 +1058,25 @@ export function FloatingBatchChatWidget() {
                 {/* Neat Aligned Composer */}
                 <div className="shrink-0 border-t border-[#E6EBFA] bg-white px-3.5 py-3 max-h-[270px] overflow-y-auto">
                   {canCreatePoll && showPollComposer ? (
-                    <PollComposer
-                      onSubmit={handleCreatePoll}
-                      onCancel={() => setShowPollComposer(false)}
-                      sending={sending}
-                    />
+                    <div className="space-y-2">
+                      {piiWarning && (
+                        <div
+                          role="alert"
+                          className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] leading-snug text-amber-900"
+                        >
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                          <span>{piiWarning}</span>
+                        </div>
+                      )}
+                      <PollComposer
+                        onSubmit={handleCreatePoll}
+                        onCancel={() => {
+                          setShowPollComposer(false);
+                          setPiiWarning('');
+                        }}
+                        sending={sending}
+                      />
+                    </div>
                   ) : (
                     <form onSubmit={handleSend} className="space-y-2">
                       {replyTo && (
@@ -942,6 +1092,16 @@ export function FloatingBatchChatWidget() {
                           >
                             <X className="h-3 w-3" />
                           </button>
+                        </div>
+                      )}
+
+                      {piiWarning && (
+                        <div
+                          role="alert"
+                          className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] leading-snug text-amber-900"
+                        >
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                          <span>{piiWarning}</span>
                         </div>
                       )}
 
@@ -1020,9 +1180,29 @@ export function FloatingBatchChatWidget() {
                           type="url"
                           placeholder="Paste resource link (https://...)"
                           value={resourceUrl}
-                          onChange={(e) => setResourceUrl(e.target.value)}
+                          onChange={(e) => {
+                            setResourceUrl(e.target.value);
+                            if (piiWarning) setPiiWarning('');
+                          }}
+                          onKeyDown={handleComposerKeyDown}
                           className="h-8.5 w-full rounded-xl border border-[#DCE4FA] bg-[#F7F9FE] px-3 text-[11px] text-[#171A35] outline-none transition focus:border-[#2638A8] focus:bg-white"
                         />
+                      )}
+
+                      {canCreatePoll && availableLessons.length > 0 && (messageType === 'resource' || attachmentFile) && (
+                        <select
+                          value={selectedLessonId}
+                          onChange={(e) => setSelectedLessonId(e.target.value)}
+                          aria-label="Select matching Day and Topic lesson"
+                          className="h-8 w-full rounded-xl border border-[#DCE4FA] bg-[#F7F9FE] px-2.5 text-[11px] font-medium text-[#171A35] outline-none transition focus:border-[#2638A8] focus:bg-white"
+                        >
+                          <option value="">Map to Day / Topic (Auto)</option>
+                          {availableLessons.map((lesson) => (
+                            <option key={lesson.id} value={lesson.id}>
+                              {lesson.day_number ? `Day ${lesson.day_number}: ` : ''}{lesson.title}
+                            </option>
+                          ))}
+                        </select>
                       )}
 
                       <div className="flex items-center gap-2 rounded-2xl border border-[#DCE4FA] bg-[#F7F9FE] py-1.5 pl-3.5 pr-1.5 transition focus-within:border-[#2638A8] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#2638A8]/12">
@@ -1034,7 +1214,11 @@ export function FloatingBatchChatWidget() {
                               : 'Ask or send a message...'
                           }
                           value={body}
-                          onChange={(e) => setBody(e.target.value)}
+                          onChange={(e) => {
+                            setBody(e.target.value);
+                            if (piiWarning) setPiiWarning('');
+                          }}
+                          onKeyDown={handleComposerKeyDown}
                           className="min-w-0 flex-1 bg-transparent text-xs text-[#171A35] placeholder:text-slate-400 outline-none"
                         />
                         <button

@@ -8,13 +8,18 @@ use App\Models\BatchNote;
 use App\Models\Course;
 use App\Models\CourseDiscussion;
 use App\Models\DiscussionMessage;
+use App\Models\DiscussionMaterialView;
 use App\Models\DiscussionPollVote;
 use App\Models\DiscussionRead;
 use App\Models\Enrollment;
+use App\Models\Lesson;
 use App\Services\ChatbotScheduleAnalyzerService;
+use App\Services\ChatPiiProtectionService;
+use App\Services\StudyMaterialCompletionService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -110,6 +115,7 @@ class DiscussionController extends Controller
             'parent.user:id,name',
             'lesson:id,title,day_number',
             'pollVotes.user:id,name,user_code',
+            'materialViews' => fn ($q) => $q->where('user_id', $user->id),
         ])
             ->where('discussion_id', $discussion->id)
             ->when($type, fn ($q) => $q->where('message_type', $type))
@@ -128,10 +134,25 @@ class DiscussionController extends Controller
 
         $participants = $this->batchParticipants($discussion, $user);
 
+        $availableLessons = [];
+        if ($user->isTrainer() || $user->isSuperAdmin()) {
+            $scopedCourseIds = StudyMaterialCompletionService::scopedCourseIds($discussion->course_id, $discussion->batch_id);
+            if ($scopedCourseIds->isNotEmpty()) {
+                $availableLessons = Lesson::whereIn('course_id', $scopedCourseIds->all())
+                    ->orderByRaw('COALESCE(day_number, sort_order, id) ASC')
+                    ->orderBy('sort_order')
+                    ->orderBy('id')
+                    ->get(['id', 'course_id', 'title', 'day_number'])
+                    ->values()
+                    ->all();
+            }
+        }
+
         return response()->json([
             'discussion' => $discussion->load(['course:id,title,category_id', 'course.category:id,name', 'batch:id,name,batch_code']),
             'participants' => $participants,
             'messages' => $messages,
+            'available_lessons' => $availableLessons,
         ]);
     }
 
@@ -151,6 +172,7 @@ class DiscussionController extends Controller
             'message_type' => ['sometimes', Rule::in(['message', 'announcement', 'doubt', 'resource', 'poll'])],
             'parent_id' => ['nullable', 'integer', 'exists:discussion_messages,id'],
             'lesson_id' => ['nullable', 'integer', 'exists:lessons,id'],
+            'live_class_id' => ['nullable', 'integer', 'exists:live_classes,id'],
             'assignment_id' => ['nullable', 'integer', 'exists:assignments,id'],
             'resource_url' => ['nullable', 'url', 'max:500'],
             'attachment' => ['nullable', 'file', 'mimes:pdf,doc,docx,ppt,pptx,txt,png,jpg,jpeg,zip,py,js,php', 'max:15360'],
@@ -167,6 +189,36 @@ class DiscussionController extends Controller
                 return response()->json(['message' => 'Only Trainers or Super Admin can create polls in the batch chat.'], 403);
             }
             $type = 'message';
+        }
+
+        // Strict server-side PII protection for Students and Trainers before saving,
+        // storing attachments, triggering the schedule chatbot, or sending notifications.
+        if (ChatPiiProtectionService::isRestrictedForUser($user)) {
+            $textsToInspect = [
+                $data['body'] ?? null,
+                $data['resource_url'] ?? null,
+                $data['poll_question'] ?? null,
+                $data['topic'] ?? null,
+            ];
+            if (! empty($data['poll_options']) && is_array($data['poll_options'])) {
+                foreach ($data['poll_options'] as $option) {
+                    $textsToInspect[] = is_string($option) ? $option : null;
+                }
+            }
+
+            if (ChatPiiProtectionService::containsAnyPii($textsToInspect)) {
+                Log::info('Chat PII restriction blocked a message.', [
+                    'context' => 'discussion_send',
+                    'user_id' => $user->id,
+                    'role' => $user->role?->name,
+                    'discussion_id' => $discussion->id,
+                ]);
+
+                return response()->json([
+                    'message' => ChatPiiProtectionService::RESTRICTION_MESSAGE,
+                    'code' => ChatPiiProtectionService::ERROR_CODE,
+                ], 422);
+            }
         }
 
         $pollData = null;
@@ -197,20 +249,54 @@ class DiscussionController extends Controller
             $attachmentName = $file->getClientOriginalName();
         }
 
+        $messageBody = $type === 'poll'
+            ? $pollData['question']
+            : trim((string) ($data['body'] ?? ($attachmentName ? "Shared resource: {$attachmentName}" : '')));
+
+        $resolvedLessonId = ! empty($data['lesson_id']) ? (int) $data['lesson_id'] : null;
+        $resolvedLiveClassId = ! empty($data['live_class_id']) ? (int) $data['live_class_id'] : null;
+        $materialMetadata = null;
+
+        $isMaterialMessage = $type !== 'poll'
+            && ($user->isTrainer() || $user->isSuperAdmin())
+            && ($attachmentPath !== null || ! empty($data['resource_url']) || $type === 'resource');
+
+        if ($isMaterialMessage) {
+            $resolvedMaterial = StudyMaterialCompletionService::resolveLessonForSharedMaterial(
+                $discussion,
+                $discussion->batch_id,
+                $discussion->course_id,
+                $resolvedLessonId,
+                $resolvedLiveClassId,
+                ! empty($data['day_number']) ? (int) $data['day_number'] : null,
+                ! empty($data['topic']) ? trim((string) $data['topic']) : null,
+                $messageBody,
+                $attachmentName
+            );
+
+            $resolvedLessonId = $resolvedMaterial['lesson']?->id;
+            $resolvedLiveClassId = $resolvedMaterial['live_class_id'];
+            $materialMetadata = [
+                'day_number' => $resolvedMaterial['day_number'],
+                'topic' => $resolvedMaterial['topic'],
+                'matched_by' => $resolvedMaterial['matched_by'],
+            ];
+        }
+
         $message = DiscussionMessage::create([
             'discussion_id' => $discussion->id,
             'user_id' => $user->id,
             'parent_id' => $data['parent_id'] ?? null,
-            'lesson_id' => $data['lesson_id'] ?? null,
+            'lesson_id' => $resolvedLessonId,
+            'live_class_id' => $resolvedLiveClassId,
             'assignment_id' => $data['assignment_id'] ?? null,
             'message_type' => $type,
-            'body' => $type === 'poll'
-                ? $pollData['question']
-                : trim((string) ($data['body'] ?? ($attachmentName ? "Shared resource: {$attachmentName}" : ''))),
+            'body' => $messageBody,
             'resource_url' => $data['resource_url'] ?? null,
             'attachment_path' => $attachmentPath,
             'attachment_name' => $attachmentName,
             'poll_data' => $pollData,
+            'material_metadata' => $materialMetadata,
             'reactions' => [],
         ]);
 
@@ -339,20 +425,69 @@ class DiscussionController extends Controller
             return response()->json(['message' => 'File not found.'], 404);
         }
 
-        return response()->file(Storage::disk('local')->path($message->attachment_path), [
+        $headers = [
             'Content-Disposition' => 'inline; filename="' . ($message->attachment_name ?: basename($message->attachment_path)) . '"',
             'Cache-Control' => 'private, no-store, max-age=0',
-        ]);
+            'X-Content-Type-Options' => 'nosniff',
+        ];
+
+        if ($user->isStudent()) {
+            $completion = StudyMaterialCompletionService::recordViewAndMaybeComplete($user, $message);
+            $headers['X-Lesson-Completed'] = ! empty($completion['lesson_completed']) ? '1' : '0';
+            if (! empty($completion['lesson_id'])) {
+                $headers['X-Lesson-Id'] = (string) $completion['lesson_id'];
+            }
+            if (! empty($completion['day_number'])) {
+                $headers['X-Lesson-Day'] = (string) $completion['day_number'];
+            }
+            if (isset($completion['progress_percent'])) {
+                $headers['X-Course-Progress'] = (string) $completion['progress_percent'];
+            }
+            if (! empty($completion['completion_source'])) {
+                $headers['X-Completion-Source'] = (string) $completion['completion_source'];
+            }
+            $headers['Access-Control-Expose-Headers'] = 'X-Lesson-Completed, X-Lesson-Id, X-Lesson-Day, X-Course-Progress, X-Completion-Source';
+        }
+
+        return response()->file(Storage::disk('local')->path($message->attachment_path), $headers);
+    }
+
+    public function recordMaterialView(Request $request, DiscussionMessage $message): JsonResponse
+    {
+        $user = $request->user()->load('role');
+        if (! $this->canAccessDiscussion($user, $message->discussion)) {
+            return response()->json(['message' => 'Forbidden.'], 403);
+        }
+
+        $result = StudyMaterialCompletionService::recordViewAndMaybeComplete($user, $message);
+
+        return response()->json($result);
     }
 
     public function editMessage(Request $request, DiscussionMessage $message): JsonResponse
     {
-        $user = $request->user();
+        $user = $request->user()->load('role');
         if ((int) $message->user_id !== (int) $user->id) {
             return response()->json(['message' => 'You can only edit your own messages.'], 403);
         }
 
         $data = $request->validate(['body' => ['required', 'string', 'max:4000']]);
+
+        if (ChatPiiProtectionService::isRestrictedForUser($user) && ChatPiiProtectionService::containsPersonalInformation($data['body'])) {
+            Log::info('Chat PII restriction blocked a message edit.', [
+                'context' => 'discussion_edit',
+                'user_id' => $user->id,
+                'role' => $user->role?->name,
+                'discussion_id' => $message->discussion_id,
+                'message_id' => $message->id,
+            ]);
+
+            return response()->json([
+                'message' => ChatPiiProtectionService::RESTRICTION_MESSAGE,
+                'code' => ChatPiiProtectionService::ERROR_CODE,
+            ], 422);
+        }
+
         $message->update(['body' => $data['body'], 'edited_at' => now()]);
 
         return response()->json(['message' => $message->fresh(['user:id,user_code,name,role_id,company_id', 'user.role:id,name,display_name', 'user.company:id,company_name'])]);
@@ -440,6 +575,15 @@ class DiscussionController extends Controller
         $arr['attachment_url'] = $msg->attachment_path ? url('/api/discussion-messages/' . $msg->id . '/attachment') : null;
         $arr['is_bot'] = (bool) $msg->is_bot;
         $arr['sender_display_name'] = $msg->is_bot ? 'PCS Schedule Assistant' : $msg->user?->name;
+        $arr['is_study_material'] = StudyMaterialCompletionService::isTrainerOrAdminSharedMaterial($msg);
+        $myView = null;
+        if ($viewer->isStudent()) {
+            $myView = $msg->relationLoaded('materialViews')
+                ? $msg->materialViews->firstWhere('user_id', $viewer->id)
+                : DiscussionMaterialView::where('message_id', $msg->id)->where('user_id', $viewer->id)->first();
+        }
+        $arr['my_material_viewed'] = $myView !== null;
+        unset($arr['material_views']);
 
         if ($msg->poll_data && is_array($msg->poll_data)) {
             $votes = $msg->relationLoaded('pollVotes') ? $msg->pollVotes : $msg->pollVotes()->with('user:id,name,user_code')->get();

@@ -99,6 +99,9 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::post('/reallocation-requests/{reallocationRequest}/resolve', [LeaveReplacementFeedbackController::class, 'resolveReallocationRequest']);
             Route::get('/reports', [SuperAdminController::class, 'reports']);
             Route::get('/reports/export', [SuperAdminController::class, 'exportReportCsv']);
+            Route::get('/reports/attendance', [SuperAdminController::class, 'attendanceReport']);
+            Route::get('/reports/attendance/students/{student}', [SuperAdminController::class, 'studentAttendanceHistory']);
+            Route::get('/reports/attendance/batches/{batch}', [SuperAdminController::class, 'batchAttendanceMatrix']);
             Route::get('/email-logs', [SuperAdminController::class, 'emailLogs']);
             Route::post('/email-logs/{emailLog}/resend', [SuperAdminController::class, 'resendEmailLog']);
             Route::get('/audit-logs', [SuperAdminController::class, 'auditLogs']);
@@ -263,6 +266,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/discussions/{discussion}/messages', [DiscussionController::class, 'messages']);
         Route::post('/discussions/{discussion}/messages', [DiscussionController::class, 'sendMessage']);
         Route::get('/discussion-messages/{message}/attachment', [DiscussionController::class, 'attachmentView']);
+        Route::post('/discussion-messages/{message}/view', [DiscussionController::class, 'recordMaterialView']);
         Route::post('/discussion-messages/{message}/vote', [DiscussionController::class, 'votePoll']);
         Route::patch('/discussion-messages/{message}', [DiscussionController::class, 'editMessage']);
         Route::delete('/discussion-messages/{message}', [DiscussionController::class, 'deleteMessage']);

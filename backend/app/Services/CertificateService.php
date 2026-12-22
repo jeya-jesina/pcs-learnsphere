@@ -144,7 +144,7 @@ class CertificateService
 
             // Calculate actual Ending Date from verified completed sessions / confirmed class updates (never arbitrary +30 days)
             $lastConfirmedUpdateDate = $batch
-                ? ClassCompletionUpdate::where('batch_id', $batch->id)->where('review_status', 'confirmed')->max('class_date')
+                ? ClassCompletionUpdate::where('batch_id', $batch->id)->whereIn('review_status', ['confirmed', 'processed'])->max('class_date')
                 : null;
             $lastCompletedClassAt = $batch
                 ? LiveClass::where('batch_id', $batch->id)->where('status', 'completed')->max('scheduled_at')

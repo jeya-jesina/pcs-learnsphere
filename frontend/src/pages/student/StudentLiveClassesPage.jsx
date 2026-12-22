@@ -41,6 +41,15 @@ export function StudentLiveClassesPage() {
   const openViewOnlyNote = async (note) => {
     try {
       const res = await api.get(`/batch-notes/${note.id}/view`, { responseType: 'blob' });
+      const completedViaMaterials = res.headers?.['x-lesson-completed'] === '1';
+      const progressPct = res.headers?.['x-course-progress'];
+      if (completedViaMaterials) {
+        toast.success(
+          progressPct !== undefined
+            ? `Lesson marked Completed through Study Materials (${progressPct}% course progress). Attendance remains unchanged.`
+            : 'Lesson marked Completed through Study Materials. Attendance remains unchanged.'
+        );
+      }
       const mime = res.headers?.['content-type'] || note.file_mime || 'application/pdf';
       if (mime.startsWith('text/')) {
         const textContent = await res.data.text();

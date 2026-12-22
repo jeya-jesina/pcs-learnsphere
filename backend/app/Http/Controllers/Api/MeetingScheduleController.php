@@ -9,11 +9,13 @@ use App\Models\LiveClass;
 use App\Models\MeetingLinkJob;
 use App\Models\ScheduleChangeLog;
 use App\Services\ChatbotScheduleAnalyzerService;
+use App\Services\ChatPiiProtectionService;
 use App\Services\MeetingScheduleService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 
 class MeetingScheduleController extends Controller
@@ -286,6 +288,26 @@ class MeetingScheduleController extends Controller
             'batch_id' => ['nullable', 'integer', 'exists:batches,id'],
             'discussion_id' => ['nullable', 'integer', 'exists:course_discussions,id'],
         ]);
+
+        if (ChatPiiProtectionService::isRestrictedForUser($user) && ChatPiiProtectionService::containsPersonalInformation($data['message'])) {
+            Log::info('Chat PII restriction blocked a chatbot message.', [
+                'context' => 'chatbot_schedule',
+                'user_id' => $user->id,
+                'role' => $user->role?->name,
+                'batch_id' => $data['batch_id'] ?? null,
+                'discussion_id' => $data['discussion_id'] ?? null,
+            ]);
+
+            return response()->json([
+                'handled' => true,
+                'schedule_updated' => false,
+                'needs_clarification' => false,
+                'status_code' => 422,
+                'code' => ChatPiiProtectionService::ERROR_CODE,
+                'message' => ChatPiiProtectionService::RESTRICTION_MESSAGE,
+                'reply' => ChatPiiProtectionService::RESTRICTION_MESSAGE,
+            ], 422);
+        }
 
         $batch = ! empty($data['batch_id']) ? Batch::find($data['batch_id']) : null;
         $discussion = ! empty($data['discussion_id']) ? CourseDiscussion::find($data['discussion_id']) : null;

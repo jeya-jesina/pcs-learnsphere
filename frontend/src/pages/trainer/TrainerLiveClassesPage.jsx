@@ -372,9 +372,9 @@ export function TrainerLiveClassesPage() {
                 )}
 
                 <div className="flex flex-wrap items-center gap-2 border-t border-[#EDF1FE] pt-3">
-                  {!['cancelled', 'holiday', 'completed'].includes(cls.status) && (
+                  {(!['cancelled', 'holiday', 'completed'].includes(cls.status) || updateRec?.review_status === 'revision_requested') && (
                     <>
-                      {canJoin ? (
+                      {!['cancelled', 'holiday', 'completed'].includes(cls.status) && (canJoin ? (
                         <Button size="sm" onClick={() => handleJoinAsTrainer(cls)}>
                           <ExternalLink className="h-3.5 w-3.5" /> Start / Join Class
                         </Button>
@@ -383,11 +383,15 @@ export function TrainerLiveClassesPage() {
                           {['scheduled', 'upcoming'].includes(access.state) ? <Clock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
                           {['scheduled', 'upcoming'].includes(access.state) ? 'Scheduled (Locked)' : isExpiredOrDone ? 'Link Inactive' : 'Link Locked'}
                         </Button>
-                      )}
-                      {canComplete ? (
+                      ))}
+                      {canComplete || updateRec?.review_status === 'revision_requested' ? (
                         <Button size="sm" variant="secondary" onClick={() => openCompleteWorkflow(cls)}>
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          {updateRec ? 'Update Class Report & Attendance' : 'Complete Class & Upload Docs'}
+                          {updateRec?.review_status === 'revision_requested'
+                            ? 'Resubmit Revised Report'
+                            : updateRec
+                            ? 'Update Class Report & Attendance'
+                            : 'Complete Class & Upload Docs'}
                         </Button>
                       ) : hasStarted ? (
                         <Button size="sm" variant="outline" disabled>

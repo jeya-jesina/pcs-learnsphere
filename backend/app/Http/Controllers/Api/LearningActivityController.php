@@ -631,6 +631,10 @@ class LearningActivityController extends Controller
             $resolvedLessonId = $liveClass->lesson_id ?: ($seqMeta['effective_lesson_id'] ?? null);
             $resolvedLesson = $resolvedLessonId ? Lesson::find($resolvedLessonId) : null;
 
+            $existingClassUpdate = ClassCompletionUpdate::where('live_class_id', $liveClass->id)->first();
+            $nextReviewStatus = $isSuperAdmin ? 'confirmed' : 'processed';
+            $shouldMarkTopic = (bool) ($data['mark_topic_completed'] ?? (($data['completion_status'] ?? 'completed') !== 'partial'));
+
             $classUpdate = ClassCompletionUpdate::updateOrCreate(
                 ['live_class_id' => $liveClass->id],
                 [
@@ -645,16 +649,16 @@ class LearningActivityController extends Controller
                     'actual_start_time' => $data['actual_start_time'] ?? $liveClass->scheduled_at->copy()->timezone($tz)->format('H:i'),
                     'actual_end_time' => $data['actual_end_time'] ?? ($liveClass->end_time ? $liveClass->end_time->copy()->timezone($tz)->format('H:i') : null),
                     'class_summary' => $summaryText,
-                    'notes_summary' => $data['note_content'] ?? $data['note_title'] ?? null,
-                    'notes_file_path' => $notesFilePath,
-                    'notes_file_name' => $notesFileName,
-                    'tasks_assigned' => $data['tasks_assigned'] ?? $data['task_title'] ?? null,
-                    'student_participation' => $data['student_participation'] ?? null,
+                    'notes_summary' => $data['note_content'] ?? $data['note_title'] ?? $existingClassUpdate?->notes_summary,
+                    'notes_file_path' => $notesFilePath ?? $existingClassUpdate?->notes_file_path,
+                    'notes_file_name' => $notesFileName ?? $existingClassUpdate?->notes_file_name,
+                    'tasks_assigned' => $data['tasks_assigned'] ?? $data['task_title'] ?? $existingClassUpdate?->tasks_assigned,
+                    'student_participation' => $data['student_participation'] ?? $existingClassUpdate?->student_participation,
                     'completion_status' => $data['completion_status'] ?? 'completed',
-                    'additional_remarks' => $data['additional_remarks'] ?? null,
-                    'review_status' => $isSuperAdmin ? 'confirmed' : 'submitted',
-                    'confirmed_by' => $isSuperAdmin ? $user->id : null,
-                    'confirmed_at' => $isSuperAdmin ? now() : null,
+                    'additional_remarks' => $data['additional_remarks'] ?? $existingClassUpdate?->additional_remarks,
+                    'review_status' => $nextReviewStatus,
+                    'confirmed_by' => $isSuperAdmin ? $user->id : $existingClassUpdate?->confirmed_by,
+                    'confirmed_at' => $isSuperAdmin ? now() : ($existingClassUpdate?->confirmed_at ?? now()),
                 ]
             );
 
@@ -664,20 +668,24 @@ class LearningActivityController extends Controller
                     $noteTitle = $data['note_title'] ?: "{$dayLabel} Notes — {$classUpdate->topic_covered}";
                     $noteContent = $data['note_content'] ?: $summaryText;
 
-                    BatchNote::create([
-                        'company_id' => $liveClass->company_id,
-                        'batch_id' => $liveClass->batch_id,
-                        'course_id' => $liveClass->course_id,
-                        'lesson_id' => $liveClass->lesson_id,
-                        'live_class_id' => $liveClass->id,
-                        'trainer_id' => $user->id,
-                        'title' => $noteTitle,
-                        'content' => $noteContent,
-                        'resource_url' => $data['note_url'] ?? null,
-                        'file_path' => $notesFilePath,
-                        'file_name' => $notesFileName,
-                        'file_mime' => $notesFileMime,
-                    ]);
+                    $batchNoteMatch = $notesFilePath
+                        ? ['batch_id' => $liveClass->batch_id, 'live_class_id' => $liveClass->id, 'file_name' => $notesFileName, 'title' => $noteTitle]
+                        : ['batch_id' => $liveClass->batch_id, 'live_class_id' => $liveClass->id, 'title' => $noteTitle];
+
+                    BatchNote::updateOrCreate(
+                        $batchNoteMatch,
+                        [
+                            'company_id' => $liveClass->company_id,
+                            'course_id' => $liveClass->course_id,
+                            'lesson_id' => $resolvedLessonId,
+                            'trainer_id' => $user->id,
+                            'content' => $noteContent,
+                            'resource_url' => $data['note_url'] ?? null,
+                            'file_path' => $notesFilePath,
+                            'file_name' => $notesFileName,
+                            'file_mime' => $notesFileMime,
+                        ]
+                    );
 
                     // Share the Trainer's uploaded Day + Topic note/document straight into Batch Group Chat (View-Only)
                     $discussion = CourseDiscussion::firstOrCreate(
@@ -688,17 +696,29 @@ class LearningActivityController extends Controller
                             'is_locked' => false,
                         ]
                     );
-                    DiscussionMessage::create([
-                        'discussion_id' => $discussion->id,
-                        'user_id' => $user->id,
-                        'lesson_id' => $liveClass->lesson_id,
-                        'message_type' => 'resource',
-                        'body' => "{$dayLabel} Topic Notes Shared: {$classUpdate->topic_covered}\n{$noteContent}",
-                        'resource_url' => $data['note_url'] ?? null,
-                        'attachment_path' => $notesFilePath,
-                        'attachment_name' => $notesFileName,
-                        'reactions' => [],
-                    ]);
+                    $chatNoteBody = "{$dayLabel} Topic Notes Shared: {$classUpdate->topic_covered}\n{$noteContent}";
+                    $msgMatch = $notesFilePath
+                        ? ['discussion_id' => $discussion->id, 'live_class_id' => $liveClass->id, 'attachment_path' => $notesFilePath]
+                        : ['discussion_id' => $discussion->id, 'live_class_id' => $liveClass->id, 'message_type' => 'resource', 'body' => $chatNoteBody];
+                    DiscussionMessage::firstOrCreate(
+                        $msgMatch,
+                        [
+                            'user_id' => $user->id,
+                            'lesson_id' => $resolvedLessonId,
+                            'live_class_id' => $liveClass->id,
+                            'message_type' => 'resource',
+                            'body' => $chatNoteBody,
+                            'resource_url' => $data['note_url'] ?? null,
+                            'attachment_path' => $notesFilePath,
+                            'attachment_name' => $notesFileName,
+                            'material_metadata' => [
+                                'day_number' => $classUpdate->day_number ? (int) $classUpdate->day_number : null,
+                                'topic' => $classUpdate->topic_covered,
+                                'matched_by' => 'class_update',
+                            ],
+                            'reactions' => [],
+                        ]
+                    );
                 }
             }
 
@@ -707,7 +727,7 @@ class LearningActivityController extends Controller
                     'company_id' => $liveClass->company_id,
                     'course_id' => $liveClass->course_id,
                     'batch_id' => $liveClass->batch_id,
-                    'lesson_id' => $liveClass->lesson_id,
+                    'lesson_id' => $resolvedLessonId,
                     'trainer_id' => $user->id,
                     'title' => $data['task_title'],
                     'description' => $data['task_description'] ?? 'Post-class daily practice task.',
@@ -718,40 +738,36 @@ class LearningActivityController extends Controller
                 ]);
             }
 
-            if ($isSuperAdmin) {
-                $this->applyConfirmedSessionCompletion($liveClass, $enrollments, (bool) $markTopic, $summaryText, $user->id, $resolvedLessonId);
-            } else {
-                // Trainer submitted report: save notes & attendance, await Super Admin confirmation before unlocking next lesson
-                $liveClass->update([
-                    'session_notes' => $summaryText,
-                ]);
-            }
+            $this->applyConfirmedSessionCompletion($liveClass, $enrollments, $shouldMarkTopic, $summaryText, $user->id, $resolvedLessonId);
         });
 
         if (! $isSuperAdmin) {
             TenantAccessService::notifySuperAdmins(
-                'Trainer Class Completion Update Submitted',
-                "{$user->name} submitted a Class Completion Report for '{$liveClass->title}' ({$liveClass->batch?->name}). Confirm to finalize lesson progress.",
+                'Trainer Class Update Processed',
+                "{$user->name} submitted a Class Update for '{$liveClass->title}' ({$liveClass->batch?->name}). Student lesson progress has been automatically updated for present students; absent students remain pending until they view trainer-shared notes.",
                 'info',
                 '/super-admin/class-updates'
             );
         }
 
         AuditLogService::record(
-            $isSuperAdmin ? 'live_class.completed' : 'live_class.update_submitted',
-            ($isSuperAdmin ? 'Confirmed completion' : 'Submitted class completion update') . " for '{$liveClass->title}'.",
+            $isSuperAdmin ? 'live_class.completed' : 'live_class.update_processed',
+            ($isSuperAdmin ? 'Confirmed completion' : 'Auto-processed trainer class update') . " for '{$liveClass->title}'.",
             $user->id,
             $liveClass->company_id,
             LiveClass::class,
             $liveClass->id,
-            ['class_update_id' => $classUpdate?->id],
+            [
+                'class_update_id' => $classUpdate?->id,
+                'auto_processed' => ! $isSuperAdmin,
+            ],
             $request
         );
 
         return response()->json([
             'message' => $isSuperAdmin
                 ? 'Class completed, attendance recorded, and progress updated.'
-                : 'Class completion update submitted to Super Admin. Lesson progress will finalize upon confirmation.',
+                : 'Class update submitted and lesson progress automatically updated for present students. Absent students remain pending until they view trainer-shared notes.',
             'live_class' => $liveClass->fresh(['course:id,title', 'batch:id,name,batch_code', 'lesson:id,title,day_number']),
             'class_update' => $classUpdate?->fresh(['trainer:id,user_code,name', 'lesson:id,title,day_number']),
         ]);
@@ -922,18 +938,24 @@ class LearningActivityController extends Controller
                 if ($att && in_array($att->status, ['absent', 'approved_leave'], true)) {
                     continue;
                 }
-                LessonProgress::updateOrCreate(
-                    ['user_id' => $en->user_id, 'lesson_id' => $lesson->id],
-                    [
-                        'company_id' => $en->company_id,
-                        'course_id' => $targetCourseId,
-                        'status' => 'completed',
-                        'is_completed' => true,
-                        'started_at' => now(),
-                        'completed_at' => now(),
-                        'time_spent_minutes' => (int) ($liveClass->duration_minutes ?? 60),
-                    ]
-                );
+                $existingProgress = LessonProgress::where('user_id', $en->user_id)
+                    ->where('lesson_id', $lesson->id)
+                    ->first();
+                if (! $existingProgress || ! $existingProgress->is_completed) {
+                    LessonProgress::updateOrCreate(
+                        ['user_id' => $en->user_id, 'lesson_id' => $lesson->id],
+                        [
+                            'company_id' => $en->company_id,
+                            'course_id' => $targetCourseId,
+                            'status' => 'completed',
+                            'is_completed' => true,
+                            'completion_source' => 'class_session',
+                            'started_at' => $existingProgress?->started_at ?? now(),
+                            'completed_at' => now(),
+                            'time_spent_minutes' => (int) ($liveClass->duration_minutes ?? 60),
+                        ]
+                    );
+                }
                 if ($en->user && $targetCourse) {
                     $courseEnrollment = (int) $en->course_id === $targetCourseId
                         ? $en
@@ -1023,10 +1045,16 @@ class LearningActivityController extends Controller
                 [
                     'user_id' => $senderId,
                     'lesson_id' => $liveClass->lesson_id,
+                    'live_class_id' => $liveClass->id,
                     'message_type' => 'announcement',
                     'body' => $chatBody,
                     'attachment_path' => $summaryPath,
                     'attachment_name' => $summaryFileName,
+                    'material_metadata' => [
+                        'day_number' => $dayNum ? (int) $dayNum : null,
+                        'topic' => $topicName,
+                        'matched_by' => 'session_summary',
+                    ],
                     'reactions' => [],
                 ]
             );

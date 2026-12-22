@@ -30,6 +30,7 @@ use App\Models\TrainerAssignment;
 use App\Models\TrainerLeave;
 use App\Models\User;
 use App\Rules\IndianPhoneRule;
+use App\Services\AttendanceReportService;
 use App\Services\AuditLogService;
 use App\Services\BatchScheduleConflictService;
 use App\Services\CodeGeneratorService;
@@ -1844,13 +1845,16 @@ class SuperAdminController extends Controller
             ->latest()
             ->get();
 
-        $attendanceBreakdown = Attendance::selectRaw('status, count(*) as total')->groupBy('status')->pluck('total', 'status');
+        $allAttendanceSummary = AttendanceReportService::summarizeCollection(
+            Attendance::select('id', 'student_id', 'status')->get()
+        );
         $emailStats = EmailLog::selectRaw('status, count(*) as total')->groupBy('status')->pluck('total', 'status');
 
         $taskStats = [
             'total_tasks' => \App\Models\DailyTask::count(),
             'submitted' => DailyTaskSubmission::whereIn('status', ['submitted', 'late'])->count(),
             'completed' => DailyTaskSubmission::whereIn('status', ['completed', 'graded', 'reviewed'])->count(),
+            'graded_count' => DailyTaskSubmission::whereNotNull('marks')->count(),
             'avg_marks' => round((float) (DailyTaskSubmission::whereNotNull('marks')->avg('marks') ?? 0), 1),
         ];
 
@@ -1875,12 +1879,20 @@ class SuperAdminController extends Controller
             ->take(50)
             ->get();
 
+        $filterOptions = [
+            'companies' => Company::orderBy('company_name')->get(['id', 'company_name', 'company_type']),
+            'institutions' => Institution::orderBy('name')->get(['id', 'name', 'institution_code', 'institution_type']),
+            'courses' => Course::orderBy('title')->get(['id', 'title', 'course_code']),
+            'batches' => Batch::orderBy('name')->get(['id', 'name', 'batch_code', 'course_id', 'owner_company_id', 'institution_id', 'status']),
+        ];
+
         return response()->json([
             'company_breakdown' => $companies,
             'institutions_breakdown' => $institutions,
             'enrollment_report' => $enrollmentReport,
             'batch_report' => $batchReport,
-            'attendance_breakdown' => $attendanceBreakdown,
+            'attendance_breakdown' => $allAttendanceSummary,
+            'filter_options' => $filterOptions,
             'task_stats' => $taskStats,
             'leave_report' => $leaveReport,
             'replacement_report' => $replacements,
@@ -1890,18 +1902,255 @@ class SuperAdminController extends Controller
             'trainer_sharing_count' => TrainerAssignment::count(),
             'certificates_issued' => Certificate::where('status', 'valid')->count(),
             'active_batches' => Batch::where('status', 'active')->count(),
+            'total_batches' => Batch::count(),
+            'total_enrollments' => Enrollment::count(),
+            'total_students' => User::whereHas('role', fn ($r) => $r->where('name', Role::STUDENT))->count(),
         ]);
     }
 
-    public function exportReportCsv(): StreamedResponse
+    public function attendanceReport(Request $request): JsonResponse
     {
+        $filters = $request->only([
+            'date_from',
+            'date_to',
+            'company_id',
+            'institution_id',
+            'batch_id',
+            'course_id',
+            'status',
+            'search',
+        ]);
+
+        $perPage = min(100, max(5, (int) $request->integer('per_page', 25)));
+
+        $baseQuery = AttendanceReportService::buildFilteredAttendanceQuery($filters);
+
+        $summaryRecords = (clone $baseQuery)->select('id', 'student_id', 'status')->get();
+        $summary = AttendanceReportService::summarizeCollection($summaryRecords);
+
+        $paginator = (clone $baseQuery)
+            ->orderByDesc('attendance_date')
+            ->orderByDesc('id')
+            ->paginate($perPage);
+
+        $rows = AttendanceReportService::formatRecords(collect($paginator->items()), $request->user());
+
+        return response()->json([
+            'records' => $rows,
+            'summary' => $summary,
+            'pagination' => [
+                'current_page' => $paginator->currentPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+                'last_page' => $paginator->lastPage(),
+            ],
+        ]);
+    }
+
+    public function studentAttendanceHistory(Request $request, User $student): JsonResponse
+    {
+        $filters = $request->only(['date_from', 'date_to', 'batch_id', 'course_id']);
+        $history = AttendanceReportService::buildStudentHistory($student, $filters, $request->user());
+
+        return response()->json($history);
+    }
+
+    public function batchAttendanceMatrix(Request $request, Batch $batch): JsonResponse
+    {
+        $filters = $request->only(['date_from', 'date_to', 'company_id', 'institution_id', 'search']);
+        $matrix = AttendanceReportService::buildBatchMatrix($batch, $filters, $request->user());
+
+        return response()->json($matrix);
+    }
+
+    public function exportReportCsv(Request $request): StreamedResponse
+    {
+        $report = strtolower(trim((string) $request->query('report', 'companies')));
+        $filters = $request->only([
+            'date_from',
+            'date_to',
+            'company_id',
+            'institution_id',
+            'batch_id',
+            'course_id',
+            'status',
+            'search',
+        ]);
+
+        if (in_array($report, ['attendance', 'attendance_tasks'], true)) {
+            $records = AttendanceReportService::buildFilteredAttendanceQuery($filters)
+                ->orderByDesc('attendance_date')
+                ->orderByDesc('id')
+                ->get();
+            $rows = AttendanceReportService::formatRecords($records, $request->user());
+
+            return response()->streamDownload(function () use ($rows) {
+                $out = fopen('php://output', 'w');
+                fputcsv($out, [
+                    'Student Name',
+                    'Student ID',
+                    'Organization / Institution',
+                    'Batch',
+                    'Course',
+                    'Class Date',
+                    'Class Topic / Day',
+                    'Attendance Status',
+                    'Recorded Time',
+                    'Source',
+                ]);
+                foreach ($rows as $row) {
+                    fputcsv($out, [
+                        $row['student_name'],
+                        $row['student_code'],
+                        $row['organization_display'],
+                        $row['batch_name'] . ($row['batch_code'] ? " ({$row['batch_code']})" : ''),
+                        $row['course_title'],
+                        $row['class_date'] ?? '—',
+                        $row['class_topic'],
+                        $row['status_label'],
+                        $row['recorded_at'] ? Carbon::parse($row['recorded_at'])->timezone('Asia/Kolkata')->format('Y-m-d h:i A') : '—',
+                        $row['recorded_source'] === 'joined' ? 'Student Join' : 'Trainer Marked',
+                    ]);
+                }
+                fclose($out);
+            }, 'pcs-learnsphere-attendance-report.csv', ['Content-Type' => 'text/csv']);
+        }
+
+        if ($report === 'enrollments') {
+            $companyFilter = ! empty($filters['company_id']) ? (int) $filters['company_id'] : null;
+            $statusFilter = trim((string) ($filters['status'] ?? ''));
+            $search = trim((string) ($filters['search'] ?? ''));
+            $enrollments = Enrollment::with(['user.company:id,company_type', 'user.role:id,name', 'company:id,company_name,company_type', 'course:id,title', 'batch:id,name,batch_code'])
+                ->when($companyFilter, fn ($q) => $q->where('company_id', $companyFilter))
+                ->when($statusFilter !== '', fn ($q) => $q->where('status', $statusFilter))
+                ->when($search !== '', function ($q) use ($search) {
+                    $like = '%' . $search . '%';
+                    $q->where(function ($sub) use ($like) {
+                        $sub->whereHas('user', fn ($u) => $u->where('name', 'like', $like)->orWhere('user_code', 'like', $like))
+                            ->orWhereHas('company', fn ($c) => $c->where('company_name', 'like', $like))
+                            ->orWhereHas('course', fn ($c) => $c->where('title', 'like', $like))
+                            ->orWhereHas('batch', fn ($b) => $b->where('name', 'like', $like));
+                    });
+                })
+                ->latest()
+                ->get();
+
+            return response()->streamDownload(function () use ($enrollments, $request) {
+                $out = fopen('php://output', 'w');
+                fputcsv($out, ['Student Name', 'Student ID', 'Organization', 'Course', 'Batch', 'Progress (%)', 'Status']);
+                foreach ($enrollments as $en) {
+                    $safeUser = $en->user ? TenantAccessService::sanitizeStudentForViewer($en->user, $request->user()) : null;
+                    fputcsv($out, [
+                        $safeUser['name'] ?? ($en->user?->name ?? '—'),
+                        $safeUser['user_code'] ?? ($en->user?->user_code ?? '—'),
+                        $en->company?->company_name ?? '—',
+                        $en->course?->title ?? '—',
+                        $en->batch?->name ?? 'Unassigned',
+                        $en->progress_percent ?? 0,
+                        $en->status,
+                    ]);
+                }
+                fclose($out);
+            }, 'pcs-learnsphere-batch-seats-report.csv', ['Content-Type' => 'text/csv']);
+        }
+
+        if ($report === 'batches') {
+            $statusFilter = trim((string) ($filters['status'] ?? ''));
+            $search = trim((string) ($filters['search'] ?? ''));
+            $batches = Batch::with(['course:id,title', 'ownerCompany:id,company_name', 'trainers:id,user_code,name'])
+                ->withCount(['enrollments', 'liveClasses'])
+                ->when($statusFilter !== '', fn ($q) => $q->where('status', $statusFilter))
+                ->when($search !== '', function ($q) use ($search) {
+                    $like = '%' . $search . '%';
+                    $q->where(function ($sub) use ($like) {
+                        $sub->where('name', 'like', $like)
+                            ->orWhere('batch_code', 'like', $like)
+                            ->orWhereHas('course', fn ($c) => $c->where('title', 'like', $like));
+                    });
+                })
+                ->latest()
+                ->get();
+
+            return response()->streamDownload(function () use ($batches) {
+                $out = fopen('php://output', 'w');
+                fputcsv($out, ['Batch Name', 'Batch Code', 'Course', 'Organization', 'Trainers', 'Enrolled Students', 'Total Sessions', 'Status']);
+                foreach ($batches as $b) {
+                    fputcsv($out, [
+                        $b->name,
+                        $b->batch_code,
+                        $b->course?->title ?? '—',
+                        $b->ownerCompany?->company_name ?? '—',
+                        $b->trainers->pluck('name')->implode(', ') ?: 'Unassigned',
+                        $b->enrollments_count,
+                        $b->live_classes_count,
+                        $b->status,
+                    ]);
+                }
+                fclose($out);
+            }, 'pcs-learnsphere-batches-report.csv', ['Content-Type' => 'text/csv']);
+        }
+
+        if ($report === 'leaves_replacements') {
+            $statusFilter = trim((string) ($filters['status'] ?? ''));
+            $studentLeaves = StudentLeave::with(['student:id,user_code,name', 'batch:id,name'])
+                ->when($statusFilter !== '', fn ($q) => $q->where('status', $statusFilter))
+                ->latest()
+                ->get();
+            $trainerLeaves = TrainerLeave::with(['trainer:id,user_code,name', 'company:id,company_name'])
+                ->when($statusFilter !== '', fn ($q) => $q->where('status', $statusFilter))
+                ->latest()
+                ->get();
+
+            return response()->streamDownload(function () use ($studentLeaves, $trainerLeaves) {
+                $out = fopen('php://output', 'w');
+                fputcsv($out, ['Type', 'Name', 'ID', 'Batch / Organization', 'From Date', 'To Date', 'Status']);
+                foreach ($studentLeaves as $l) {
+                    fputcsv($out, ['Student Leave', $l->student?->name ?? '—', $l->student?->user_code ?? '—', $l->batch?->name ?? '—', $l->from_date?->toDateString() ?? '—', $l->to_date?->toDateString() ?? '—', $l->status]);
+                }
+                foreach ($trainerLeaves as $l) {
+                    fputcsv($out, ['Trainer Leave', $l->trainer?->name ?? '—', $l->trainer?->user_code ?? '—', $l->company?->company_name ?? '—', $l->from_date?->toDateString() ?? '—', $l->to_date?->toDateString() ?? '—', $l->status]);
+                }
+                fclose($out);
+            }, 'pcs-learnsphere-leaves-report.csv', ['Content-Type' => 'text/csv']);
+        }
+
+        if ($report === 'certificates_feedback') {
+            $statusFilter = trim((string) ($filters['status'] ?? ''));
+            $certs = Certificate::with(['user:id,user_code,name', 'course:id,title', 'company:id,company_name'])
+                ->when($statusFilter !== '', fn ($q) => $q->where('status', $statusFilter))
+                ->latest('issued_at')
+                ->get();
+
+            return response()->streamDownload(function () use ($certs) {
+                $out = fopen('php://output', 'w');
+                fputcsv($out, ['Certificate Number', 'Recipient Name', 'Student ID', 'Course', 'Organization', 'Issued Date', 'Status']);
+                foreach ($certs as $c) {
+                    fputcsv($out, [
+                        $c->certificate_number,
+                        $c->recipient_name ?: ($c->user?->name ?? '—'),
+                        $c->user?->user_code ?? '—',
+                        $c->course_name ?: ($c->course?->title ?? '—'),
+                        $c->company?->company_name ?? '—',
+                        $c->issued_at?->toDateString() ?? '—',
+                        $c->status,
+                    ]);
+                }
+                fclose($out);
+            }, 'pcs-learnsphere-certificates-report.csv', ['Content-Type' => 'text/csv']);
+        }
+
+        $companyFilter = ! empty($filters['company_id']) ? (int) $filters['company_id'] : null;
+        $search = trim((string) ($filters['search'] ?? ''));
         $companies = Company::withCount([
             'users as students_count' => fn ($q) => $q->whereHas('role', fn ($r) => $r->where('name', Role::STUDENT)),
             'users as trainers_count' => fn ($q) => $q->whereHas('role', fn ($r) => $r->where('name', Role::TRAINER)),
             'courses',
             'enrollments',
             'batches',
-        ])->get();
+        ])
+            ->when($companyFilter, fn ($q) => $q->where('id', $companyFilter))
+            ->when($search !== '', fn ($q) => $q->where('company_name', 'like', '%' . $search . '%'))
+            ->get();
 
         return response()->streamDownload(function () use ($companies) {
             $out = fopen('php://output', 'w');

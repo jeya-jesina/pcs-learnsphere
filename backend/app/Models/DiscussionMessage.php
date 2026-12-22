@@ -16,6 +16,7 @@ class DiscussionMessage extends Model
         'user_id',
         'parent_id',
         'lesson_id',
+        'live_class_id',
         'assignment_id',
         'message_type',
         'body',
@@ -27,6 +28,7 @@ class DiscussionMessage extends Model
         'is_pinned',
         'is_bot',
         'bot_metadata',
+        'material_metadata',
         'edited_at',
     ];
 
@@ -36,6 +38,7 @@ class DiscussionMessage extends Model
             'poll_data' => 'array',
             'reactions' => 'array',
             'bot_metadata' => 'array',
+            'material_metadata' => 'array',
             'is_pinned' => 'boolean',
             'is_bot' => 'boolean',
             'edited_at' => 'datetime',
@@ -65,6 +68,16 @@ class DiscussionMessage extends Model
     public function lesson(): BelongsTo
     {
         return $this->belongsTo(Lesson::class);
+    }
+
+    public function liveClass(): BelongsTo
+    {
+        return $this->belongsTo(LiveClass::class);
+    }
+
+    public function materialViews(): HasMany
+    {
+        return $this->hasMany(DiscussionMaterialView::class, 'message_id');
     }
 
     public function assignment(): BelongsTo

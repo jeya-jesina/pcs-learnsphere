@@ -16,6 +16,7 @@ class LessonProgress extends Model
         'lesson_id',
         'status',
         'is_completed',
+        'completion_source',
         'started_at',
         'completed_topics',
         'time_spent_minutes',

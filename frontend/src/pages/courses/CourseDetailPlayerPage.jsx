@@ -729,7 +729,14 @@ export function CourseDetailPlayerPage() {
                                 </button>
                                 <div className="flex items-center gap-2 shrink-0">
                                   {lesson.is_completed ? (
-                                    <Badge tone="green">Completed</Badge>
+                                    <Badge
+                                      tone="green"
+                                      title={lesson.completion_source_label || undefined}
+                                    >
+                                      {lesson.completion_source === 'study_materials'
+                                        ? 'Completed through Study Materials'
+                                        : 'Completed'}
+                                    </Badge>
                                   ) : lesson.locked ? (
                                     <Badge tone="slate">Locked</Badge>
                                   ) : lesson.lesson_status === 'in_progress' ? (
@@ -876,7 +883,9 @@ export function CourseDetailPlayerPage() {
                       }
                     >
                       {activeLesson.lesson_status === 'completed'
-                        ? 'Completed'
+                        ? activeLesson.completion_source === 'study_materials'
+                          ? 'Completed through Study Materials'
+                          : 'Completed'
                         : activeLesson.lesson_status === 'in_progress'
                         ? 'In Progress'
                         : 'Pending'}
@@ -1085,7 +1094,12 @@ export function CourseDetailPlayerPage() {
                                 </span>
                                 <span className="flex items-center gap-1.5 shrink-0">
                                   {l.is_completed ? (
-                                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-1.5 py-0.5">Done</span>
+                                    <span
+                                      title={l.completion_source_label || 'Completed'}
+                                      className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-1.5 py-0.5"
+                                    >
+                                      {l.completion_source === 'study_materials' ? 'Done · Notes' : 'Done'}
+                                    </span>
                                   ) : l.locked ? (
                                     <span className="text-[10px] font-semibold text-slate-400">Locked</span>
                                   ) : l.lesson_status === 'in_progress' ? (

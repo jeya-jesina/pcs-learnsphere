@@ -1203,13 +1203,20 @@ class DashboardController extends Controller
         )->sum('time_spent_minutes');
 
         $recentLessons = $applyDateRange(
-            LessonProgress::with(['lesson:id,title,lesson_type,duration_minutes,module_id', 'lesson.module:id,title', 'lesson.course:id,title'])
+            LessonProgress::with(['lesson:id,title,lesson_type,duration_minutes,module_id,day_number', 'lesson.module:id,title', 'lesson.course:id,title'])
                 ->where('user_id', $student->id),
             'updated_at'
         )
             ->latest('updated_at')
             ->take(5)
-            ->get();
+            ->get()
+            ->map(function (LessonProgress $lp) {
+                $arr = $lp->toArray();
+                $arr['completion_source_label'] = ($lp->is_completed && $lp->completion_source === 'study_materials')
+                    ? 'Completed through Study Materials'
+                    : null;
+                return $arr;
+            });
 
         return response()->json([
             'filters' => $resolvedRange['filters'],
