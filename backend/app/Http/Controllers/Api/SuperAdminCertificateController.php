@@ -35,7 +35,8 @@ class SuperAdminCertificateController extends Controller
 
         $query = Certificate::with([
             'user:id,user_code,name,email,purpose_of_joining,company_id',
-            'course:id,title,course_code,duration',
+            'course:id,title,category_id,course_code,duration',
+            'course.category:id,name',
             'company:id,company_name',
             'batch:id,name,batch_code',
             'sender:id,name',
@@ -48,7 +49,7 @@ class SuperAdminCertificateController extends Controller
                     ->orWhere('recipient_email', 'like', "%{$search}%")
                     ->orWhere('course_name', 'like', "%{$search}%")
                     ->orWhereHas('user', fn ($u) => $u->where('name', 'like', "%{$search}%")->orWhere('email', 'like', "%{$search}%")->orWhere('user_code', 'like', "%{$search}%"))
-                    ->orWhereHas('course', fn ($c) => $c->where('title', 'like', "%{$search}%"));
+                    ->orWhereHas('course', fn ($c) => $c->where('title', 'like', "%{$search}%")->orWhereHas('category', fn ($cat) => $cat->where('name', 'like', "%{$search}%")));
             });
         }
 
@@ -308,7 +309,7 @@ class SuperAdminCertificateController extends Controller
         }
 
         foreach ($certs as $cert) {
-            if (! $cert->pdf_path || ! str_starts_with($cert->pdf_path, 'certificates/v2-') || ! Storage::disk('local')->exists($cert->pdf_path)) {
+            if (! $cert->pdf_path || ! str_starts_with($cert->pdf_path, 'certificates/v11-') || ! Storage::disk('local')->exists($cert->pdf_path)) {
                 CertificateService::generateAndStorePdf($cert);
                 $cert->refresh();
             }
@@ -369,7 +370,9 @@ class SuperAdminCertificateController extends Controller
         $matchedUser = $recipientEmail
             ? User::whereRaw('LOWER(email) = ?', [$recipientEmail])->first()
             : null;
-        $matchedCourse = Course::whereRaw('LOWER(title) = ?', [strtolower($courseName)])->first();
+        $matchedCourse = Course::whereHas('category', fn ($q) => $q->whereRaw('LOWER(name) = ?', [strtolower($courseName)]))
+            ->orWhereRaw('LOWER(title) = ?', [strtolower($courseName)])
+            ->first();
 
         // Respect unique (user_id, course_id) if both already have a certificate row
         if ($matchedUser && $matchedCourse) {
@@ -418,7 +421,7 @@ class SuperAdminCertificateController extends Controller
     {
         $certificate->loadMissing(['user', 'course']);
 
-        if (! $certificate->pdf_path || ! str_starts_with($certificate->pdf_path, 'certificates/v2-') || ! Storage::disk('local')->exists($certificate->pdf_path)) {
+        if (! $certificate->pdf_path || ! str_starts_with($certificate->pdf_path, 'certificates/v11-') || ! Storage::disk('local')->exists($certificate->pdf_path)) {
             CertificateService::generateAndStorePdf($certificate);
             $certificate->refresh();
         }
@@ -541,6 +544,13 @@ class SuperAdminCertificateController extends Controller
 
     private function formatCertificate(Certificate $c): array
     {
+        $c->loadMissing('course.category:id,name');
+        $categoryName = $c->course?->category?->name;
+        $storedCourseName = trim((string) ($c->course_name ?? ''));
+        $resolvedCourseName = ($categoryName && ($storedCourseName === '' || $storedCourseName === trim((string) $c->course?->title)))
+            ? $categoryName
+            : ($storedCourseName ?: $categoryName ?: $c->course?->title ?: 'Program');
+
         return [
             'id' => $c->id,
             'certificate_number' => $c->certificate_number,
@@ -549,7 +559,7 @@ class SuperAdminCertificateController extends Controller
             'recipient_name' => $c->recipient_name ?: $c->user?->name ?: 'Learner',
             'recipient_email' => $c->recipient_email ?: $c->user?->email,
             'purpose_of_joining' => $c->purpose_of_joining ?: $c->user?->purpose_of_joining ?: 'Course',
-            'course_name' => $c->course_name ?: $c->course?->title ?: 'Program',
+            'course_name' => $resolvedCourseName,
             'generation_source' => $c->generation_source ?: 'auto',
             'bulk_batch_id' => $c->bulk_batch_id,
             'status' => $c->status ?: 'valid',

@@ -269,7 +269,7 @@ export function BatchDetailsPage() {
       meeting_url: b.meeting_url || '',
       max_capacity: String(b.max_capacity ?? 50),
       status: b.status || 'active',
-      trainer_ids: (b.trainers || []).map((t) => String(t.id)),
+      trainer_ids: b.trainers?.[0] ? [String(b.trainers[0].id)] : [],
       student_ids: currentEnrollments.map((en) => String(en.user_id)),
     });
     setEditOpen(true);
@@ -392,7 +392,7 @@ export function BatchDetailsPage() {
 
   const openTrainersModal = async () => {
     setAssignTrainersOpen(true);
-    setSelectedTrainers((data?.batch?.trainers || []).map((t) => String(t.id)));
+    setSelectedTrainers(data?.batch?.trainers?.[0] ? [String(data.batch.trainers[0].id)] : []);
     try {
       const { data: tRes } = await api.get('/instructors', {
         params: {
@@ -921,23 +921,23 @@ export function BatchDetailsPage() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-bold text-[#11156B]">Trainer Information</h3>
-              <Badge tone="blue">{trainers.length} Assigned</Badge>
+              {trainers.length > 0 && <Badge tone="blue">Assigned</Badge>}
             </div>
           </div>
           {isAdmin && (
             <Button size="sm" variant="outline" onClick={openTrainersModal}>
-              <Plus className="h-3.5 w-3.5" /> Assign Trainers
+              <Plus className="h-3.5 w-3.5" /> {trainers.length > 0 ? 'Change Trainer' : 'Assign Trainer'}
             </Button>
           )}
         </div>
 
         {trainers.length === 0 ? (
           <div className="rounded-xl border border-dashed border-[#DCE3FA] bg-[#F8FAFF] px-4 py-4 text-xs text-slate-500">
-            No trainers assigned to this batch yet.
+            No trainer assigned to this batch yet.
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            {trainers.map((t) => (
+          <div className="grid grid-cols-1 gap-3.5">
+            {trainers.slice(0, 1).map((t) => (
               <div
                 key={t.id}
                 className="rounded-xl border border-[#E2E7FB] bg-[#F8FAFF] p-4 flex flex-col justify-between gap-3 text-xs"
@@ -960,9 +960,7 @@ export function BatchDetailsPage() {
                       </p>
                     )}
                   </div>
-                  <Badge tone={t.pivot?.is_primary ? 'navy' : 'blue'}>
-                    {t.pivot?.is_primary ? 'Primary Trainer' : 'Co-Trainer'}
-                  </Badge>
+                  <Badge tone="navy">Trainer</Badge>
                 </div>
 
                 {canViewTrainerContacts && (
@@ -1205,7 +1203,7 @@ export function BatchDetailsPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#171A35] mb-1">Course-Eligible Trainers</label>
+            <label className="block text-xs font-semibold text-[#171A35] mb-1">Course-Eligible Trainer (Select One)</label>
             <div className="max-h-32 overflow-y-auto rounded-xl border border-[#d8dff8] bg-[#F8FAFF] p-2.5 space-y-1">
               {editTrainers.length === 0 ? (
                 <p className="text-xs text-slate-500">No trainers mapped to this course yet.</p>
@@ -1219,14 +1217,15 @@ export function BatchDetailsPage() {
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <input
-                        type="checkbox"
+                        type="radio"
+                        name="edit_batch_trainer"
                         checked={editForm.trainer_ids.includes(String(t.id))}
                         onChange={() => {
                           if (t.has_schedule_conflict && !editForm.trainer_ids.includes(String(t.id))) {
                             toast.error(t.conflict_message || 'Already scheduled at the same time.');
                             return;
                           }
-                          toggleEditArr('trainer_ids', String(t.id));
+                          setEditForm((prev) => ({ ...prev, trainer_ids: [String(t.id)] }));
                         }}
                       />
                       <span className="font-semibold text-[#11156B]">{t.name} ({t.user_code})</span>
@@ -1301,8 +1300,8 @@ export function BatchDetailsPage() {
         </form>
       </Modal>
 
-      {/* Assign Trainers Modal */}
-      <Modal open={assignTrainersOpen} onClose={() => setAssignTrainersOpen(false)} title="Assign Course-Eligible Trainers">
+      {/* Assign Trainer Modal */}
+      <Modal open={assignTrainersOpen} onClose={() => setAssignTrainersOpen(false)} title="Assign Batch Trainer">
         <form onSubmit={handleSaveTrainers} className="space-y-4">
           <div className="max-h-56 overflow-y-auto rounded-xl border border-[#d8dff8] p-3 space-y-1.5 bg-[#F8FAFF]">
             {eligibleTrainers.map((t) => (
@@ -1314,7 +1313,8 @@ export function BatchDetailsPage() {
               >
                 <span className="flex items-center gap-2 min-w-0">
                   <input
-                    type="checkbox"
+                    type="radio"
+                    name="assign_batch_trainer"
                     checked={selectedTrainers.includes(String(t.id))}
                     onChange={() => {
                       const id = String(t.id);
@@ -1322,7 +1322,7 @@ export function BatchDetailsPage() {
                         toast.error(t.conflict_message || 'Already scheduled in another batch at the same time.');
                         return;
                       }
-                      setSelectedTrainers((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+                      setSelectedTrainers([id]);
                     }}
                   />
                   <span className="font-semibold text-[#11156B]">{t.name} ({t.user_code})</span>
@@ -1337,7 +1337,7 @@ export function BatchDetailsPage() {
           </div>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setAssignTrainersOpen(false)}>Cancel</Button>
-            <Button type="submit" loading={saving}>Save Trainers</Button>
+            <Button type="submit" loading={saving} disabled={selectedTrainers.length === 0}>Save Trainer</Button>
           </div>
         </form>
       </Modal>

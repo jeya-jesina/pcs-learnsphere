@@ -1698,7 +1698,8 @@ class LearningActivityController extends Controller
         $user = $request->user()->load('role');
 
         $query = Certificate::with([
-            'course:id,title,duration,total_days,total_hours,instructor_id',
+            'course:id,title,category_id,duration,total_days,total_hours,instructor_id',
+            'course.category:id,name',
             'course.instructor:id,name',
             'batch:id,name,batch_code,start_date,end_date',
             'company:id,company_name,company_type,company_logo,certificate_template',
@@ -1717,6 +1718,11 @@ class LearningActivityController extends Controller
         $certs = $query->latest('issued_at')->get()->map(function (Certificate $c) use ($user) {
             $arr = $c->toArray();
             $arr['display_certificate_no'] = $c->display_certificate_no;
+            $catName = $c->course?->category?->name;
+            $stored = trim((string) ($c->course_name ?? ''));
+            $arr['course_name'] = ($catName && ($stored === '' || $stored === trim((string) $c->course?->title)))
+                ? $catName
+                : ($stored ?: $catName ?: $c->course?->title);
             if ($c->user) {
                 $arr['user'] = TenantAccessService::sanitizeStudentForViewer($c->user, $user);
             }
@@ -1738,7 +1744,7 @@ class LearningActivityController extends Controller
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
-        if (! $certificate->pdf_path || ! str_starts_with($certificate->pdf_path, 'certificates/v2-') || ! Storage::disk('local')->exists($certificate->pdf_path)) {
+        if (! $certificate->pdf_path || ! str_starts_with($certificate->pdf_path, 'certificates/v11-') || ! Storage::disk('local')->exists($certificate->pdf_path)) {
             CertificateService::generateAndStorePdf($certificate);
             $certificate->refresh();
         }
@@ -1761,7 +1767,8 @@ class LearningActivityController extends Controller
     {
         $certificate = Certificate::with([
             'user:id,user_code,name',
-            'course:id,title,duration,company_id,instructor_id',
+            'course:id,title,category_id,duration,company_id,instructor_id',
+            'course.category:id,name',
             'course.company:id,company_name',
             'course.instructor:id,name',
             'company:id,company_name',
@@ -1790,7 +1797,7 @@ class LearningActivityController extends Controller
                 'student_code' => $certificate->user?->user_code,
                 'purpose_of_joining' => $certificate->purpose_of_joining ?: 'Course',
                 'organization' => $certificate->company?->company_name ?: 'PCS Software Solutions',
-                'course_title' => $certificate->course_name ?: $certificate->course?->title,
+                'course_title' => $certificate->course?->category?->name ?: $certificate->course_name ?: $certificate->course?->title,
                 'course_provider' => $certificate->course?->company?->company_name ?: 'Pavitha Consultancy Services (PCS)',
                 'trainer_name' => $certificate->course?->instructor?->name,
             ],

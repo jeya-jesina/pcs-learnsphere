@@ -174,10 +174,12 @@ class BatchController extends Controller
             'status' => ['sometimes', Rule::in(['upcoming', 'active', 'completed', 'cancelled'])],
             'company_ids' => ['nullable', 'array'],
             'company_ids.*' => ['integer', 'exists:companies,id'],
-            'trainer_ids' => ['nullable', 'array'],
+            'trainer_ids' => ['nullable', 'array', 'max:1'],
             'trainer_ids.*' => ['integer', 'exists:users,id'],
             'student_ids' => ['nullable', 'array'],
             'student_ids.*' => ['integer', 'exists:users,id'],
+        ], [
+            'trainer_ids.max' => 'Only one trainer can be assigned per batch.',
         ]);
 
         // Allow any selected class days between Monday and Sunday
@@ -386,10 +388,12 @@ class BatchController extends Controller
             'holidays.*' => ['date'],
             'max_capacity' => ['nullable', 'integer', 'min:1', 'max:1000'],
             'status' => ['sometimes', Rule::in(['upcoming', 'active', 'completed', 'cancelled'])],
-            'trainer_ids' => ['nullable', 'array'],
+            'trainer_ids' => ['nullable', 'array', 'max:1'],
             'trainer_ids.*' => ['integer', 'exists:users,id'],
             'student_ids' => ['nullable', 'array'],
             'student_ids.*' => ['integer', 'exists:users,id'],
+        ], [
+            'trainer_ids.max' => 'Only one trainer can be assigned per batch.',
         ]);
 
         $resolvedStartDate = array_key_exists('start_date', $data)
@@ -1393,8 +1397,10 @@ class BatchController extends Controller
         }
 
         $data = $request->validate([
-            'trainer_ids' => ['required', 'array', 'min:1'],
+            'trainer_ids' => ['required', 'array', 'size:1'],
             'trainer_ids.*' => ['integer', 'exists:users,id'],
+        ], [
+            'trainer_ids.size' => 'Only one trainer can be assigned per batch.',
         ]);
 
         $course = $batch->course()->with(['trainers', 'instructor.role'])->firstOrFail();
@@ -1427,10 +1433,10 @@ class BatchController extends Controller
         if (! empty($batch->meeting_url)) {
             MeetingScheduleService::syncBatchSchedule($batch->fresh());
         }
-        AuditLogService::record('batch.trainers_updated', "Updated trainers for batch {$batch->batch_code}.", $user->id, $batch->owner_company_id, Batch::class, $batch->id, [], $request);
+        AuditLogService::record('batch.trainers_updated', "Updated trainer for batch {$batch->batch_code}.", $user->id, $batch->owner_company_id, Batch::class, $batch->id, [], $request);
 
         return response()->json([
-            'message' => 'Batch trainers updated.',
+            'message' => 'Batch trainer updated.',
             'batch' => $batch->fresh(['trainers:id,user_code,name,email,expertise']),
         ]);
     }

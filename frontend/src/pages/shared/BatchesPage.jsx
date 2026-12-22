@@ -603,7 +603,7 @@ export function BatchesPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#171A35] mb-1">Course-Eligible Trainers</label>
+            <label className="block text-xs font-semibold text-[#171A35] mb-1">Course-Eligible Trainer (Select One)</label>
             <div className="max-h-32 overflow-y-auto rounded-xl border border-[#d8dff8] bg-[#F8FAFF] p-2.5 space-y-1">
               {eligibleTrainers.length === 0 ? (
                 <p className="text-xs text-rose-600">No trainers mapped to this course yet.</p>
@@ -617,14 +617,15 @@ export function BatchesPage() {
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <input
-                        type="checkbox"
+                        type="radio"
+                        name="create_batch_trainer"
                         checked={form.trainer_ids.includes(String(t.id))}
                         onChange={() => {
                           if (t.has_schedule_conflict && !form.trainer_ids.includes(String(t.id))) {
                             toast.error(t.conflict_message || 'Already this trainer is added to another batch at the same time.');
                             return;
                           }
-                          toggleArr('trainer_ids', String(t.id));
+                          setForm((prev) => ({ ...prev, trainer_ids: [String(t.id)] }));
                         }}
                       />
                       <span className="font-semibold text-[#11156B] truncate">{t.name}</span>
