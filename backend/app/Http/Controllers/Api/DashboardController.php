@@ -1095,6 +1095,7 @@ class DashboardController extends Controller
 
         foreach ($enrollments->pluck('batch')->filter()->unique('id')->whereIn('status', ['upcoming', 'active']) as $enrolledBatch) {
             MeetingScheduleService::extendMissingFutureSessions($enrolledBatch);
+            $enrolledBatch->unsetRelation('trainers');
         }
         MeetingScheduleService::reconcileIfDue();
 
