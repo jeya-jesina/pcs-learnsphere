@@ -3,7 +3,7 @@ import axios from 'axios';
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api';
 const GET_CACHE_TTL_MS = 30000;
 const MAX_CACHE_ENTRIES = 100;
-const SKIP_CACHE_PREFIXES = ['/auth/me', '/notifications', '/global-search'];
+const SKIP_CACHE_PREFIXES = ['/auth/me', '/notifications', '/search'];
 
 const getCache = new Map();
 const inFlightGets = new Map();

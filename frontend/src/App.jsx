@@ -183,7 +183,7 @@ export default function App() {
                   <Route path="students/:userId" element={<StudentDetailsPage />} />
                   <Route path="students/:userId/edit" element={<StudentFormPage />} />
                   <Route path="courses" element={<CourseManagementPage />} />
-                  <Route path="courses/new" element={<CourseCreatePage />} />
+                  <Route path="courses/new" element={<Navigate to="/organization/courses" replace />} />
                   <Route path="courses/:courseId" element={<CourseDetailPlayerPage />} />
                   <Route path="categories/:categoryId" element={<CategoryCurriculumPage />} />
                   <Route path="batches" element={<BatchesPage />} />
@@ -206,7 +206,7 @@ export default function App() {
                 >
                   <Route path="dashboard" element={<TrainerDashboard />} />
                   <Route path="courses" element={<CourseManagementPage />} />
-                  <Route path="courses/new" element={<CourseCreatePage />} />
+                  <Route path="courses/new" element={<Navigate to="/trainer/courses" replace />} />
                   <Route path="courses/:courseId" element={<CourseDetailPlayerPage />} />
                   <Route path="categories/:categoryId" element={<CategoryCurriculumPage />} />
                   <Route path="batches" element={<BatchesPage />} />

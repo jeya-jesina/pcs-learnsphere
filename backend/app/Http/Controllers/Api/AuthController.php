@@ -248,7 +248,7 @@ class AuthController extends Controller
                         "Location: {$company->district}, {$company->state} · Registration ID: {$company->registration_number}",
                     ],
                     actionLabel: 'Review Organization Application',
-                    actionUrl: "{$frontendUrl}/super-admin/companies",
+                    actionUrl: "{$frontendUrl}/super-admin/institutions",
                     highlightBox: "Organization: {$company->company_name}\nType: {$company->organization_type}\nStatus: Pending Verification"
                 ),
                 'organization_registration_submitted',
