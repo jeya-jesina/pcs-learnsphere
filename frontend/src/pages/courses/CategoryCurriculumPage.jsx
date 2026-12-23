@@ -694,7 +694,7 @@ export function CategoryCurriculumPage() {
                   <Lock className="mx-auto h-10 w-10 text-[#4F6BED]" />
                   <h3 className="font-display text-lg font-bold text-[#11156B]">Lesson Locked</h3>
                   <p className="text-sm text-slate-500">
-                    Lessons unlock sequentially after the Trainer submits the Daily Class Completion Update and Super Admin confirms it.
+                    Lessons unlock sequentially. For present students, lesson progress updates automatically after a valid Trainer class update. For absent or approved-leave students, the lesson remains pending until they view the corresponding Trainer-shared study material. Viewing materials never changes attendance status.
                   </p>
                 </div>
               ) : (

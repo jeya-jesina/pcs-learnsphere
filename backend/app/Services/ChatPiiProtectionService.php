@@ -43,6 +43,48 @@ class ChatPiiProtectionService
     }
 
     /**
+     * Check an uploaded attachment's original filename for restricted PII,
+     * normalizing underscore/hyphen separators while preserving valid date/time stamps.
+     */
+    public static function containsFilenamePii(?string $rawFilename): bool
+    {
+        if (! is_string($rawFilename) || trim($rawFilename) === '') {
+            return false;
+        }
+
+        if (self::containsPersonalInformation($rawFilename)) {
+            return true;
+        }
+
+        $stem = preg_replace('/\.[a-z0-9]{1,10}$/i', '', trim($rawFilename)) ?? trim($rawFilename);
+        if ($stem === '') {
+            return false;
+        }
+
+        // Mask safe filename date/time stamps before normalizing separators so valid timestamps are not flagged.
+        $masked = preg_replace([
+            '/(?<!\d)\d{4}[_\-\.]\d{2}[_\-\.]\d{2}(?!\d)/',
+            '/(?<!\d)\d{2}[_\-\.]\d{2}[_\-\.]\d{4}(?!\d)/',
+            '/(?<!\d)\d{2}[_\-\.]\d{2}[_\-\.]\d{2}(?!\d)/',
+            '/(?<!\d)(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d)/',
+        ], ' ', $stem) ?? $stem;
+
+        $spaced = trim(preg_replace('/[_\s]+/u', ' ', $masked) ?? $masked);
+        if ($spaced !== '' && self::containsPersonalInformation($spaced)) {
+            return true;
+        }
+
+        // Social contact link domains where "/" cannot appear in filenames (e.g. wa.me_link.txt, t.me-handle.pdf).
+        if ($spaced !== '' && preg_match('/\b(?:wa\.me|api\.whatsapp\.com|chat\.whatsapp\.com|t\.me|telegram\.me|telegram\.dog|instagram\.com|instagr\.am|facebook\.com|fb\.com|fb\.me|m\.me|snapchat\.com|discord\.gg|linkedin\.com|twitter\.com|x\.com)\b/i', $spaced) === 1) {
+            return true;
+        }
+
+        $hyphenSpaced = trim(preg_replace('/[-_\s]+/u', ' ', $masked) ?? $masked);
+
+        return $hyphenSpaced !== '' && self::containsPersonalInformation($hyphenSpaced);
+    }
+
+    /**
      * Detect phone numbers, emails, WhatsApp/off-platform contact requests,
      * personal residential addresses, and social media contact handles.
      */

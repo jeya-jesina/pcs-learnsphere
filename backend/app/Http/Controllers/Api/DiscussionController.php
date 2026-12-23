@@ -194,6 +194,10 @@ class DiscussionController extends Controller
         // Strict server-side PII protection for Students and Trainers before saving,
         // storing attachments, triggering the schedule chatbot, or sending notifications.
         if (ChatPiiProtectionService::isRestrictedForUser($user)) {
+            $attachmentFilename = $request->hasFile('attachment')
+                ? $request->file('attachment')->getClientOriginalName()
+                : null;
+
             $textsToInspect = [
                 $data['body'] ?? null,
                 $data['resource_url'] ?? null,
@@ -206,7 +210,10 @@ class DiscussionController extends Controller
                 }
             }
 
-            if (ChatPiiProtectionService::containsAnyPii($textsToInspect)) {
+            if (
+                ChatPiiProtectionService::containsAnyPii($textsToInspect)
+                || ChatPiiProtectionService::containsFilenamePii($attachmentFilename)
+            ) {
                 Log::info('Chat PII restriction blocked a message.', [
                     'context' => 'discussion_send',
                     'user_id' => $user->id,

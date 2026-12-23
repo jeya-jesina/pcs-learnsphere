@@ -28,6 +28,231 @@ class CertificateService
      */
     public static function evaluateAndIssue(User $student, Course $course, Enrollment $enrollment): array
     {
+        $evaluation = self::evaluateCourseRequirements($student, $course, $enrollment);
+        $lessonPercent = $evaluation['progress_percent'];
+        $eligible = $evaluation['eligible'];
+        $lessonsOk = $evaluation['checks']['lessons_completed'];
+        $quizzesPassed = $evaluation['checks']['quizzes_passed'];
+        $assignmentsDone = $evaluation['checks']['assignments_completed'];
+        $tasksDone = $evaluation['checks']['daily_tasks_completed'];
+        $attendanceOk = $evaluation['checks']['attendance_met'];
+
+        $updates = [
+            'progress_percent' => $lessonPercent,
+            'last_accessed_at' => now(),
+        ];
+        if ($eligible) {
+            $updates['status'] = 'completed';
+            $updates['completed_at'] = $enrollment->completed_at ?? now();
+        } elseif ($lessonPercent > 0 && in_array($enrollment->status, ['active', 'enrolled'], true)) {
+            $updates['status'] = 'in_progress';
+        }
+        $enrollment->update($updates);
+
+        $course->loadMissing('category:id,name');
+        $categoryCourseIds = collect();
+        if ($course->category_id && $enrollment->batch_id) {
+            $categoryCourseIds = Enrollment::where('user_id', $student->id)
+                ->where('batch_id', $enrollment->batch_id)
+                ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+                ->whereHas('course', fn ($q) => $q->where('category_id', $course->category_id))
+                ->pluck('course_id')
+                ->map(fn ($id) => (int) $id)
+                ->unique()
+                ->values();
+        }
+        $isCategoryProgram = (bool) ($course->category_id && $categoryCourseIds->count() > 1);
+
+        $certificateEligible = $eligible;
+        if ($eligible && $isCategoryProgram) {
+            $siblingEnrollments = Enrollment::with('course')
+                ->where('user_id', $student->id)
+                ->where('batch_id', $enrollment->batch_id)
+                ->whereIn('course_id', $categoryCourseIds)
+                ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+                ->get();
+
+            foreach ($siblingEnrollments as $siblingEnrollment) {
+                if ((int) $siblingEnrollment->course_id === (int) $course->id || ! $siblingEnrollment->course) {
+                    continue;
+                }
+                $siblingEval = self::evaluateCourseRequirements($student, $siblingEnrollment->course, $siblingEnrollment);
+                if (! $siblingEval['eligible']) {
+                    $certificateEligible = false;
+                    break;
+                }
+            }
+        }
+
+        $certificate = null;
+        if ($certificateEligible) {
+            $batch = $enrollment->batch_id ? Batch::find($enrollment->batch_id) : null;
+
+            // Calculate actual Starting Date from Batch / first scheduled session / enrollment
+            $firstSessionDate = $batch
+                ? LiveClass::where('batch_id', $batch->id)->whereNotIn('status', ['cancelled', 'holiday'])->orderBy('scheduled_at')->value('scheduled_at')
+                : null;
+            $startDate = $batch?->start_date?->toDateString()
+                ?? ($firstSessionDate ? \Illuminate\Support\Carbon::parse($firstSessionDate)->toDateString() : null)
+                ?? $enrollment->enrolled_at?->toDateString()
+                ?? now()->toDateString();
+
+            // Calculate actual Ending Date from verified completed sessions / confirmed class updates (never arbitrary +30 days)
+            $lastConfirmedUpdateDate = $batch
+                ? ClassCompletionUpdate::where('batch_id', $batch->id)->whereIn('review_status', ['confirmed', 'processed'])->max('class_date')
+                : null;
+            $lastCompletedClassAt = $batch
+                ? LiveClass::where('batch_id', $batch->id)->where('status', 'completed')->max('scheduled_at')
+                : null;
+            $endDate = $lastConfirmedUpdateDate
+                ?? ($lastCompletedClassAt ? \Illuminate\Support\Carbon::parse($lastCompletedClassAt)->toDateString() : null)
+                ?? ($enrollment->completed_at ? $enrollment->completed_at->toDateString() : now()->toDateString());
+
+            if ($course->certificate_enabled ?? true) {
+                $certificate = Certificate::where('user_id', $student->id)
+                    ->where(function ($q) use ($course, $enrollment, $isCategoryProgram, $categoryCourseIds) {
+                        $q->where('course_id', $course->id);
+                        if ($isCategoryProgram && $categoryCourseIds->isNotEmpty()) {
+                            $q->orWhere(function ($sub) use ($enrollment, $categoryCourseIds) {
+                                $sub->where('batch_id', $enrollment->batch_id)
+                                    ->whereIn('course_id', $categoryCourseIds);
+                            });
+                        }
+                    })
+                    ->first();
+
+                if (! $certificate) {
+                    $identity = CodeGeneratorService::allocateNextCertificateIdentity();
+                    $certNumber = $identity['code'];
+                    $verificationHash = hash('sha256', $certNumber . '|' . $student->id . '|' . $course->id . '|' . Str::uuid());
+                    $rawPurpose = trim((string) ($student->purpose_of_joining ?? 'Course'));
+                    $purpose = in_array(ucfirst(strtolower($rawPurpose)), Certificate::PURPOSES, true)
+                        ? ucfirst(strtolower($rawPurpose))
+                        : 'Course';
+
+                    $hasOtherCategoryCourses = $course->category_id
+                        && Course::where('category_id', $course->category_id)
+                            ->where('id', '!=', $course->id)
+                            ->where('status', 'published')
+                            ->exists();
+                    $displayCourseName = ($isCategoryProgram || ! $hasOtherCategoryCourses)
+                        ? ($course->category?->name ?: $course->title)
+                        : $course->title;
+
+                    $certificate = Certificate::create([
+                        'company_id' => $enrollment->company_id,
+                        'user_id' => $student->id,
+                        'course_id' => $course->id,
+                        'enrollment_id' => $enrollment->id,
+                        'batch_id' => $enrollment->batch_id,
+                        'certificate_number' => $certNumber,
+                        'display_sequence' => $identity['sequence'],
+                        'recipient_name' => $student->name,
+                        'recipient_email' => $student->email,
+                        'purpose_of_joining' => $purpose,
+                        'course_name' => $displayCourseName,
+                        'generation_source' => 'auto',
+                        'verification_hash' => $verificationHash,
+                        'status' => 'valid',
+                        // Flow 1: auto-generated certificates stay visible to Super Admin ONLY until confirmed & sent.
+                        'released_to_student' => false,
+                        'released_at' => null,
+                        'completion_date' => $endDate,
+                        'start_date' => $startDate,
+                        'end_date' => $endDate,
+                        'duration_label' => $course->duration,
+                        'issued_at' => now(),
+                    ]);
+
+                    self::generateAndStorePdf($certificate);
+
+                    TenantAccessService::notifySuperAdmins(
+                        'Certificate Generated — Ready to Review & Send',
+                        "{$student->name} ({$student->user_code}) completed {$displayCourseName} ({$purpose}). Certificate {$certificate->certificate_number} has been auto-generated and is waiting for your confirmation in Certificates.",
+                        'info',
+                        '/super-admin/certificates'
+                    );
+
+                    // Notify Super Admin if entire Batch has completed the course/program
+                    if ($batch) {
+                        $remainingActive = Enrollment::where('batch_id', $batch->id)
+                            ->whereIn('status', ['active', 'enrolled', 'in_progress'])
+                            ->count();
+                        if ($remainingActive === 0) {
+                            $batch->update(['status' => 'completed']);
+                            TenantAccessService::notifySuperAdmins(
+                                'Batch Course Completed',
+                                "Batch {$batch->name} ({$batch->batch_code}) for {$displayCourseName} has completed all requirements and certificates are generated.",
+                                'success',
+                                "/super-admin/batches/{$batch->id}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        if ($eligible) {
+            if ($course->feedback_enabled ?? true) {
+                $fb = CourseFeedback::firstOrNew([
+                    'course_id' => $course->id,
+                    'student_id' => $student->id,
+                ]);
+                if (! $fb->exists || ! $fb->feedback_requested_at) {
+                    $fb->fill([
+                        'company_id' => $enrollment->company_id,
+                        'batch_id' => $enrollment->batch_id,
+                        'trainer_id' => $enrollment->batch?->trainers()->first()?->id ?? $course->instructor_id,
+                        'feedback_requested_at' => now(),
+                    ])->save();
+
+                    TenantAccessService::notify(
+                        $student->id,
+                        'Share Your Course Feedback',
+                        "Congratulations on completing {$course->title}! Please rate your course, trainer, and learning experience.",
+                        'feedback_requested',
+                        "/student/courses/{$course->id}",
+                        $enrollment->company_id,
+                        true
+                    );
+                }
+            }
+        }
+
+        return [
+            'progress_percent' => $lessonPercent,
+            'eligible' => $certificateEligible,
+            'course_eligible' => $eligible,
+            'certificate_eligible' => $certificateEligible,
+            'is_category_program' => $isCategoryProgram,
+            'certificate' => $certificate,
+            'checks' => [
+                'lessons_completed' => $lessonsOk,
+                'quizzes_passed' => $quizzesPassed,
+                'assignments_completed' => $assignmentsDone,
+                'daily_tasks_completed' => $tasksDone,
+                'attendance_met' => $attendanceOk,
+            ],
+        ];
+    }
+
+    /**
+     * Evaluate completion rules for a single course enrollment.
+     *
+     * @return array{
+     *   progress_percent: int,
+     *   eligible: bool,
+     *   checks: array{
+     *     lessons_completed: bool,
+     *     quizzes_passed: bool,
+     *     assignments_completed: bool,
+     *     daily_tasks_completed: bool,
+     *     attendance_met: bool
+     *   }
+     * }
+     */
+    private static function evaluateCourseRequirements(User $student, Course $course, Enrollment $enrollment): array
+    {
         $rules = $course->completion_rules ?? [
             'require_all_lessons' => true,
             'require_quizzes_pass' => false,
@@ -117,141 +342,9 @@ class CertificateService
         $lessonsOk = empty($rules['require_all_lessons']) || $lessonPercent >= 100;
         $eligible = $lessonsOk && $quizzesPassed && $assignmentsDone && $tasksDone && $attendanceOk;
 
-        $updates = [
-            'progress_percent' => $lessonPercent,
-            'last_accessed_at' => now(),
-        ];
-        if ($eligible) {
-            $updates['status'] = 'completed';
-            $updates['completed_at'] = $enrollment->completed_at ?? now();
-        } elseif ($lessonPercent > 0 && in_array($enrollment->status, ['active', 'enrolled'], true)) {
-            $updates['status'] = 'in_progress';
-        }
-        $enrollment->update($updates);
-
-        $certificate = null;
-        if ($eligible) {
-            $batch = $enrollment->batch_id ? Batch::find($enrollment->batch_id) : null;
-
-            // Calculate actual Starting Date from Batch / first scheduled session / enrollment
-            $firstSessionDate = $batch
-                ? LiveClass::where('batch_id', $batch->id)->whereNotIn('status', ['cancelled', 'holiday'])->orderBy('scheduled_at')->value('scheduled_at')
-                : null;
-            $startDate = $batch?->start_date?->toDateString()
-                ?? ($firstSessionDate ? \Illuminate\Support\Carbon::parse($firstSessionDate)->toDateString() : null)
-                ?? $enrollment->enrolled_at?->toDateString()
-                ?? now()->toDateString();
-
-            // Calculate actual Ending Date from verified completed sessions / confirmed class updates (never arbitrary +30 days)
-            $lastConfirmedUpdateDate = $batch
-                ? ClassCompletionUpdate::where('batch_id', $batch->id)->whereIn('review_status', ['confirmed', 'processed'])->max('class_date')
-                : null;
-            $lastCompletedClassAt = $batch
-                ? LiveClass::where('batch_id', $batch->id)->where('status', 'completed')->max('scheduled_at')
-                : null;
-            $endDate = $lastConfirmedUpdateDate
-                ?? ($lastCompletedClassAt ? \Illuminate\Support\Carbon::parse($lastCompletedClassAt)->toDateString() : null)
-                ?? ($enrollment->completed_at ? $enrollment->completed_at->toDateString() : now()->toDateString());
-
-            if ($course->certificate_enabled ?? true) {
-                $certificate = Certificate::where('user_id', $student->id)
-                    ->where('course_id', $course->id)
-                    ->first();
-
-                if (! $certificate) {
-                    $identity = CodeGeneratorService::allocateNextCertificateIdentity();
-                    $certNumber = $identity['code'];
-                    $verificationHash = hash('sha256', $certNumber . '|' . $student->id . '|' . $course->id . '|' . Str::uuid());
-                    $rawPurpose = trim((string) ($student->purpose_of_joining ?? 'Course'));
-                    $purpose = in_array(ucfirst(strtolower($rawPurpose)), Certificate::PURPOSES, true)
-                        ? ucfirst(strtolower($rawPurpose))
-                        : 'Course';
-
-                    $course->loadMissing('category:id,name');
-                    $displayCourseName = $course->category?->name ?: $course->title;
-
-                    $certificate = Certificate::create([
-                        'company_id' => $enrollment->company_id,
-                        'user_id' => $student->id,
-                        'course_id' => $course->id,
-                        'enrollment_id' => $enrollment->id,
-                        'batch_id' => $enrollment->batch_id,
-                        'certificate_number' => $certNumber,
-                        'display_sequence' => $identity['sequence'],
-                        'recipient_name' => $student->name,
-                        'recipient_email' => $student->email,
-                        'purpose_of_joining' => $purpose,
-                        'course_name' => $displayCourseName,
-                        'generation_source' => 'auto',
-                        'verification_hash' => $verificationHash,
-                        'status' => 'valid',
-                        // Flow 1: auto-generated certificates stay visible to Super Admin ONLY until confirmed & sent.
-                        'released_to_student' => false,
-                        'released_at' => null,
-                        'completion_date' => $endDate,
-                        'start_date' => $startDate,
-                        'end_date' => $endDate,
-                        'duration_label' => $course->duration,
-                        'issued_at' => now(),
-                    ]);
-
-                    self::generateAndStorePdf($certificate);
-
-                    TenantAccessService::notifySuperAdmins(
-                        'Certificate Generated — Ready to Review & Send',
-                        "{$student->name} ({$student->user_code}) completed {$course->title} ({$purpose}). Certificate {$certificate->certificate_number} has been auto-generated and is waiting for your confirmation in Certificates.",
-                        'info',
-                        '/super-admin/certificates'
-                    );
-
-                    // Notify Super Admin if entire Batch has completed the course
-                    if ($batch) {
-                        $remainingActive = Enrollment::where('batch_id', $batch->id)
-                            ->whereIn('status', ['active', 'enrolled', 'in_progress'])
-                            ->count();
-                        if ($remainingActive === 0) {
-                            $batch->update(['status' => 'completed']);
-                            TenantAccessService::notifySuperAdmins(
-                                'Batch Course Completed',
-                                "Batch {$batch->name} ({$batch->batch_code}) for {$course->title} has completed all requirements and certificates are generated.",
-                                'success',
-                                "/super-admin/batches/{$batch->id}"
-                            );
-                        }
-                    }
-                }
-            }
-
-            if ($course->feedback_enabled ?? true) {
-                $fb = CourseFeedback::firstOrNew([
-                    'course_id' => $course->id,
-                    'student_id' => $student->id,
-                ]);
-                if (! $fb->exists || ! $fb->feedback_requested_at) {
-                    $fb->fill([
-                        'company_id' => $enrollment->company_id,
-                        'batch_id' => $enrollment->batch_id,
-                        'trainer_id' => $enrollment->batch?->trainers()->first()?->id ?? $course->instructor_id,
-                        'feedback_requested_at' => now(),
-                    ])->save();
-
-                    TenantAccessService::notify(
-                        $student->id,
-                        'Share Your Course Feedback',
-                        "Congratulations on completing {$course->title}! Please rate your course, trainer, and learning experience.",
-                        'feedback_requested',
-                        "/student/courses/{$course->id}",
-                        $enrollment->company_id,
-                        true
-                    );
-                }
-            }
-        }
-
         return [
             'progress_percent' => $lessonPercent,
             'eligible' => $eligible,
-            'certificate' => $certificate,
             'checks' => [
                 'lessons_completed' => $lessonsOk,
                 'quizzes_passed' => $quizzesPassed,

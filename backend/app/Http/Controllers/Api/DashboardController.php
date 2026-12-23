@@ -1104,7 +1104,6 @@ class DashboardController extends Controller
                 ->whereIn('batch_id', $enrolledBatchIds),
             'scheduled_at'
         )
-            ->take(6)
             ->get();
 
         $seqMap = MeetingScheduleService::resolveBatchSessionSequenceMap($rawUpcoming);
