@@ -832,6 +832,16 @@ class EnterpriseLmsEndToEndTest extends TestCase
             ->assertJsonPath('valid', true)
             ->assertJsonPath('certificate.student_code', $pcsStudent->user_code);
 
+        // Unreleased auto-generated certificate must be blocked from student PDF download until Super Admin sends/releases it.
+        $this->assertFalse((bool) $cert->released_to_student);
+        Sanctum::actingAs($pcsStudent);
+        $this->get("/api/certificates/{$cert->id}/pdf")->assertStatus(403);
+
+        Sanctum::actingAs($superAdmin);
+        $this->postJson("/api/super-admin/certificates/{$cert->id}/send")
+            ->assertOk()
+            ->assertJsonPath('certificate.released_to_student', true);
+
         Sanctum::actingAs($pcsStudent);
         $this->get("/api/certificates/{$cert->id}/pdf")->assertOk();
 
