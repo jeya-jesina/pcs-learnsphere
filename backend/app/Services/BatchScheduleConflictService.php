@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Batch;
 use App\Models\Enrollment;
+use App\Models\StudentReallocationRequest;
 use App\Models\TrainerAssignment;
 use App\Models\User;
 use Illuminate\Support\Carbon;
@@ -131,6 +132,77 @@ class BatchScheduleConflictService
         }
 
         return null;
+    }
+
+    /**
+     * Find an active continuation / catch-up schedule already assigned to the student that overlaps candidateSchedule.
+     */
+    public static function findStudentCatchupConflict(int $studentId, array $candidateSchedule, ?int $ignoreRequestId = null): ?StudentReallocationRequest
+    {
+        $requests = StudentReallocationRequest::where('student_id', $studentId)
+            ->where('status', 'continuation_assigned')
+            ->whereNotNull('catchup_start_time')
+            ->when($ignoreRequestId, fn ($q) => $q->where('id', '!=', $ignoreRequestId))
+            ->get();
+
+        foreach ($requests as $req) {
+            $existing = [
+                'status' => 'active',
+                'start_date' => $req->catchup_start_date,
+                'end_date' => $req->catchup_end_date,
+                'class_days' => $req->catchup_days ?? [],
+                'start_time' => $req->catchup_start_time,
+                'end_time' => $req->catchup_end_time,
+                'timezone' => $req->catchup_timezone ?: 'Asia/Kolkata',
+            ];
+            if (self::batchesOverlap($existing, $candidateSchedule)) {
+                return $req;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Find an active continuation / catch-up schedule already assigned to the trainer that overlaps candidateSchedule.
+     */
+    public static function findTrainerCatchupConflict(int $trainerId, array $candidateSchedule, ?int $ignoreRequestId = null): ?StudentReallocationRequest
+    {
+        $requests = StudentReallocationRequest::where('assigned_trainer_id', $trainerId)
+            ->where('status', 'continuation_assigned')
+            ->whereNotNull('catchup_start_time')
+            ->when($ignoreRequestId, fn ($q) => $q->where('id', '!=', $ignoreRequestId))
+            ->get();
+
+        foreach ($requests as $req) {
+            $existing = [
+                'status' => 'active',
+                'start_date' => $req->catchup_start_date,
+                'end_date' => $req->catchup_end_date,
+                'class_days' => $req->catchup_days ?? [],
+                'start_time' => $req->catchup_start_time,
+                'end_time' => $req->catchup_end_time,
+                'timezone' => $req->catchup_timezone ?: 'Asia/Kolkata',
+            ];
+            if (self::batchesOverlap($existing, $candidateSchedule)) {
+                return $req;
+            }
+        }
+
+        return null;
+    }
+
+    public static function formatScheduleSummary(array $days, string $startTime, string $endTime, string $timezone = 'Asia/Kolkata'): string
+    {
+        $dayLabel = ! empty($days) ? implode(' / ', $days) : 'Scheduled days';
+        $tz = in_array($timezone, timezone_identifiers_list(), true) ? $timezone : 'Asia/Kolkata';
+        try {
+            $s = Carbon::parse('2026-01-05 ' . trim($startTime), $tz)->format('h:i A');
+            $e = Carbon::parse('2026-01-05 ' . trim($endTime), $tz)->format('h:i A');
+            return "{$dayLabel} · {$s} - {$e}";
+        } catch (\Throwable) {
+            return trim("{$dayLabel} · {$startTime} - {$endTime}");
+        }
     }
 
     public static function formatTrainerConflictMessage(User $trainer, Batch $conflictBatch): string

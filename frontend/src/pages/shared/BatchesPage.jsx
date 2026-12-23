@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowUpRight, BookOpen, Calendar, Layers, Plus, RotateCcw, Search, UserCheck, UserPlus, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
+import { ContinuationBatchCardStrip } from '../../components/batches/ContinuationSchedulePanel';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
@@ -514,6 +515,10 @@ export function BatchesPage() {
                           </div>
                         )}
                       </div>
+
+                      {Array.isArray(batch.continuation_assignments) && batch.continuation_assignments.length > 0 && (
+                        <ContinuationBatchCardStrip items={batch.continuation_assignments} role={user?.role} />
+                      )}
                     </div>
                   </div>
 

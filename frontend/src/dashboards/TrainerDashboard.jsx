@@ -12,6 +12,7 @@ import { DashboardChartCard } from '../components/dashboard/DashboardChartCard';
 import { DashboardDateFilter } from '../components/dashboard/DashboardDateFilter';
 import { useDashboardDateFilter } from '../hooks/useDashboardDateFilter';
 import { Badge } from '../components/ui/Badge';
+import { ContinuationSchedulePanel } from '../components/batches/ContinuationSchedulePanel';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { ErrorState } from '../components/ui/ErrorState';
@@ -38,6 +39,7 @@ const TRAINER_DASHBOARD_CARDS = [
 
 export function TrainerDashboard() {
   const [data, setData] = useState(null);
+  const [reallocationItems, setReallocationItems] = useState([]);
   const [companyFilter, setCompanyFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadedKey, setLoadedKey] = useState(null);
@@ -118,6 +120,18 @@ export function TrainerDashboard() {
       })
       .finally(() => {
         if (active) setLoading(false);
+      });
+    api
+      .get('/reallocation-requests')
+      .then((res) => {
+        if (!active) return;
+        const activeItems = (res.data.reallocation_requests || []).filter((r) =>
+          ['continuation_assigned', 'reallocated'].includes(r.status)
+        );
+        setReallocationItems(activeItems);
+      })
+      .catch(() => {
+        // Supplemental reallocation list should not block trainer dashboard
       });
     return () => {
       active = false;
@@ -213,6 +227,15 @@ export function TrainerDashboard() {
       )}
 
       <div className={`space-y-6 transition-opacity duration-150 ${refreshing ? 'opacity-65 pointer-events-none' : ''}`}>
+      {reallocationItems.length > 0 && (
+        <ContinuationSchedulePanel
+          items={reallocationItems}
+          role="trainer"
+          showBatchLink
+          basePath="/trainer"
+          title="Assigned Catch-up & Reallocation Updates"
+        />
+      )}
 
       {showKpiRow && (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

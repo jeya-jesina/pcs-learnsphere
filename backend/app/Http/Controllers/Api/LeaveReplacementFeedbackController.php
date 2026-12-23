@@ -21,6 +21,7 @@ use App\Models\TrainerLeave;
 use App\Models\TrainerReplacement;
 use App\Models\User;
 use App\Services\AuditLogService;
+use App\Services\BatchScheduleConflictService;
 use App\Services\MeetingScheduleService;
 use App\Services\TenantAccessService;
 use Illuminate\Http\JsonResponse;
@@ -982,8 +983,8 @@ class LeaveReplacementFeedbackController extends Controller
             'student.role:id,name',
             'student.company:id,company_name,company_type',
             'company:id,company_name,organization_number,organization_code,vendor_code',
-            'currentBatch:id,name,batch_code,course_id,start_date',
-            'targetBatch:id,name,batch_code',
+            'currentBatch:id,name,batch_code,course_id,start_date,end_date,class_days,start_time,end_time,timezone,schedule_summary',
+            'targetBatch:id,name,batch_code,start_date,end_date,class_days,start_time,end_time,timezone,schedule_summary',
             'course:id,title,course_code',
             'assignedTrainer:' . $trainerSelect,
             'reviewer:id,name',
@@ -1007,6 +1008,7 @@ class LeaveReplacementFeedbackController extends Controller
                 $arr['assigned_trainer'] = TenantAccessService::sanitizeTrainerForViewer($req->assignedTrainer, $user);
             } elseif ($user->isTrainer() && (int) $req->assigned_trainer_id !== (int) $user->id) {
                 $arr['assigned_trainer'] = null;
+                $arr['catchup_meeting_url'] = null;
             }
             if ($user->isSuperAdmin()) {
                 $attCounts = Attendance::where('student_id', $req->student_id)
@@ -1018,10 +1020,19 @@ class LeaveReplacementFeedbackController extends Controller
                 $arr['suitable_batches'] = Batch::where('course_id', $req->course_id)
                     ->where('id', '!=', $req->current_batch_id)
                     ->whereIn('status', ['upcoming', 'active'])
-                    ->get(['id', 'name', 'batch_code', 'start_date', 'schedule_summary']);
+                    ->get(['id', 'name', 'batch_code', 'start_date', 'end_date', 'class_days', 'start_time', 'end_time', 'timezone', 'schedule_summary']);
 
                 $course = Course::with('trainers:id,user_code,name,expertise')->find($req->course_id);
                 $arr['qualified_trainers'] = $course?->trainers ?? collect();
+
+                $studentBatchIds = Enrollment::where('user_id', $req->student_id)
+                    ->whereIn('status', TenantAccessService::ACTIVE_ENROLLMENT_STATUSES)
+                    ->whereNotNull('batch_id')
+                    ->pluck('batch_id')
+                    ->unique();
+                $arr['student_active_schedules'] = Batch::whereIn('id', $studentBatchIds)
+                    ->whereIn('status', ['upcoming', 'active'])
+                    ->get(['id', 'name', 'batch_code', 'start_date', 'end_date', 'class_days', 'start_time', 'end_time', 'timezone', 'schedule_summary']);
             }
             return $arr;
         });
@@ -1117,21 +1128,43 @@ class LeaveReplacementFeedbackController extends Controller
             'action' => ['required', Rule::in(['reallocate_batch', 'assign_trainer', 'reject'])],
             'target_batch_id' => ['required_if:action,reallocate_batch', 'nullable', 'integer', 'exists:batches,id'],
             'assigned_trainer_id' => ['required_if:action,assign_trainer', 'nullable', 'integer', 'exists:users,id'],
+            'catchup_start_date' => ['required_if:action,assign_trainer', 'nullable', 'date'],
+            'catchup_end_date' => ['required_if:action,assign_trainer', 'nullable', 'date', 'after_or_equal:catchup_start_date'],
+            'catchup_days' => ['required_if:action,assign_trainer', 'nullable', 'array', 'min:1'],
+            'catchup_days.*' => ['string', 'max:15'],
+            'catchup_start_time' => ['required_if:action,assign_trainer', 'nullable', 'date_format:H:i'],
+            'catchup_end_time' => ['required_if:action,assign_trainer', 'nullable', 'date_format:H:i'],
+            'catchup_timezone' => ['nullable', 'string', 'max:64'],
+            'catchup_platform' => ['nullable', Rule::in(['zoom', 'google_meet', 'teams', 'other'])],
+            'catchup_meeting_url' => ['nullable', 'url', 'max:500'],
             'admin_notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $reallocationRequest->loadMissing(['student.company', 'currentBatch', 'course']);
+        $reallocationRequest->loadMissing(['student.company', 'currentBatch.trainers', 'course']);
         $student = $reallocationRequest->student;
         $targetBatch = null;
         $assignedTrainer = null;
+        $catchupSchedule = null;
+        $catchupSummary = null;
+        $catchupTz = $data['catchup_timezone'] ?? $reallocationRequest->currentBatch?->timezone ?? 'Asia/Kolkata';
 
         if ($data['action'] === 'reallocate_batch') {
-            $targetBatch = Batch::findOrFail($data['target_batch_id']);
+            $targetBatch = Batch::with('trainers')->findOrFail($data['target_batch_id']);
             if ((int) $targetBatch->course_id !== (int) $reallocationRequest->course_id) {
                 return response()->json(['message' => 'Target batch must belong to the same course.'], 422);
             }
             if ((int) $targetBatch->id === (int) $reallocationRequest->current_batch_id) {
                 return response()->json(['message' => 'Target batch must be different from the current batch.'], 422);
+            }
+            $studentConflict = BatchScheduleConflictService::findStudentConflict(
+                $student->id,
+                $targetBatch,
+                $reallocationRequest->current_batch_id
+            );
+            if ($studentConflict) {
+                return response()->json([
+                    'message' => BatchScheduleConflictService::formatStudentConflictMessage($student, $studentConflict),
+                ], 422);
             }
         }
 
@@ -1147,9 +1180,93 @@ class LeaveReplacementFeedbackController extends Controller
             if ($mappedIds->isNotEmpty() && ! $mappedIds->contains($assignedTrainer->id)) {
                 return response()->json(['message' => "Trainer {$assignedTrainer->name} is not qualified for {$reallocationRequest->course?->title}."], 422);
             }
+
+            $normalizedDays = Batch::normalizeClassDays($data['catchup_days'] ?? []);
+            if (empty($normalizedDays)) {
+                return response()->json(['message' => 'Please select at least one valid catch-up class weekday (Mon–Sun).'], 422);
+            }
+            if ($data['catchup_end_time'] <= $data['catchup_start_time']) {
+                return response()->json(['message' => 'Catch-up end time must be after the start time.'], 422);
+            }
+
+            $catchupSchedule = [
+                'status' => 'active',
+                'start_date' => $data['catchup_start_date'],
+                'end_date' => $data['catchup_end_date'],
+                'class_days' => $normalizedDays,
+                'start_time' => $data['catchup_start_time'],
+                'end_time' => $data['catchup_end_time'],
+                'timezone' => $catchupTz,
+            ];
+            $catchupSummary = BatchScheduleConflictService::formatScheduleSummary(
+                $normalizedDays,
+                $data['catchup_start_time'],
+                $data['catchup_end_time'],
+                $catchupTz
+            );
+
+            // 1. Strictly prevent overlap with the student's regular current batch timing
+            $regularBatch = $reallocationRequest->currentBatch;
+            if ($regularBatch && BatchScheduleConflictService::batchesOverlap($regularBatch, $catchupSchedule)) {
+                $regDesc = BatchScheduleConflictService::describeBatchSchedule($regularBatch);
+                return response()->json([
+                    'message' => "Catch-up class timing overlaps with the student's regular batch schedule ({$regularBatch->name} · {$regDesc}). Please select a different timing so both regular and catch-up classes do not clash.",
+                ], 422);
+            }
+
+            // 2. Prevent overlap with any other active batch the student is enrolled in
+            $otherStudentBatch = BatchScheduleConflictService::findStudentConflict(
+                $student->id,
+                $catchupSchedule,
+                $reallocationRequest->current_batch_id
+            );
+            if ($otherStudentBatch) {
+                $desc = BatchScheduleConflictService::describeBatchSchedule($otherStudentBatch);
+                return response()->json([
+                    'message' => "Catch-up class timing overlaps with another active batch for {$student->name} ({$otherStudentBatch->name} · {$desc}). Please select a different timing.",
+                ], 422);
+            }
+
+            // 3. Prevent overlap with any existing catch-up session already assigned to the student
+            $studentCatchupConflict = BatchScheduleConflictService::findStudentCatchupConflict(
+                $student->id,
+                $catchupSchedule,
+                $reallocationRequest->id
+            );
+            if ($studentCatchupConflict) {
+                $desc = $studentCatchupConflict->catchup_schedule_summary ?: 'existing catch-up session';
+                return response()->json([
+                    'message' => "Catch-up class timing overlaps with an already assigned catch-up schedule for {$student->name} ({$desc}). Please select a different timing.",
+                ], 422);
+            }
+
+            // 4. Prevent overlap with selected trainer's active batches
+            $trainerBatchConflict = BatchScheduleConflictService::findTrainerConflict(
+                $assignedTrainer->id,
+                $catchupSchedule
+            );
+            if ($trainerBatchConflict) {
+                $desc = BatchScheduleConflictService::describeBatchSchedule($trainerBatchConflict);
+                return response()->json([
+                    'message' => "Trainer {$assignedTrainer->name} already has a batch at this time ({$trainerBatchConflict->name} · {$desc}). Please choose a different trainer or timing.",
+                ], 422);
+            }
+
+            // 5. Prevent overlap with selected trainer's other active catch-up classes
+            $trainerCatchupConflict = BatchScheduleConflictService::findTrainerCatchupConflict(
+                $assignedTrainer->id,
+                $catchupSchedule,
+                $reallocationRequest->id
+            );
+            if ($trainerCatchupConflict) {
+                $desc = $trainerCatchupConflict->catchup_schedule_summary ?: 'existing catch-up session';
+                return response()->json([
+                    'message' => "Trainer {$assignedTrainer->name} already has another catch-up class at this time ({$desc}). Please choose a different trainer or timing.",
+                ], 422);
+            }
         }
 
-        DB::transaction(function () use ($data, $reallocationRequest, $admin, $student, $targetBatch, $assignedTrainer) {
+        DB::transaction(function () use ($data, $reallocationRequest, $admin, $student, $targetBatch, $assignedTrainer, $catchupSchedule, $catchupSummary, $catchupTz) {
             if ($data['action'] === 'reallocate_batch' && $targetBatch) {
                 // Move enrollment to target batch while preserving all previous attendance, completed lessons, marks, and learning history
                 $enrollment = Enrollment::where('user_id', $student->id)
@@ -1170,7 +1287,12 @@ class LeaveReplacementFeedbackController extends Controller
                     'reviewed_at' => now(),
                     'admin_notes' => $data['admin_notes'] ?? null,
                 ]);
-            } elseif ($data['action'] === 'assign_trainer' && $assignedTrainer) {
+            } elseif ($data['action'] === 'assign_trainer' && $assignedTrainer && $catchupSchedule) {
+                $noteLines = ["Catch-up schedule: {$catchupSummary} ({$catchupSchedule['start_date']} to {$catchupSchedule['end_date']})"];
+                if (! empty($data['admin_notes'])) {
+                    $noteLines[] = trim($data['admin_notes']);
+                }
+
                 TrainerAssignment::create([
                     'company_id' => $student->company_id,
                     'trainer_company_id' => $assignedTrainer->company_id,
@@ -1178,14 +1300,30 @@ class LeaveReplacementFeedbackController extends Controller
                     'course_id' => $reallocationRequest->course_id,
                     'batch_id' => $reallocationRequest->current_batch_id,
                     'assigned_by' => $admin->id,
-                    'start_date' => now()->toDateString(),
-                    'end_date' => now()->addDays(21)->toDateString(),
-                    'schedule_notes' => "Continuation / catch-up support for {$student->user_code}" . (! empty($data['admin_notes']) ? " | {$data['admin_notes']}" : ''),
+                    'start_date' => $catchupSchedule['start_date'],
+                    'end_date' => $catchupSchedule['end_date'],
+                    'class_days' => $catchupSchedule['class_days'],
+                    'start_time' => $catchupSchedule['start_time'],
+                    'end_time' => $catchupSchedule['end_time'],
+                    'timezone' => $catchupTz,
+                    'platform' => $data['catchup_platform'] ?? null,
+                    'meeting_url' => $data['catchup_meeting_url'] ?? null,
+                    'schedule_summary' => $catchupSummary,
+                    'schedule_notes' => "Continuation / catch-up support for {$student->user_code} | " . implode(' | ', $noteLines),
                     'status' => 'active',
                 ]);
                 $reallocationRequest->update([
                     'status' => 'continuation_assigned',
                     'assigned_trainer_id' => $assignedTrainer->id,
+                    'catchup_start_date' => $catchupSchedule['start_date'],
+                    'catchup_end_date' => $catchupSchedule['end_date'],
+                    'catchup_days' => $catchupSchedule['class_days'],
+                    'catchup_start_time' => $catchupSchedule['start_time'],
+                    'catchup_end_time' => $catchupSchedule['end_time'],
+                    'catchup_timezone' => $catchupTz,
+                    'catchup_platform' => $data['catchup_platform'] ?? null,
+                    'catchup_meeting_url' => $data['catchup_meeting_url'] ?? null,
+                    'catchup_schedule_summary' => $catchupSummary,
                     'reviewed_by' => $admin->id,
                     'reviewed_at' => now(),
                     'admin_notes' => $data['admin_notes'] ?? null,
@@ -1200,11 +1338,14 @@ class LeaveReplacementFeedbackController extends Controller
             }
         });
 
-        $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:5173')), '/');
+        $adminNoteSuffix = ! empty(trim((string) ($data['admin_notes'] ?? '')))
+            ? ' Decision Note: ' . trim($data['admin_notes'])
+            : '';
+
         $summaryMsg = match ($data['action']) {
-            'reallocate_batch' => "Your reallocation request was approved. You have been moved to batch {$targetBatch->name} ({$targetBatch->batch_code}) with your previous learning history preserved.",
-            'assign_trainer' => "Continuation trainer {$assignedTrainer->name} ({$assignedTrainer->user_code}) has been assigned to support your catch-up for {$reallocationRequest->course?->title}.",
-            default => "Your reallocation request was reviewed and declined." . (! empty($data['admin_notes']) ? " Note: {$data['admin_notes']}" : ''),
+            'reallocate_batch' => "Your reallocation request was approved. You have been moved to batch {$targetBatch->name} ({$targetBatch->batch_code}) with your previous learning history preserved." . $adminNoteSuffix,
+            'assign_trainer' => "Continuation trainer {$assignedTrainer->name} ({$assignedTrainer->user_code}) has been assigned for your missed-class catch-up on {$catchupSummary} ({$catchupSchedule['start_date']} to {$catchupSchedule['end_date']}). Your regular batch ({$reallocationRequest->currentBatch?->name}) continues as scheduled." . (! empty($data['catchup_meeting_url']) ? " Meeting Link: {$data['catchup_meeting_url']}." : '') . $adminNoteSuffix,
+            default => "Your reallocation request was reviewed and declined." . $adminNoteSuffix,
         };
 
         // Notify Student
@@ -1232,7 +1373,7 @@ class LeaveReplacementFeedbackController extends Controller
             TenantAccessService::notify(
                 $assignedTrainer->id,
                 'Student Continuation Assignment',
-                "PCS Super Admin assigned you to support {$student->name} ({$student->user_code}) for {$reallocationRequest->course?->title}.",
+                "PCS Super Admin assigned you to conduct catch-up classes for {$student->name} ({$student->user_code}) in {$reallocationRequest->course?->title}. Schedule: {$catchupSummary} ({$catchupSchedule['start_date']} to {$catchupSchedule['end_date']})." . (! empty($data['catchup_meeting_url']) ? " Meeting Link: {$data['catchup_meeting_url']}." : '') . $adminNoteSuffix,
                 'info',
                 '/trainer/batches',
                 $assignedTrainer->company_id,
@@ -1244,7 +1385,7 @@ class LeaveReplacementFeedbackController extends Controller
                 TenantAccessService::notify(
                     $t->id,
                     'Student Reallocated to Your Batch',
-                    "{$student->name} ({$student->user_code}) was reallocated to {$targetBatch->name} ({$targetBatch->batch_code}).",
+                    "{$student->name} ({$student->user_code}) was reallocated to {$targetBatch->name} ({$targetBatch->batch_code})." . $adminNoteSuffix,
                     'info',
                     "/trainer/batches/{$targetBatch->id}",
                     $t->company_id,
@@ -1252,12 +1393,35 @@ class LeaveReplacementFeedbackController extends Controller
                 );
             }
         }
+        if ($reallocationRequest->currentBatch) {
+            foreach ($reallocationRequest->currentBatch->trainers as $oldTrainer) {
+                if ($assignedTrainer && (int) $oldTrainer->id === (int) $assignedTrainer->id) {
+                    continue;
+                }
+                $oldTrainerMsg = $data['action'] === 'reallocate_batch'
+                    ? "{$student->name} ({$student->user_code}) has been moved out of {$reallocationRequest->currentBatch->name} to {$targetBatch->name} ({$targetBatch->batch_code})." . $adminNoteSuffix
+                    : ($data['action'] === 'assign_trainer'
+                        ? "{$student->name} ({$student->user_code}) will continue regular classes in {$reallocationRequest->currentBatch->name}, with separate catch-up classes assigned on {$catchupSummary} ({$catchupSchedule['start_date']} to {$catchupSchedule['end_date']})." . $adminNoteSuffix
+                        : null);
+                if ($oldTrainerMsg) {
+                    TenantAccessService::notify(
+                        $oldTrainer->id,
+                        'Student Schedule Update',
+                        $oldTrainerMsg,
+                        'info',
+                        "/trainer/batches/{$reallocationRequest->currentBatch->id}",
+                        $oldTrainer->company_id,
+                        false
+                    );
+                }
+            }
+        }
 
-        AuditLogService::record('reallocation_request.resolved', "Resolved reallocation request #{$reallocationRequest->id} with action {$data['action']}.", $admin->id, $student->company_id, StudentReallocationRequest::class, $reallocationRequest->id, ['action' => $data['action']], $request);
+        AuditLogService::record('reallocation_request.resolved', "Resolved reallocation request #{$reallocationRequest->id} with action {$data['action']}." . ($catchupSummary ? " Catch-up: {$catchupSummary}." : ''), $admin->id, $student->company_id, StudentReallocationRequest::class, $reallocationRequest->id, ['action' => $data['action'], 'catchup_schedule' => $catchupSummary], $request);
 
         return response()->json([
             'message' => $summaryMsg,
-            'reallocation_request' => $reallocationRequest->fresh(['student:id,user_code,name', 'currentBatch:id,name,batch_code', 'targetBatch:id,name,batch_code', 'assignedTrainer:id,user_code,name', 'course:id,title']),
+            'reallocation_request' => $reallocationRequest->fresh(['student:id,user_code,name', 'currentBatch:id,name,batch_code,class_days,start_time,end_time,timezone,schedule_summary', 'targetBatch:id,name,batch_code,class_days,start_time,end_time,timezone,schedule_summary', 'assignedTrainer:id,user_code,name', 'course:id,title']),
         ]);
     }
 }

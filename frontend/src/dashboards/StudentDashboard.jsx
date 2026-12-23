@@ -26,6 +26,7 @@ import { DashboardChartCard } from '../components/dashboard/DashboardChartCard';
 import { DashboardDateFilter } from '../components/dashboard/DashboardDateFilter';
 import { useDashboardDateFilter } from '../hooks/useDashboardDateFilter';
 import { Badge } from '../components/ui/Badge';
+import { ContinuationSchedulePanel } from '../components/batches/ContinuationSchedulePanel';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { EmptyState } from '../components/ui/EmptyState';
@@ -62,6 +63,7 @@ export function StudentDashboard() {
   const mountedRef = useRef(true);
   const [data, setData] = useState(null);
   const [notifications, setNotifications] = useState([]);
+  const [reallocationItems, setReallocationItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadedKey, setLoadedKey] = useState(null);
   const [error, setError] = useState(null);
@@ -130,6 +132,18 @@ export function StudentDashboard() {
       })
       .catch(() => {
         // Supplemental notifications failure should not block student dashboard
+      });
+    api
+      .get('/reallocation-requests')
+      .then((res) => {
+        if (!active) return;
+        const activeItems = (res.data.reallocation_requests || []).filter((r) =>
+          ['continuation_assigned', 'reallocated'].includes(r.status)
+        );
+        setReallocationItems(activeItems);
+      })
+      .catch(() => {
+        // Supplemental reallocation list failure should not block student dashboard
       });
     return () => {
       active = false;
@@ -264,6 +278,16 @@ export function StudentDashboard() {
       )}
 
       <div className={`space-y-6 transition-opacity duration-150 ${refreshing ? 'opacity-65 pointer-events-none' : ''}`}>
+
+      {reallocationItems.length > 0 && (
+        <ContinuationSchedulePanel
+          items={reallocationItems}
+          role="student"
+          showBatchLink
+          basePath="/student"
+          title="My Catch-up Class & Reallocation Updates"
+        />
+      )}
 
       {/* Personalized Welcome + Profile Snapshot */}
       {showHeroRow && (

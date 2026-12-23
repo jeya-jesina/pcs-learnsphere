@@ -20,6 +20,15 @@ class StudentReallocationRequest extends Model
         'status',
         'target_batch_id',
         'assigned_trainer_id',
+        'catchup_start_date',
+        'catchup_end_date',
+        'catchup_days',
+        'catchup_start_time',
+        'catchup_end_time',
+        'catchup_timezone',
+        'catchup_platform',
+        'catchup_meeting_url',
+        'catchup_schedule_summary',
         'reviewed_by',
         'reviewed_at',
         'admin_notes',
@@ -30,6 +39,9 @@ class StudentReallocationRequest extends Model
         return [
             'missed_from_date' => 'date',
             'missed_to_date' => 'date',
+            'catchup_start_date' => 'date',
+            'catchup_end_date' => 'date',
+            'catchup_days' => 'array',
             'reviewed_at' => 'datetime',
         ];
     }

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '../../components/ui/Badge';
+import { ContinuationSchedulePanel } from '../../components/batches/ContinuationSchedulePanel';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
@@ -615,6 +616,15 @@ export function BatchDetailsPage() {
           </div>
         </div>
       </Card>
+
+      {/* Catch-up / Continuation & Reallocation Details (shown above fold when present) */}
+      {Array.isArray(data.continuation_assignments) && data.continuation_assignments.length > 0 && (
+        <ContinuationSchedulePanel
+          items={data.continuation_assignments}
+          role={user?.role}
+          regularBatchTiming={batch.schedule_summary || `${classDays.join(' / ')} · ${formatTimeDisplay(batch.start_time)} - ${formatTimeDisplay(batch.end_time)}`}
+        />
+      )}
 
       {/* B. Batch Information & E. Schedule Information */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

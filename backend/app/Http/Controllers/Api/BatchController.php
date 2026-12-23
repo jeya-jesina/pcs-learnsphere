@@ -24,6 +24,7 @@ use App\Models\LiveClass;
 use App\Models\Role;
 use App\Models\ScheduleChangeLog;
 use App\Models\StudentLeave;
+use App\Models\StudentReallocationRequest;
 use App\Models\TrainerLeave;
 use App\Models\TrainerReplacement;
 use App\Models\User;
@@ -118,6 +119,8 @@ class BatchController extends Controller
                     }
                 }
 
+                $continuationAssignments = $this->loadContinuationAssignmentsForBatch($user, (int) $batch->id);
+
                 $payload = [
                     ...$batchArray,
                     'category_courses' => $categoryCourses,
@@ -126,6 +129,7 @@ class BatchController extends Controller
                     'completed_classes_count' => $completedClasses,
                     'planned_classes_count' => $totalPlanned,
                     'course_completion_percent' => $totalPlanned > 0 ? (int) round(($completedClasses / $totalPlanned) * 100) : 0,
+                    'continuation_assignments' => $continuationAssignments,
                 ];
 
                 if ($user->isSuperAdmin()) {
@@ -1355,6 +1359,8 @@ class BatchController extends Controller
             }
         }
 
+        $continuationAssignments = $this->loadContinuationAssignmentsForBatch($user, (int) $batch->id);
+
         return response()->json([
             'batch' => $batchPayload,
             'category_curriculum' => $categoryCurriculum,
@@ -1370,6 +1376,7 @@ class BatchController extends Controller
             'student_leaves' => $studentLeaves,
             'trainer_leaves' => $trainerLeaves,
             'trainer_replacements' => $replacements,
+            'continuation_assignments' => $continuationAssignments,
             'feedback' => $feedback,
             'certificates' => $certificates,
             'student_breakdown' => $studentBreakdown,
@@ -1708,5 +1715,54 @@ class BatchController extends Controller
             'enrollment' => $addedEnrollments[0] ?? null,
             'enrollments' => $addedEnrollments,
         ], 201);
+    }
+
+    /**
+     * Load role-scoped approved continuation catch-up schedules and batch reallocations linked to a batch.
+     */
+    private function loadContinuationAssignmentsForBatch(User $user, int $batchId): array
+    {
+        $query = StudentReallocationRequest::with([
+            'student:id,user_code,name,company_id',
+            'assignedTrainer:id,user_code,name',
+            'currentBatch:id,name,batch_code,schedule_summary',
+            'targetBatch:id,name,batch_code,schedule_summary',
+            'course:id,title',
+        ])
+            ->whereIn('status', ['continuation_assigned', 'reallocated'])
+            ->where(fn ($q) => $q->where('current_batch_id', $batchId)->orWhere('target_batch_id', $batchId));
+
+        if ($user->isStudent()) {
+            $query->where('student_id', $user->id);
+        } elseif ($user->isOrganization()) {
+            $query->where('company_id', $user->company_id);
+        }
+
+        return $query->latest('reviewed_at')->get()->map(function (StudentReallocationRequest $req) use ($user) {
+            $arr = $req->toArray();
+            $isAssignedTrainer = $user->isTrainer() && (int) $req->assigned_trainer_id === (int) $user->id;
+            $canSeeLink = $user->isSuperAdmin()
+                || ($user->isStudent() && (int) $req->student_id === (int) $user->id)
+                || ($user->isOrganization() && (int) $req->company_id === (int) $user->company_id)
+                || $isAssignedTrainer;
+
+            if (! $canSeeLink) {
+                $arr['catchup_meeting_url'] = null;
+            }
+            if ($req->assignedTrainer && ($user->isStudent() || $user->isOrganization())) {
+                $arr['assigned_trainer'] = TenantAccessService::sanitizeTrainerForViewer($req->assignedTrainer, $user);
+            } elseif ($user->isTrainer() && ! $isAssignedTrainer) {
+                $arr['assigned_trainer'] = null;
+            }
+            if ($req->student && $user->isTrainer()) {
+                $arr['student'] = [
+                    'id' => $req->student->id,
+                    'user_code' => $req->student->user_code,
+                    'name' => $req->student->name,
+                ];
+            }
+
+            return $arr;
+        })->values()->all();
     }
 }

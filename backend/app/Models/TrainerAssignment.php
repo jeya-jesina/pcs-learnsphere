@@ -18,6 +18,13 @@ class TrainerAssignment extends Model
         'start_date',
         'end_date',
         'expires_at',
+        'class_days',
+        'start_time',
+        'end_time',
+        'timezone',
+        'platform',
+        'meeting_url',
+        'schedule_summary',
         'schedule_notes',
         'agreement_notes',
         'status',
@@ -29,6 +36,7 @@ class TrainerAssignment extends Model
             'start_date' => 'date',
             'end_date' => 'date',
             'expires_at' => 'date',
+            'class_days' => 'array',
         ];
     }
 
