@@ -1772,7 +1772,7 @@ class LearningActivityController extends Controller
             return response()->json(['message' => 'Forbidden.'], 403);
         }
 
-        if (! $certificate->pdf_path || ! str_starts_with($certificate->pdf_path, 'certificates/v11-') || ! Storage::disk('local')->exists($certificate->pdf_path)) {
+        if (! $certificate->pdf_path || ! str_starts_with($certificate->pdf_path, 'certificates/v18-') || ! Storage::disk('local')->exists($certificate->pdf_path)) {
             CertificateService::generateAndStorePdf($certificate);
             $certificate->refresh();
         }
